@@ -127,27 +127,32 @@ const ARCHIVE_KEY_SEP = "";
 // 그대로 돌려 쓰므로 한 줄짜리 판정이 두 곳으로 갈리지 않는다.
 
 /**
- * 그 내자 줄의 견적 목록을 만든다.
+ * 그 내자 줄의 견적 목록을 만든다 — **부모 칸이 첫 줄**이고 딸린 표가 그 뒤다.
  *
- * 🔴 **딸린 표가 비면 부모 칸을 1건으로 본다.** 2026-12-02 이전에 적힌 줄들은
- * 딸린 표(domestic_order_quotes)에 아무것도 없다 — 마이그레이션이 자료를 옮기지
- * 않았기 때문이다(운영 자료를 한 줄도 안 건드리려고 그렇게 정했다). 그 줄들이
- * 지금까지처럼 보이려면 여기서 부모 칸으로 떨어져야 한다.
+ * ── 🔴 왜 부모 칸이 첫 줄인가 ──────────────────────────────────────────
+ * 처음에는 「딸린 표가 있으면 그것이 전부」로 두었다가 뒤집었다(2026-12-02).
+ * 부모 칸(domestic_orders 의 quote_number · quote_issued_date)을 **고치는 길이
+ * 하나 더 있기 때문**이다 — 목록 화면의 **셀 편집**이다. 그 길로 번호를 고치면
+ * 딸린 표는 그대로라, 「전부」 규칙 아래에서는 **방금 고친 번호가 견적서 탭에
+ * 안 나타난다.** 오류도 로그도 없이 화면 둘이 다른 말을 하게 된다.
  *
- * 🔴 **둘을 합치지 않는다.** 저장 통로가 딸린 표의 첫 줄을 부모 칸에 함께 쓰므로,
- * 딸린 표가 있는데 부모 칸까지 더하면 **첫 줄이 두 번** 나온다.
+ * 🔵 부모 칸을 늘 첫 줄로 두면 그 자리가 사라진다. 검색·주간보고·승인함이 읽는
+ * 칸도 그대로라, 이 기능이 기존 통로를 하나도 안 건드린다.
+ *
+ * 🔵 **2026-12-02 이전 줄**은 딸린 표가 비어 있고(마이그레이션이 자료를 안
+ * 옮겼다) 부모 칸만 있다 — 그 줄은 여기서 1건으로 떨어져 지금까지처럼 보인다.
+ *
+ * 🔴 **번호도 없는 부모 칸은 줄이 아니다.** 넣으면 화면이 「번호가 없습니다」
+ * 한 줄을 띄우는 대신 빈 칸 하나를 더 그린다.
  */
 export function domesticOrderQuoteArchiveRows(
   parent: DomesticOrderQuoteArchiveRow | null | undefined,
   linked: readonly DomesticOrderQuoteArchiveRow[] | null | undefined
 ): DomesticOrderQuoteArchiveRow[] {
-  const rows = linked ?? [];
-  if (rows.length > 0) return [...rows];
-  if (!parent) return [];
-  // 🔵 번호도 발행일도 없는 부모 칸은 **줄이 아니다** — 넣으면 화면이 「번호가
-  //    없습니다」 한 줄을 띄우는 대신 빈 칸 하나를 더 그린다.
-  if (filled(parent.displayQuoteNumber) === "") return [];
-  return [parent];
+  const rows: DomesticOrderQuoteArchiveRow[] = [];
+  if (parent && filled(parent.displayQuoteNumber) !== "") rows.push(parent);
+  for (const row of linked ?? []) rows.push(row);
+  return rows;
 }
 
 /**

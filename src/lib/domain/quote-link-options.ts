@@ -33,6 +33,16 @@
 export type QuoteLinkSelectable = {
   id: string;
   repairCaseId: string | null;
+  /**
+   * 🔵 **기타건에서만 본다**(2026-12-02). 수리 건이 없는 줄은 "어느 건의
+   * 견적서인가"를 물을 기준이 없어 후보가 늘 비어 있었다 — 그런데 기타건도
+   * 견적서를 연결해야 한다(쓰는 분의 말씀 — 「여러건을 고를 수도 있고」).
+   * 🔴 그래서 **고객사**를 기준으로 쓴다. 전부를 여는 것이 아니다 — 파일 머리말의
+   * 「전부를 보여 주는 쪽으로 물러나면 잘못 고르기가 돌아온다」가 그대로 선다.
+   * 🔵 선택 칸인 까닭: 아직 이 칸을 안 싣는 부르는 쪽이 있고, 거기서는 기타건
+   * 후보가 비는 것이 **지금까지의 동작 그대로**다.
+   */
+  customerId?: string | null;
 };
 
 export type QuoteLinkChoices<T> = {
@@ -54,6 +64,16 @@ export type QuoteLinkChoices<T> = {
    * 지어내지 않는다.
    */
   selectedOutsideRepairCase: boolean;
+  /**
+   * 🔴 **무엇을 기준으로 후보를 모았는가**(2026-12-02). 화면이 「이 수리 건에 만든
+   * 견적서가 없습니다」와 「이 거래처의 견적서가 없습니다」를 가려 쓰려면 이 값이
+   * 있어야 한다 — sameRepairCase 의 길이만 보면 둘을 못 가른다.
+   *
+   * · `"repair-case"` — 수리 건을 골랐다(지금까지의 유일한 갈래)
+   * · `"customer"`    — 기타건이고 고객사로 모았다
+   * · `"none"`        — 기준이 하나도 없다(후보가 빈다)
+   */
+  scope: "repair-case" | "customer" | "none";
 };
 
 /**
@@ -66,11 +86,31 @@ export type QuoteLinkChoices<T> = {
 export function selectQuoteLinkChoices<T extends QuoteLinkSelectable>(
   options: readonly T[],
   repairCaseId: string | null | undefined,
-  selectedQuoteId: string | null | undefined
+  selectedQuoteId: string | null | undefined,
+  /**
+   * 🔵 **기타건에서만 쓴다**(2026-12-02). 수리 건을 골랐으면 쳐다보지 않는다.
+   * 안 넘기면 기타건 후보는 **빈 채로** 남는다 — 지금까지의 동작 그대로다.
+   */
+  customerId?: string | null
 ): QuoteLinkChoices<T> {
-  const sameRepairCase = repairCaseId
-    ? options.filter((option) => option.repairCaseId === repairCaseId)
-    : [];
+  // 🔴 **차례가 뜻을 갖는다** — 수리 건이 있으면 그것이 이긴다. 고객사로 먼저
+  //    떨어지면 수리건 줄의 후보가 그 거래처의 다른 건 견적서까지 넓어져, 이
+  //    계산이 막으려던 잘못 고르기가 돌아온다.
+  const scope: QuoteLinkChoices<T>["scope"] = repairCaseId
+    ? "repair-case"
+    : customerId
+      ? "customer"
+      : "none";
+  const sameRepairCase =
+    scope === "repair-case"
+      ? options.filter((option) => option.repairCaseId === repairCaseId)
+      : scope === "customer"
+        ? // 🔵 기타건. 🔴 **수리 건이 붙은 견적서도 후보에 든다** — 같은 거래처의
+          //    수리 건으로 만든 견적서를 기타건 줄에 다는 일이 실제로 있다
+          //    (한 줄로 묶어 청구하는 경우). 거르면 사람이 번호를 손으로 옮겨
+          //    적게 되고, 그러면 연결이 아니라 글자만 남는다.
+          options.filter((option) => (option.customerId ?? null) === customerId)
+        : [];
 
   const selectedInSame =
     !!selectedQuoteId && sameRepairCase.some((option) => option.id === selectedQuoteId);
@@ -79,12 +119,12 @@ export function selectQuoteLinkChoices<T extends QuoteLinkSelectable>(
   const selectedOutsideRepairCase = selectedExists && !selectedInSame;
 
   if (!selectedOutsideRepairCase) {
-    return { sameRepairCase, visible: [...sameRepairCase], selectedOutsideRepairCase };
+    return { sameRepairCase, visible: [...sameRepairCase], selectedOutsideRepairCase, scope };
   }
 
   const kept = new Set(sameRepairCase.map((option) => option.id));
   const visible = options.filter(
     (option) => kept.has(option.id) || option.id === selectedQuoteId
   );
-  return { sameRepairCase, visible, selectedOutsideRepairCase };
+  return { sameRepairCase, visible, selectedOutsideRepairCase, scope };
 }

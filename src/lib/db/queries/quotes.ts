@@ -800,12 +800,27 @@ export async function lookupIntakeForQuote(intakeNumber: string): Promise<QuoteI
  * 수리 건이 붙지 않은 견적서라 어느 건의 후보에도 뜨지 않는다.
  */
 export async function listQuoteOptions(): Promise<
-  { id: string; summaryLine: string; quoteDate: string; repairCaseId: string | null }[]
+  {
+    id: string;
+    summaryLine: string;
+    quoteDate: string;
+    repairCaseId: string | null;
+    /**
+     * 🔵 **기타건에서만 쓴다**(2026-12-02). 수리 건이 없는 줄은 "어느 건의
+     * 견적서인가"를 물을 기준이 없어 후보가 늘 비어 있었다 — 거기서 고객사로
+     * 좁힌다(domain/quote-link-options.ts).
+     * 🔴 **이름 글자가 아니라 id 다.** customer_name_text 로 맞추면 거래처 이름을
+     * 바꾼 날 조용히 어긋나고, 아무도 신고하지 않는다.
+     * 🔵 null 일 수 있다 — 마스터에 없는 거래처로 발행한 장이 있다(그 표의 칸 주석).
+     */
+    customerId: string | null;
+  }[]
 > {
   const rows = await db
     .select({
       id: quotes.id,
       repairCaseId: quotes.repairCaseId,
+      customerId: quotes.customerId,
       quoteNumber: quotes.quoteNumber,
       quoteDate: quotes.quoteDate,
       customerNameText: quotes.customerNameText,
@@ -822,6 +837,7 @@ export async function listQuoteOptions(): Promise<
     id: row.id,
     quoteDate: row.quoteDate,
     repairCaseId: row.repairCaseId,
+    customerId: row.customerId,
     summaryLine: buildQuoteSummaryLine({
       quoteNumber: row.quoteNumber,
       customerName: row.customerNameText,

@@ -231,6 +231,25 @@ const hintClass = "mt-1 text-xs text-zinc-500 dark:text-zinc-400";
  * domain/domestic-order-cell-edit.ts 의 DomesticOrderDueDateDraft 와 **같은 네
  * 칸**이다 — 표의 칸 편집과 이 폼이 같은 목록을 같은 모양으로 보낸다.
  */
+/**
+ * 🔴 **둘째 줄부터의** 견적서(2026-12-02). 첫 줄은 아래 quoteId · quoteNumber ·
+ * quoteIssuedDate 셋이 그대로 맡는다 — 그 셋이 부모 칸이고, 저장 통로가 딸린 표의
+ * 첫 줄을 거기 함께 쓴다.
+ *
+ * 🔵 **기타건에서만 보인다**(쓰는 분의 말씀 — 「기타건의 경우 견적서를 복수로」).
+ * 수리 건이 붙은 줄은 화면이 한 글자도 안 바뀐다.
+ *
+ * 🔵 줄마다 **두 길이 다 열린다** — 목록에서 고르거나(quoteId), 번호를 직접
+ * 적거나(quoteNumber). 둘 다 비면 저장할 때 그 줄은 버려진다(표의 check 와 같은
+ * 규칙이라 서버가 거절하기 전에 화면에서 먼저 턴다).
+ */
+type QuoteLinkDraft = {
+  key: string;
+  quoteId: string | null;
+  quoteNumber: string;
+  quoteIssuedDate: string;
+};
+
 type DueDateDraft = {
   key: string;
   dueDate: string;
@@ -346,6 +365,24 @@ export default function DomesticOrderEditForm({
   const [quoteIssuedDate, setQuoteIssuedDate] = useState(row?.quoteIssuedDate ?? "");
   const [quoteNumber, setQuoteNumber] = useState(row?.quoteNumber ?? "");
   const [quoteId, setQuoteId] = useState<string | null>(row?.quoteId ?? null);
+  /**
+   * 🔴 **둘째 줄부터**다 — 딸린 표(domestic_order_quotes)가 애초에 둘째 줄부터만
+   * 담는다. 첫 줄은 바로 위 셋(부모 칸)이고, 그래서 자르지 않고 그대로 쓴다.
+   *
+   * 🔵 **2026-12-02 이전 줄은 빈 배열**이고 그것이 맞다 — 그 줄의 견적서는 위
+   * 셋에 그대로 있고, 화면은 그것을 첫 줄로 그린다.
+   */
+  const [extraQuoteLinks, setExtraQuoteLinks] = useState<QuoteLinkDraft[]>(() =>
+    (row?.quoteLinks ?? []).map((link) => ({
+      key: link.id,
+      quoteId: link.quoteId,
+      // 🔴 **원본 손 값**을 담는다(display* 가 아니다). display* 를 담으면 연결된
+      // 견적서의 번호가 손 값 자리로 옮겨 적혀, 연결을 풀어도 안 돌아온다 —
+      // 부모 칸이 지키는 규칙과 같다(queries 의 mapDomesticOrderRow 머리말).
+      quoteNumber: link.quoteNumber ?? "",
+      quoteIssuedDate: link.quoteIssuedDate ?? "",
+    }))
+  );
   const [progressNote, setProgressNote] = useState(row?.progressNote ?? "");
   /**
    * 🔴 **옛 칼럼 둘**(`domestic_orders.delivered_date`·`delivered_by`). 이 폼에는
@@ -384,6 +421,9 @@ export default function DomesticOrderEditForm({
    */
   const pendingDueDateFocusRef = useRef<string | null>(null);
   const addDueDateButtonRef = useRef<HTMLButtonElement | null>(null);
+  // 🔵 납기요청일 쪽과 같은 까닭 — 줄을 지우면 포커스가 사라져 키보드 사용자가
+  //    갈 곳을 잃는다. 늘 있는 자리인 [추가] 단추로 돌려보낸다.
+  const addQuoteLinkButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const key = pendingDueDateFocusRef.current;
@@ -468,6 +508,35 @@ export default function DomesticOrderEditForm({
     );
   }
 
+  /**
+   * 🔵 **빈 줄로 시작한다** — 목록에서 고르거나 번호를 적거나, 둘 중 어느 길로
+   * 가는지는 사람이 정한다. 미리 채우면 안 고르고 저장만 해도 그 값이 박제된다.
+   */
+  function addQuoteLink() {
+    setExtraQuoteLinks((previous) => [
+      ...previous,
+      {
+        // 🔵 납기요청일 줄과 같은 길 — 브라우저에서 만든 uuid 다. 번호나 때로
+        //    짓지 않는 까닭은 줄을 지웠다 더하면 같은 열쇠가 되살아나서다.
+        key: generateClientUuid(),
+        quoteId: null,
+        quoteNumber: "",
+        quoteIssuedDate: "",
+      },
+    ]);
+  }
+
+  function updateQuoteLink(key: string, patch: Partial<Omit<QuoteLinkDraft, "key">>) {
+    setExtraQuoteLinks((previous) =>
+      previous.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry))
+    );
+  }
+
+  function removeQuoteLink(key: string) {
+    setExtraQuoteLinks((previous) => previous.filter((entry) => entry.key !== key));
+    addQuoteLinkButtonRef.current?.focus();
+  }
+
   function removeDueDate(key: string, index: number) {
     if (removeDueDateBlockedReason(index) !== null) return;
     setDueDates((previous) => previous.filter((entry) => entry.key !== key));
@@ -517,8 +586,21 @@ export default function DomesticOrderEditForm({
    * 경고를 띄워(아래 견적서 연결 칸), 풀지 말지는 사람이 정하게 한다.
    */
   const quoteChoices = useMemo(
-    () => selectQuoteLinkChoices(quoteOptions, repairCaseId, quoteId),
-    [quoteOptions, repairCaseId, quoteId]
+    // 🔵 넷째 인자는 **기타건에서만** 쓰인다(2026-12-02) — 수리 건을 골랐으면
+    //    그것이 이기고 고객사는 쳐다보지 않는다(domain/quote-link-options.ts).
+    () => selectQuoteLinkChoices(quoteOptions, repairCaseId, quoteId, customerId),
+    [quoteOptions, repairCaseId, quoteId, customerId]
+  );
+  /**
+   * 🔴 **둘째 줄부터의 후보**는 첫 줄과 따로 센다. 첫 줄이 고른 견적서를 붙잡아
+   * 두는 일(selectedOutsideRepairCase)이 둘째 줄의 목록까지 흔들면 안 되기
+   * 때문이다 — 여기서는 **연결 없음**으로 계산해 순수한 후보만 얻는다.
+   * 🔵 줄마다 다시 계산하지 않는 까닭: 후보는 줄과 무관하게 같다(수리 건 또는
+   * 고객사 하나로 정해진다). 줄마다 부르면 같은 배열을 줄 수만큼 다시 만든다.
+   */
+  const extraQuoteChoices = useMemo(
+    () => selectQuoteLinkChoices(quoteOptions, repairCaseId, null, customerId),
+    [quoteOptions, repairCaseId, customerId]
   );
 
   /**
@@ -713,6 +795,26 @@ export default function DomesticOrderEditForm({
       quoteIssuedDate,
       quoteNumber,
       quoteId,
+      /**
+       * 🔴 **둘째 줄부터만 보낸다.** 첫 줄은 위 셋(quoteId · quoteNumber ·
+       * quoteIssuedDate)이고, 그 셋은 이미 따로 실려 간다 — 여기 또 넣으면 같은
+       * 견적서가 두 줄로 저장된다.
+       *
+       * 🔵 부모 칸을 첫 줄로 삼는 까닭은 **고치는 길이 하나 더 있기** 때문이다 —
+       * 목록 화면의 셀 편집. 딸린 표에만 두면 그 길로 고친 번호가 견적서 탭에
+       * 안 나타난다(domain/domestic-order-quote-archive.ts 의 머리말).
+       *
+       * 🔴 **빈 줄은 보내지 않는다.** 연결도 번호도 없는 줄은 표의 check 가 막고
+       * (domestic_order_quotes_quote_or_number), 그러면 저장 전체가 거절당한다 —
+       * 사람이 [추가]만 누르고 아무것도 안 적는 일은 흔하므로 여기서 턴다.
+       */
+      quoteLinks: extraQuoteLinks
+        .map((entry) => ({
+          quoteId: entry.quoteId,
+          quoteNumber: entry.quoteNumber,
+          quoteIssuedDate: entry.quoteIssuedDate,
+        }))
+        .filter((entry) => entry.quoteId !== null || entry.quoteNumber.trim() !== ""),
       progressNote,
       // ⚠️ 🔴 **옛 칼럼 둘 — 입력칸이 없는데도 반드시 실어 보낸다.** 이 저장은
       // 모든 칼럼을 SET 하므로 여기서 빼면 그 칼럼이 지워지고, 그 칸을 PO 가
@@ -1249,6 +1351,115 @@ export default function DomesticOrderEditForm({
         </div>
 
         {renderText("quoteNumber", "견적서번호", quoteNumber, setQuoteNumber)}
+
+        {/* 🔴 **기타건에서만 보인다**(2026-12-02 쓰는 분의 요청 — 「기타건의 경우
+            견적서를 복수로 적을 수 있도록」). 수리 건이 붙은 줄은 이 묶음이 아예
+            안 그려지므로 그쪽 화면은 한 글자도 안 바뀐다.
+
+            🔵 위 칸 셋(견적서 연결 · 견적서번호 · 견적발행일)이 **첫 줄**이고,
+            여기는 둘째 줄부터다. 저장이 첫 줄을 부모 칸에 함께 쓴다. */}
+        {repairCaseId === "" && (
+          <fieldset className="sm:col-span-2 lg:col-span-3">
+            <legend className={editLabelClass}>견적서 더 달기</legend>
+            <p className={hintClass}>
+              기타건은 견적서를 여러 장 달 수 있습니다. 목록에서 고르거나, 목록에 없으면 번호를 직접
+              적으세요. 적은 번호로도 [견적서] 탭에서 공유폴더를 찾습니다.
+            </p>
+            {/* 🔴 「고를 것이 없다」와 「아직 안 더했다」는 다른 말이다 — 앞쪽은
+                거래처를 안 골랐거나 그 거래처의 견적서가 없는 것이고, 뒤쪽은
+                그냥 아직 안 누른 것이다. 섞어 적으면 사람이 단추를 안 누른다. */}
+            {extraQuoteChoices.scope === "none" ? (
+              <p className={hintClass}>
+                거래처를 먼저 고르면 그 거래처의 견적서를 고를 수 있습니다. 지금도 번호는 직접 적을 수
+                있습니다.
+              </p>
+            ) : (
+              extraQuoteChoices.visible.length === 0 && (
+                <p className={hintClass}>
+                  이 거래처로 만든 견적서가 없습니다 — 번호를 직접 적으세요.
+                </p>
+              )
+            )}
+            {extraQuoteLinks.length > 0 && (
+              <ul className="mt-2 flex flex-col gap-2">
+                {extraQuoteLinks.map((entry) => {
+                  /* 🔴 **줄마다 다시 센다.** 그 줄이 고른 견적서가 후보에 없으면
+                     (다른 거래처 것·옛 연결) select 의 value 가 어느 option 과도
+                     안 맞아 브라우저가 첫 항목을 보여 준다 — 화면은 「연결 없음」인데
+                     상태에는 연결이 남는 거짓말이 된다(첫 줄이 지키는 규칙과 같다). */
+                  const choices = selectQuoteLinkChoices(
+                    quoteOptions,
+                    repairCaseId,
+                    entry.quoteId,
+                    customerId
+                  );
+                  return (
+                    <li key={entry.key} className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="견적서 연결"
+                        className={`${editInputClass} w-auto min-w-[12rem] flex-1`}
+                        value={entry.quoteId ?? ""}
+                        disabled={disabled}
+                        onChange={(event) =>
+                          updateQuoteLink(entry.key, { quoteId: event.target.value || null })
+                        }
+                      >
+                        <option value="">연결 없음</option>
+                        {choices.visible.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.summaryLine}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        aria-label="견적서번호"
+                        className={`${editInputClass} w-auto min-w-[8rem] flex-1`}
+                        placeholder="견적서번호"
+                        value={entry.quoteNumber}
+                        disabled={disabled}
+                        onChange={(event) =>
+                          updateQuoteLink(entry.key, { quoteNumber: event.target.value })
+                        }
+                      />
+                      {/* 🔵 max 는 연도를 네 자리로 묶는 처방이다 — 납기요청일 칸과
+                          같다(date-input-limits.ts). min 은 그쪽도 안 쓴다. */}
+                      <input
+                        type="date"
+                        aria-label="견적발행일"
+                        max={DATE_INPUT_MAX}
+                        className={`${editInputClass} w-auto min-w-[9rem]`}
+                        value={entry.quoteIssuedDate}
+                        disabled={disabled}
+                        onChange={(event) =>
+                          updateQuoteLink(entry.key, { quoteIssuedDate: event.target.value })
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-700"
+                        disabled={disabled}
+                        onClick={() => removeQuoteLink(entry.key)}
+                      >
+                        삭제
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <button
+              type="button"
+              ref={addQuoteLinkButtonRef}
+              className="mt-2 rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-700"
+              disabled={disabled}
+              onClick={addQuoteLink}
+            >
+              견적서 추가
+            </button>
+            {fieldErrors.quoteLinks && <p className={editErrorClass}>{fieldErrors.quoteLinks}</p>}
+          </fieldset>
+        )}
         {/* 🔴 **납품일·납품자 칸이 여기 없다**(2026-11-08). 둘은 위 `납기요청일`
             묶음의 **줄 안**으로 들어갔다 — 회차마다 하나씩이라야 분할 납품을 적을
             수 있고(사용자 결정 1), 그래야 1번 줄의 납기일과 1번 줄의 납품일이

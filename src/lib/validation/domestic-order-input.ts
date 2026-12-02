@@ -75,6 +75,14 @@ const AMOUNT_PATTERN = /^\d{1,13}(?:\.\d{1,2})?$/;
  * 그 줄 하나 때문에 느려진다 — 이 칸에는 상한이 곧 안전장치다.
  */
 const MAX_DUE_DATES = 20;
+/**
+ * 한 줄에 달 수 있는 견적서 수(2026-12-02).
+ *
+ * 🔵 납기요청일과 같은 20 이다. 🔴 **상한을 두는 까닭은 모양이 아니라 안전이다** —
+ * 없으면 한 번의 저장으로 수천 줄을 넣을 수 있고, 그 줄들은 화면과 공유폴더
+ * 조회를 그만큼 느리게 만든다.
+ */
+const MAX_QUOTE_LINKS = 20;
 
 /** 납기일 메모("1차분")는 사람이 문장을 적는 칸이 아니라 짧은 한 줄이다. */
 const MAX_DUE_DATE_NOTE = MAX_SHORT_TEXT;
@@ -94,6 +102,24 @@ const MAX_DUE_DATE_NOTE = MAX_SHORT_TEXT;
  * 그 줄의 납품 기록이 사라진다.** 보내는 모양을 정하는 자리는 한 곳이다
  * (domain/domestic-order-cell-edit.ts 의 collectRowFields) — 거기 적힌 것만 나간다.
  */
+/**
+ * 이 줄에 달린 **견적서 한 장**(2026-12-02).
+ *
+ * 🔴 갈래가 둘이다 — `quoteId` 가 있으면 이 시스템이 만든 견적서이고, 없으면
+ * 사람이 **번호로만** 적은 줄이다. 둘 다 비면 그 줄은 **버린다**(표의 check 와
+ * 같은 규칙 — domestic_order_quotes_quote_or_number). 사람이 [추가]만 누르고
+ * 아무것도 안 적는 일이 흔한데, 그대로 보내면 저장 전체가 거절당한다.
+ *
+ * 🔵 `quoteNumber` 는 **연결이 있어도 비어 있을 수 있다** — 그때는 연결된
+ * 견적서의 번호를 쓴다(조회의 displayQuoteNumber).
+ */
+export type DomesticOrderQuoteLinkInput = {
+  quoteId: string | null;
+  quoteNumber: string | null;
+  /** "YYYY-MM-DD" 아니면 null. 🔵 비어 있는 것이 정상이다(번호의 연도로 때운다). */
+  quoteIssuedDate: string | null;
+};
+
 export type DomesticOrderDueDateInput = {
   /** "YYYY-MM-DD". 실제 달력에 있는 날이어야 한다. */
   dueDate: string;
@@ -140,6 +166,27 @@ export type DomesticOrderFields = {
   dueDates: DomesticOrderDueDateInput[];
   quoteIssuedDate: string | null;
   quoteNumber: string | null;
+  /**
+   * 🔴 이 줄의 **둘째 줄부터의** 견적서(2026-12-02). 첫 줄은 위 quoteNumber ·
+   * quoteIssuedDate · 아래 quoteId 셋이고, 그 셋은 이미 따로 실려 온다 —
+   * 여기 또 넣으면 같은 견적서가 두 줄로 저장된다.
+   *
+   * 🔵 부모 칸을 첫 줄로 삼는 까닭은 **고치는 길이 하나 더 있기** 때문이다(목록
+   * 화면의 셀 편집) — domain/domestic-order-quote-archive.ts 의 머리말.
+   *
+   * 🔴🔴 **`[]` 와 「없음」이 다른 말이다.**
+   *   · `[]`               — 「이 줄의 견적서는 **하나도 없다**」. 저장이 딸린 표를 **비운다.**
+   *   · `null`/칸 자체 없음 — 「이 payload 는 견적서를 **모른다**」. 저장이 **안 건드린다.**
+   *
+   * 🔵 **선택 칸인 까닭**: 안 넣는 것이 **올바른 기본**(모름)이다. 필수로 두면
+   * 이 칸과 상관없는 저장 통로·시험이 전부 빈 배열을 적어 넣게 되고, 그러면
+   * 「모름」이라고 적을 길이 사라져 그 통로들이 견적서를 날린다.
+   *
+   * 🔴 둘을 같게 두면 둘 중 하나가 반드시 깨진다: `[]` 를 「안 건드림」으로 읽으면
+   * 사람이 지운 줄이 남고, `null` 을 「전부 지움」으로 읽으면 **이 칸을 안 보내는
+   * 다른 저장 통로**(칸 하나만 고치는 셀 편집 등)가 그 줄의 견적서를 통째로 날린다.
+   */
+  quoteLinks?: DomesticOrderQuoteLinkInput[] | null;
   /**
    * 연결된 견적서. null 이 정상이다 — 견적서 없이 발주만 들어온 줄이 있다.
    * 연결하면 견적서번호·견적발행일·금액이 견적서를 따른다
@@ -266,6 +313,88 @@ export function validateDomesticOrderFields(
    * 붙일 수 있다. 목록 전체가 잘못된 경우(배열이 아니다 · 개수 상한 초과)만
    * `dueDates` 키를 쓴다.
    */
+  /**
+   * 이 줄에 달린 견적서들(2026-12-02).
+   *
+   * 🔴 **빈 줄은 조용히 버린다.** 연결도 번호도 없는 줄은 표의 check 가 막아
+   * 저장 전체를 거절시킨다 — 사람이 [추가]만 누른 경우라 오류를 낼 일이 아니다.
+   * 🔵 납기요청일 쪽이 「빈 줄을 뺄 수 없다」인 것과 **반대**인데, 까닭이 다르다:
+   * 저쪽은 날짜 없이 적힌 납품 기록이 말없이 사라지는 것을 막는 일이고, 여기서
+   * 버리는 줄에는 **아무 글자도 없다.**
+   *
+   * 오류 키는 `quoteLinks.{index}` 라 폼이 그 줄 밑에 붙일 수 있다. 목록 전체가
+   * 잘못된 경우(배열이 아니다 · 상한 초과)만 `quoteLinks` 를 쓴다.
+   */
+  function normalizeQuoteLinks(): DomesticOrderQuoteLinkInput[] | null {
+    const value = raw.quoteLinks;
+    // 🔴🔴 **안 보낸 것은 「없다」가 아니라 「모른다」다**(타입 쪽 주석). null 을
+    //    돌려주어 저장이 딸린 표를 안 건드리게 한다 — 칸 하나만 고치는 통로가
+    //    그 줄의 견적서를 통째로 날리는 일을 막는 유일한 자리다.
+    if (value === null || value === undefined) return null;
+    if (!Array.isArray(value)) {
+      fieldErrors.quoteLinks = "견적서 목록을 확인할 수 없습니다.";
+      // 🔵 모양이 깨진 입력도 **모른다**로 떨어뜨린다. 여기서 [] 를 주면 오류를
+      //    내면서 동시에 그 줄의 견적서를 지우게 된다.
+      return null;
+    }
+    if (value.length > MAX_QUOTE_LINKS) {
+      fieldErrors.quoteLinks = `견적서는 ${MAX_QUOTE_LINKS}개까지 달 수 있습니다.`;
+      return null;
+    }
+
+    const parsed: DomesticOrderQuoteLinkInput[] = [];
+    value.forEach((entry, index) => {
+      const key = `quoteLinks.${index}`;
+      if (entry === null || entry === undefined) return;
+      if (typeof entry !== "object" || Array.isArray(entry)) {
+        fieldErrors[key] = "견적서 값을 확인할 수 없습니다.";
+        return;
+      }
+      const record = entry as Record<string, unknown>;
+
+      let quoteId: string | null = null;
+      if (typeof record.quoteId === "string") {
+        const trimmed = record.quoteId.trim();
+        quoteId = trimmed === "" ? null : trimmed;
+      } else if (record.quoteId !== null && record.quoteId !== undefined) {
+        fieldErrors[key] = "견적서 연결 값을 확인할 수 없습니다.";
+        return;
+      }
+
+      let quoteNumber: string | null = null;
+      if (typeof record.quoteNumber === "string") {
+        const trimmed = record.quoteNumber.trim();
+        quoteNumber = trimmed === "" ? null : trimmed;
+      } else if (record.quoteNumber !== null && record.quoteNumber !== undefined) {
+        fieldErrors[key] = "견적서번호 값을 확인할 수 없습니다.";
+        return;
+      }
+
+      let quoteIssuedDate: string | null = null;
+      if (typeof record.quoteIssuedDate === "string") {
+        const trimmed = record.quoteIssuedDate.trim();
+        if (trimmed !== "") {
+          // 🔴 **달력에 있는 날인지까지 본다**(윗 칸들과 같은 함수). 여기서 안
+          //    거르면 DB 가 거절해 저장이 통째로 실패하고, 사람은 어느 줄이
+          //    잘못됐는지 모른 채 「저장이 안 된다」만 보게 된다.
+          if (!isValidDateString(trimmed)) {
+            fieldErrors[key] = "견적발행일을 확인할 수 없습니다.";
+            return;
+          }
+          quoteIssuedDate = trimmed;
+        }
+      } else if (record.quoteIssuedDate !== null && record.quoteIssuedDate !== undefined) {
+        fieldErrors[key] = "견적발행일 값을 확인할 수 없습니다.";
+        return;
+      }
+
+      // 🔴 표의 check 와 같은 규칙 — 둘 다 비면 그 줄은 없는 것이다.
+      if (quoteId === null && quoteNumber === null) return;
+      parsed.push({ quoteId, quoteNumber, quoteIssuedDate });
+    });
+    return parsed;
+  }
+
   function normalizeDueDates(): DomesticOrderDueDateInput[] {
     const value = raw.dueDates;
     if (value === null || value === undefined) return [];
@@ -498,6 +627,7 @@ export function validateDomesticOrderFields(
       dueDates,
       quoteIssuedDate: dates.quoteIssuedDate,
       quoteNumber: text.quoteNumber,
+      quoteLinks: normalizeQuoteLinks(),
       progressNote: text.progressNote,
       deliveredDate: dates.deliveredDate,
       deliveredBy: text.deliveredBy,

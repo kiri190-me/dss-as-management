@@ -5,6 +5,7 @@ import { db } from "../client";
 import {
   customers,
   domesticOrderDueDates,
+  domesticOrderQuotes,
   domesticOrders,
   repairCaseApprovals,
   repairCases,
@@ -448,6 +449,57 @@ async function checkReferences(
  * (validation 의 DomesticOrderDueDateInput 주석), 조회가 그 차례로 다시 읽으면
  * 사람이 보던 순서가 그대로 돌아온다.
  */
+/**
+ * 이 줄의 **견적서 목록**을 받은 그대로 만든다 — 전부 지우고 다시 넣는다
+ * (2026-12-02).
+ *
+ * 🔵 바로 아래 replaceDueDates 와 **같은 꼴**이고 같은 까닭이다: 폼이 목록을
+ * 통째로 편집하므로, 저장이 받는 것은 「이 줄의 견적서는 지금부터 이것이 전부」다.
+ *
+ * 🔴🔴 **`null` 이면 아무것도 안 한다.** 그것은 「견적서가 없다」가 아니라 「이
+ * payload 는 견적서를 모른다」는 뜻이다(validation 의 quoteLinks 주석). 칸 하나만
+ * 고치는 통로가 그 줄의 견적서를 통째로 날리는 일을 막는 자리가 여기다.
+ *
+ * ⚠️ **반드시 domestic_order_id 로 좁힌다** — 조건 없는 delete 는 이 표를 통째로
+ * 비운다. ⚠️ **반드시 부르는 쪽의 트랜잭션 안에서만** 부른다(tx 를 받는 이유).
+ *
+ * 🔵 **되얹을 값이 없다.** 납기요청일과 달리 이 표에는 서버가 제 손으로 적는 칸이
+ * 없다(완료·확정 같은 것). 그래서 지우고 다시 넣는 것으로 끝난다.
+ *
+ * 🔴 **이 표에는 둘째 줄부터만 들어간다.** 첫 줄은 부모 칸(domestic_orders 의
+ * quote_id · quote_number · quote_issued_date)이고, 그 셋은 이 저장이 이미 SET
+ * 한다. 🔵 그렇게 나눈 까닭은 부모 칸을 **고치는 길이 하나 더 있기** 때문이다 —
+ * 목록 화면의 셀 편집. 전부를 이 표에 담으면 그 길로 고친 번호가 견적서 탭에
+ * 안 나타난다(domain/domestic-order-quote-archive.ts 의 머리말).
+ */
+async function replaceQuoteLinks(
+  tx: Tx,
+  domesticOrderId: string,
+  fields: DomesticOrderFields
+) {
+  // 🔴 null 도 undefined 도 **모른다**이다 — 칸 자체가 없는 payload 가 보통이다.
+  const links = fields.quoteLinks;
+  if (links === null || links === undefined) return;
+
+  await tx
+    .delete(domesticOrderQuotes)
+    .where(eq(domesticOrderQuotes.domesticOrderId, domesticOrderId));
+
+  if (links.length === 0) return;
+
+  await tx.insert(domesticOrderQuotes).values(
+    links.map((link, index) => ({
+      domesticOrderId,
+      quoteId: link.quoteId,
+      quoteNumber: link.quoteNumber,
+      quoteIssuedDate: link.quoteIssuedDate,
+      // 차례는 배열 index + 1 이다 — 납기요청일과 같은 규칙. 폼에 늘어놓은
+      // 순서가 곧 차례라서, 조회가 그 차례로 읽으면 보던 순서가 돌아온다.
+      displayOrder: index + 1,
+    }))
+  );
+}
+
 async function replaceDueDates(
   tx: Tx,
   domesticOrderId: string,
@@ -889,6 +941,8 @@ export async function createDomesticOrder(params: {
     // 🔴 방금 만든 줄이라 **되얹을 옛 행이 없다**(빈 목록). 새 회차가 완료로 태어나는
     //    길은 그래서 아예 없다.
     await replaceDueDates(tx, inserted.id, params.fields, []);
+    // 🔵 새 줄에도 같은 자리에서 부른다 — 만들 때부터 견적서를 여러 장 달 수 있다.
+    await replaceQuoteLinks(tx, inserted.id, params.fields);
 
     // 🔴 새 줄에 적은 납기요청일도 수리 건과 묶는다(2026-10-30). 앞 값은 빈 목록이다
     // — 방금 생긴 줄이라 「고치기 전」이 없다. 수리 건 쪽이 비어 있으면 아무 일도
@@ -1034,6 +1088,7 @@ export async function updateDomesticOrder(params: {
     // 🔴 **아까 읽어 둔 옛 행들을 그대로 넘긴다** — 회차별 완료 표시는 그 안에만
     //    있고, 지운 뒤에는 무엇이 있었는지 알 길이 없다.
     await replaceDueDates(tx, params.id, params.fields, previousRows);
+    await replaceQuoteLinks(tx, params.id, params.fields);
 
     // 🔴 수리 건의 고객 요청 납기일도 같은 날짜로 맞춘다(2026-10-30). 같은 트랜잭션
     // 안이라 **한쪽만 써지는 일이 없다** — 수리 건 쪽이 실패하면 이 줄의 날짜도 함께

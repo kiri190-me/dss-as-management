@@ -250,15 +250,15 @@ describe("내자 줄의 견적서가 여럿일 때", () => {
     displayQuoteIssuedDate: quoteIssuedDate,
   });
 
-  test("🔴 딸린 표에 줄이 있으면 **그것이 전부**다 — 부모 칸을 더하지 않는다", () => {
+  test("🔴 **부모 칸이 첫 줄**이고 딸린 표가 그 뒤다", () => {
     const rows = domesticOrderQuoteArchiveRows(row("PARENT-1", "2026-01-05"), [
       row("A-1", "2026-02-01"),
       row("A-2", "2026-03-01"),
     ]);
     assert.deepEqual(
       rows.map((r) => r.displayQuoteNumber),
-      ["A-1", "A-2"],
-      "부모 칸이 섞였다 — 저장 통로가 첫 줄을 부모에 함께 쓰므로 첫 줄이 두 번 나온다"
+      ["PARENT-1", "A-1", "A-2"],
+      "부모 칸을 빼면 목록 화면의 셀 편집으로 고친 번호가 견적서 탭에 안 나타난다"
     );
   });
 
@@ -273,9 +273,16 @@ describe("내자 줄의 견적서가 여럿일 때", () => {
     }
   });
 
-  test("🔵 부모 칸에 번호가 없으면 **빈 목록**이다 — 빈 칸 하나를 그리지 않는다", () => {
+  test("🔵 부모 칸에 번호가 없으면 **그 줄만 빠진다** — 빈 칸 하나를 그리지 않는다", () => {
     for (const parent of [row(null), row(""), row("   "), null, undefined]) {
       assert.deepEqual(domesticOrderQuoteArchiveRows(parent, []), []);
+      // 🔴 부모가 비어도 딸린 줄은 그대로 선다 — 번호를 둘째 줄부터 적은 경우다.
+      assert.deepEqual(
+        domesticOrderQuoteArchiveRows(parent, [row("B-1", "2026-02-01")]).map(
+          (r) => r.displayQuoteNumber
+        ),
+        ["B-1"]
+      );
     }
   });
 

@@ -124,3 +124,78 @@ test("원본 배열을 건드리지 않고, 돌려준 배열도 원본과 따로
   assert.notEqual(choices.visible, options);
   assert.notEqual(choices.visible, choices.sameRepairCase);
 });
+
+/* ------------------------------------------------------------------ */
+/* 🔴 기타건 — 수리 건이 없는 줄 (2026-12-02)                          */
+/* ------------------------------------------------------------------ */
+/*
+ * 기타건은 수리 건이 없어 후보가 늘 비어 있었다. 그런데 거기도 견적서를
+ * 연결해야 한다(쓰는 분의 말씀 — 「여러건을 고를 수도 있고」). 🔴 전부를 열지
+ * 않고 **고객사**로 좁힌다 — 파일 머리말의 「전부를 보여 주는 쪽으로 물러나면
+ * 잘못 고르기가 돌아온다」가 그대로 선다.
+ */
+
+type CustomerOption = Option & { customerId: string | null };
+
+const byCustomer: CustomerOption[] = [
+  { id: "c1", repairCaseId: "rc-a", customerId: "cust-1", label: "1사 · A건" },
+  { id: "c2", repairCaseId: null, customerId: "cust-1", label: "1사 · 건 없음" },
+  { id: "c3", repairCaseId: "rc-b", customerId: "cust-2", label: "2사 · B건" },
+  { id: "c4", repairCaseId: null, customerId: null, label: "거래처 없음" },
+];
+
+test("🔴 기타건: 같은 고객사의 견적서가 후보다 — 수리 건이 붙은 것도 든다", () => {
+  const choices = selectQuoteLinkChoices(byCustomer, "", null, "cust-1");
+  assert.deepEqual(
+    choices.visible.map((option) => option.id),
+    ["c1", "c2"],
+    "같은 거래처인데 수리 건이 붙었다고 빼면, 사람이 번호를 손으로 옮겨 적게 된다"
+  );
+  assert.equal(choices.scope, "customer");
+});
+
+test("🔴 기타건: 다른 고객사 것은 안 뜬다 — 좁히는 것이 이 계산의 일이다", () => {
+  const choices = selectQuoteLinkChoices(byCustomer, "", null, "cust-2");
+  assert.deepEqual(
+    choices.visible.map((option) => option.id),
+    ["c3"]
+  );
+});
+
+test("🔴 수리 건을 골랐으면 **그것이 이긴다** — 고객사를 함께 넘겨도 넓어지지 않는다", () => {
+  const choices = selectQuoteLinkChoices(byCustomer, "rc-a", null, "cust-1");
+  assert.deepEqual(
+    choices.visible.map((option) => option.id),
+    ["c1"],
+    "고객사로 떨어지면 수리건 줄의 후보가 그 거래처 전체로 넓어진다"
+  );
+  assert.equal(choices.scope, "repair-case");
+});
+
+test("🔵 고객사를 안 넘기면 기타건 후보는 **빈 채로** 남는다 — 지금까지의 동작 그대로", () => {
+  const choices = selectQuoteLinkChoices(byCustomer, "", null);
+  assert.deepEqual(choices.visible, []);
+  assert.equal(choices.scope, "none");
+});
+
+test("🔵 거래처가 없는 줄은 후보가 없다 — null 끼리 맞춰 엉뚱한 장을 끌어오지 않는다", () => {
+  const choices = selectQuoteLinkChoices(byCustomer, "", null, null);
+  assert.deepEqual(choices.visible, []);
+  assert.equal(choices.scope, "none");
+  // 🔴 거래처가 **있는** 줄에서도 customerId 가 null 인 견적서는 안 끌어온다.
+  const picked = selectQuoteLinkChoices(byCustomer, "", null, "cust-1");
+  assert.equal(
+    picked.visible.some((option) => option.id === "c4"),
+    false
+  );
+});
+
+test("🔴 기타건에서도 지금 연결된 견적서는 남는다 — 다른 거래처 것이어도", () => {
+  const choices = selectQuoteLinkChoices(byCustomer, "", "c3", "cust-1");
+  assert.equal(
+    choices.visible.some((option) => option.id === "c3"),
+    true,
+    "빼면 select 가 '연결 없음'을 보여 주면서 상태에는 연결이 남는다"
+  );
+  assert.equal(choices.selectedOutsideRepairCase, true);
+});
