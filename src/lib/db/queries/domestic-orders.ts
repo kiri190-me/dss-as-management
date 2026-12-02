@@ -7,6 +7,7 @@ import { db } from "../client";
 import {
   customers,
   domesticOrderDueDates,
+  domesticOrderQuotes,
   domesticOrders,
   products,
   quoteItems,
@@ -441,6 +442,19 @@ export type DomesticOrderListItem = Omit<DomesticOrderJoinRow, "completedAt"> & 
    * 하고, 폼은 이 목록을 그대로 편집한다.
    */
   dueDates: DomesticOrderDueDate[];
+  /**
+   * 🔴 이 줄에 딸린 **견적서들**(2026-12-02). 기타건은 견적을 여러 건 묶어
+   * 처리한다 — 부모 칸 셋(quoteId · quoteNumber · quoteIssuedDate)은 그중
+   * **첫 줄**이고 이 목록이 전체다.
+   *
+   * 🔵 **비어 있는 것이 정상**이다. 2026-12-02 이전에 적힌 줄은 딸린 표에
+   * 아무것도 없고(마이그레이션이 자료를 안 옮겼다), 그때는 보여 주는 쪽이
+   * 부모 칸을 1건으로 본다(domain/domestic-order-quote-archive.ts 의
+   * domesticOrderQuoteArchiveRows). 여기서 부모 칸을 채워 넣지 않는 까닭은
+   * **저장이 이 목록을 그대로 되실어 보내기** 때문이다 — 채우면 한 번도
+   * 안 건드린 줄이 저장 한 번에 딸린 표로 옮겨 적힌다.
+   */
+  quoteLinks: DomesticOrderQuoteLink[];
 };
 
 /**
@@ -479,7 +493,14 @@ export function mapDomesticOrderRow(
    * 연결된 견적서의 공급가(부품 줄 합 + 작업비). 연결이 없거나 그 견적서가
    * 휴지통에 있으면 null 이고, 그때는 이 행에 손으로 적은 금액을 쓴다.
    */
-  linkedQuoteAmount: string | null = null
+  linkedQuoteAmount: string | null = null,
+  /**
+   * 이 줄에 딸린 견적서들. 납기요청일과 같은 까닭으로 **따로 읽어** 넘긴다 —
+   * 조인하면 견적 수만큼 같은 줄이 복제된다.
+   * 🔵 기본값이 빈 배열인 까닭: 이 매퍼를 부르는 자리가 여럿이고, 아직 딸린
+   * 견적서를 안 읽는 자리(고객 포털 등)가 있다. 거기서는 부모 칸만 보여도 맞다.
+   */
+  quoteLinks: DomesticOrderQuoteLink[] = []
 ): DomesticOrderListItem {
   // 🔴 납품 둘을 **한 번에** 정한다 — 따로 부르면 「무엇이 적혀 있는가」를 두 번
   // 판정하게 되고, 납품자만 적힌 줄에서 두 칸의 줄 수가 어긋나 표가 세로로
@@ -522,6 +543,9 @@ export function mapDomesticOrderRow(
     displayQuoteNumber: row.linkedQuoteNumber ?? row.quoteNumber,
     displayQuoteIssuedDate: row.linkedQuoteDate ?? row.quoteIssuedDate,
     displayAmountExcludingVat: linkedQuoteAmount ?? row.amountExcludingVat,
+    // 🔵 **부모 칸으로 채우지 않는다** — 타입 쪽 주석의 까닭. 비면 비운 채로
+    //    넘기고, 1건으로 보는 일은 보여 주는 쪽이 한다.
+    quoteLinks,
   };
 }
 
@@ -645,6 +669,9 @@ async function attachDomesticOrderExtras(
   rows: DomesticOrderJoinRow[]
 ): Promise<DomesticOrderListItem[]> {
   const dueDatesByOrderId = await loadDueDatesByOrderId(rows.map((row) => row.id));
+  // 🔵 딸린 견적서도 **같은 자리에서 한 번에** 읽는다(2026-12-02) — 납기요청일과
+  //    같은 꼴이라 줄 수가 늘어도 질의 수가 안 는다.
+  const quoteLinksByOrderId = await loadQuoteLinksByOrderId(rows.map((row) => row.id));
   // 연결된 견적서의 금액도 **질의 한 번으로** 걷어 온다 — 줄마다 읽으면 N+1 이다.
   const quoteAmounts = await loadQuoteAmounts(
     rows.map((row) => row.quoteId).filter((id): id is string => id !== null)
@@ -654,7 +681,8 @@ async function attachDomesticOrderExtras(
     mapDomesticOrderRow(
       row,
       dueDatesByOrderId.get(row.id) ?? [],
-      row.quoteId ? quoteAmounts.get(row.quoteId) ?? null : null
+      row.quoteId ? quoteAmounts.get(row.quoteId) ?? null : null,
+      quoteLinksByOrderId.get(row.id) ?? []
     )
   );
 }
@@ -842,6 +870,81 @@ async function loadQuoteAmounts(quoteIds: string[]): Promise<Map<string, string>
  * 비어 있을 때 순서가 매번 달라지지 않도록 날짜를 두 번째 기준으로 둔다 —
  * domestic_orders 목록이 created_at 을 두 번째로 두는 것과 같은 이유다.
  */
+/**
+ * 내자 줄에 딸린 **견적서 줄 하나**(2026-12-02).
+ *
+ * 🔴 **display* 와 원본 칸을 둘 다 싣는다** — 부모 칸이 그러는 것과 같은 까닭이다
+ * (mapDomesticOrderRow 의 머리말). 화면은 display* 를 그리고, 저장은 원본 칸을
+ * 그대로 되실어 보낸다. 섞으면 손으로 적은 번호가 견적서 번호로 바뀌어, 연결을
+ * 풀어도 돌아오지 않는다.
+ */
+export type DomesticOrderQuoteLink = {
+  id: string;
+  quoteId: string | null;
+  /** 화면에 그려지는 번호. 연결된 견적서가 **살아 있으면** 그쪽, 아니면 손 값. */
+  displayQuoteNumber: string | null;
+  displayQuoteIssuedDate: string | null;
+  /** 🔴 저장이 되실어 보낼 **원본 손 값**. display* 로 덮지 않는다. */
+  quoteNumber: string | null;
+  quoteIssuedDate: string | null;
+  displayOrder: number | null;
+};
+
+/**
+ * 그 줄들에 딸린 견적서를 한 번에 읽는다.
+ *
+ * 🔵 **납기요청일과 같은 꼴**이다(바로 아래 loadDueDatesByOrderId) — IN 으로 한
+ * 번에 읽고 Map 으로 묶는다. 지금 부르는 곳은 상세 한 줄뿐이지만 같은 모양으로
+ * 두면 목록이 쓰기 시작할 때 N+1 을 새로 만들 자리가 없다.
+ *
+ * 🔴 견적서를 잇는 조건이 **부모 칸과 글자까지 같다** — id 일치 + is_deleted =
+ * false. 다르게 적으면 같은 견적서가 부모 칸에서는 보이고 딸린 줄에서는 안 보이는
+ * (또는 그 반대의) 줄이 생긴다.
+ */
+async function loadQuoteLinksByOrderId(
+  orderIds: string[]
+): Promise<Map<string, DomesticOrderQuoteLink[]>> {
+  const grouped = new Map<string, DomesticOrderQuoteLink[]>();
+  // 빈 배열을 inArray 에 넘기면 뜻 없는 SQL 이 된다 — 아래 함수와 같은 처방이다.
+  if (orderIds.length === 0) return grouped;
+
+  const rows = await db
+    .select({
+      id: domesticOrderQuotes.id,
+      domesticOrderId: domesticOrderQuotes.domesticOrderId,
+      quoteId: domesticOrderQuotes.quoteId,
+      quoteNumber: domesticOrderQuotes.quoteNumber,
+      quoteIssuedDate: domesticOrderQuotes.quoteIssuedDate,
+      linkedQuoteNumber: linkedQuotes.quoteNumber,
+      linkedQuoteDate: linkedQuotes.quoteDate,
+      displayOrder: domesticOrderQuotes.displayOrder,
+    })
+    .from(domesticOrderQuotes)
+    .leftJoin(
+      linkedQuotes,
+      and(eq(linkedQuotes.id, domesticOrderQuotes.quoteId), eq(linkedQuotes.isDeleted, false))
+    )
+    .where(inArray(domesticOrderQuotes.domesticOrderId, orderIds))
+    .orderBy(asc(domesticOrderQuotes.displayOrder), asc(domesticOrderQuotes.createdAt));
+
+  for (const row of rows) {
+    const item: DomesticOrderQuoteLink = {
+      id: row.id,
+      quoteId: row.quoteId,
+      // 🔴 부모 칸의 display* 와 **같은 식**이다(mapDomesticOrderRow).
+      displayQuoteNumber: row.linkedQuoteNumber ?? row.quoteNumber,
+      displayQuoteIssuedDate: row.linkedQuoteDate ?? row.quoteIssuedDate,
+      quoteNumber: row.quoteNumber,
+      quoteIssuedDate: row.quoteIssuedDate,
+      displayOrder: row.displayOrder,
+    };
+    const bucket = grouped.get(row.domesticOrderId);
+    if (bucket) bucket.push(item);
+    else grouped.set(row.domesticOrderId, [item]);
+  }
+  return grouped;
+}
+
 async function loadDueDatesByOrderId(
   orderIds: string[]
 ): Promise<Map<string, DomesticOrderDueDate[]>> {
