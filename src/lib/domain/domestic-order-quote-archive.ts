@@ -112,6 +112,73 @@ export function resolveDomesticOrderQuoteArchiveLookup(
   return { status: "no-quote-date", quoteNumber };
 }
 
+// ── 🔴 여러 건 (2026-12-02) ──────────────────────────────────────────────
+//
+/**
+ * 중복을 거르는 열쇠의 구분자. 🔴 **그냥 이어 붙이면 안 된다** — 번호 「A1」 + 날짜
+ * 「2026-01-01」 과 번호 「A12026-01-01」 + 날짜 없음이 **같은 열쇠**가 되어 둘 중
+ * 하나가 조용히 사라진다. 번호에도 날짜에도 섞일 수 없는 제어문자(US)를 쓴다.
+ */
+const ARCHIVE_KEY_SEP = "";
+
+// 기타건은 한 줄에 견적서가 여럿이다(사용자 요청 2026-12-02 — 「내자정리에서
+// 기타건의 경우 견적서를 복수로 적을 수 있도록」 · 「추가된 견적서도 공유폴더에서
+// 찾을 수 있어야 한다」). 🔵 **위 단수 함수는 한 글자도 안 고쳤다** — 그 함수를
+// 그대로 돌려 쓰므로 한 줄짜리 판정이 두 곳으로 갈리지 않는다.
+
+/**
+ * 그 내자 줄의 견적 목록을 만든다.
+ *
+ * 🔴 **딸린 표가 비면 부모 칸을 1건으로 본다.** 2026-12-02 이전에 적힌 줄들은
+ * 딸린 표(domestic_order_quotes)에 아무것도 없다 — 마이그레이션이 자료를 옮기지
+ * 않았기 때문이다(운영 자료를 한 줄도 안 건드리려고 그렇게 정했다). 그 줄들이
+ * 지금까지처럼 보이려면 여기서 부모 칸으로 떨어져야 한다.
+ *
+ * 🔴 **둘을 합치지 않는다.** 저장 통로가 딸린 표의 첫 줄을 부모 칸에 함께 쓰므로,
+ * 딸린 표가 있는데 부모 칸까지 더하면 **첫 줄이 두 번** 나온다.
+ */
+export function domesticOrderQuoteArchiveRows(
+  parent: DomesticOrderQuoteArchiveRow | null | undefined,
+  linked: readonly DomesticOrderQuoteArchiveRow[] | null | undefined
+): DomesticOrderQuoteArchiveRow[] {
+  const rows = linked ?? [];
+  if (rows.length > 0) return [...rows];
+  if (!parent) return [];
+  // 🔵 번호도 발행일도 없는 부모 칸은 **줄이 아니다** — 넣으면 화면이 「번호가
+  //    없습니다」 한 줄을 띄우는 대신 빈 칸 하나를 더 그린다.
+  if (filled(parent.displayQuoteNumber) === "") return [];
+  return [parent];
+}
+
+/**
+ * 여러 줄을 각각 공유폴더 열쇠로 바꾼다.
+ *
+ * 🔴 **번호가 없는 줄은 빼고 돌려준다.** 띄울 폴더가 없는 줄이라 자리만 먹는다.
+ * 그래서 **빈 배열이 돌아올 수 있고**, 그때 화면은 지금까지와 같은 한 줄을 쓴다
+ * (DOMESTIC_ORDER_QUOTE_ARCHIVE_NO_NUMBER_TEXT).
+ *
+ * 🔴 **같은 번호·같은 연도는 한 번만** 띄운다. 사람이 같은 번호를 두 줄에 적거나,
+ * 연결된 견적서의 번호를 아래 칸에 또 적는 일이 흔하다 — 그대로 두면 **같은
+ * 폴더가 두 번** 열려 사람이 둘 중 어느 것이 맞는지 묻게 된다.
+ * 🔵 번호가 같아도 **연도가 다르면 다른 폴더**라 둘 다 띄운다.
+ */
+export function resolveDomesticOrderQuoteArchiveLookups(
+  rows: readonly DomesticOrderQuoteArchiveRow[] | null | undefined
+): DomesticOrderQuoteArchiveLookup[] {
+  const out: DomesticOrderQuoteArchiveLookup[] = [];
+  const seen = new Set<string>();
+  for (const row of rows ?? []) {
+    const lookup = resolveDomesticOrderQuoteArchiveLookup(row);
+    if (lookup.status === "no-quote-number") continue;
+    // 🔵 구분자는 글자가 아니다 — 번호에 섞일 수 없는 제어문자(US)를 쓴다.
+    const key = `${lookup.quoteNumber}${ARCHIVE_KEY_SEP + (lookup.status === "ready" ? lookup.quoteDate : "")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(lookup);
+  }
+  return out;
+}
+
 // ── 문장 ─────────────────────────────────────────────────────────────────
 //
 // 🔴 **화면 둘이 같은 글자를 쓴다** — 탭 페이지(서버)가 보여 주는 안내와, 통로가 같은

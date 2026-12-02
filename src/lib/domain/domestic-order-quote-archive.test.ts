@@ -8,7 +8,9 @@ import {
   DOMESTIC_ORDER_QUOTE_ARCHIVE_NO_NUMBER_TEXT,
   domesticOrderQuoteArchiveNoDateText,
   domesticOrderQuoteArchiveOnlyText,
+  domesticOrderQuoteArchiveRows,
   resolveDomesticOrderQuoteArchiveLookup,
+  resolveDomesticOrderQuoteArchiveLookups,
   type DomesticOrderQuoteArchiveLookup,
 } from "./domestic-order-quote-archive";
 import { quoteArchiveYearFromDate } from "./quote-archive-naming";
@@ -223,5 +225,100 @@ describe("🔴 폴더 찾는 규칙을 부르는 자리", () => {
         `${file} 가 폴더 찾는 규칙을 제 손으로 쓴다`
       );
     }
+  });
+});
+
+/**
+ * ============================================================================
+ * 한 줄에 견적서가 **여럿**일 때 (2026-12-02)
+ * ============================================================================
+ * 기타건은 견적을 여러 건 묶어 처리한다(사용자 요청 — 「여러건을 고를 수도 있고,
+ * 번호를 임의로 적을 수도 있어야 하는거야」 · 「추가된 견적서도 공유폴더에서 찾을
+ * 수 있어야 한다」).
+ *
+ * 여기서 못 박는 것은 셋이다:
+ *  · 🔴 **딸린 표가 비면 부모 칸으로 떨어진다** — 2026-12-02 이전 줄들이 지금까지처럼
+ *    보여야 한다(마이그레이션이 자료를 안 옮겼다)
+ *  · 🔴 **둘을 합치지 않는다** — 합치면 첫 줄이 두 번 나온다
+ *  · 🔴 **같은 폴더를 두 번 띄우지 않되**, 열쇠에 구분자가 있어 번호와 날짜가
+ *    뭉개지지 않는다
+ * ============================================================================
+ */
+describe("내자 줄의 견적서가 여럿일 때", () => {
+  const row = (quoteNumber: string | null, quoteIssuedDate: string | null = null) => ({
+    displayQuoteNumber: quoteNumber,
+    displayQuoteIssuedDate: quoteIssuedDate,
+  });
+
+  test("🔴 딸린 표에 줄이 있으면 **그것이 전부**다 — 부모 칸을 더하지 않는다", () => {
+    const rows = domesticOrderQuoteArchiveRows(row("PARENT-1", "2026-01-05"), [
+      row("A-1", "2026-02-01"),
+      row("A-2", "2026-03-01"),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => r.displayQuoteNumber),
+      ["A-1", "A-2"],
+      "부모 칸이 섞였다 — 저장 통로가 첫 줄을 부모에 함께 쓰므로 첫 줄이 두 번 나온다"
+    );
+  });
+
+  test("🔴 딸린 표가 **비면 부모 칸**을 1건으로 본다 — 옛 줄이 지금처럼 보여야 한다", () => {
+    for (const linked of [[], null, undefined]) {
+      const rows = domesticOrderQuoteArchiveRows(row("OLD-1", "2026-01-05"), linked);
+      assert.deepEqual(
+        rows.map((r) => r.displayQuoteNumber),
+        ["OLD-1"],
+        `딸린 표가 ${JSON.stringify(linked)} 일 때 부모로 안 떨어진다`
+      );
+    }
+  });
+
+  test("🔵 부모 칸에 번호가 없으면 **빈 목록**이다 — 빈 칸 하나를 그리지 않는다", () => {
+    for (const parent of [row(null), row(""), row("   "), null, undefined]) {
+      assert.deepEqual(domesticOrderQuoteArchiveRows(parent, []), []);
+    }
+  });
+
+  test("🔴 번호가 없는 줄은 **빠진다** — 띄울 폴더가 없는 줄이라 자리만 먹는다", () => {
+    const found = resolveDomesticOrderQuoteArchiveLookups([
+      row("A-1", "2026-02-01"),
+      row(null),
+      row("  "),
+      row("A-2", "2026-03-01"),
+    ]);
+    assert.deepEqual(
+      found.map((f) => (f.status === "no-quote-number" ? "?" : f.quoteNumber)),
+      ["A-1", "A-2"]
+    );
+    // 🔴 전부 번호가 없으면 **빈 배열**이고, 그때 화면은 지금까지와 같은 한 줄을 쓴다.
+    assert.deepEqual(resolveDomesticOrderQuoteArchiveLookups([row(null), row("")]), []);
+    assert.deepEqual(resolveDomesticOrderQuoteArchiveLookups(null), []);
+  });
+
+  test("🔴 같은 번호·같은 연도는 **한 번만** — 같은 폴더가 두 번 열리면 어느 쪽이 맞는지 묻게 된다", () => {
+    const found = resolveDomesticOrderQuoteArchiveLookups([
+      row("A-1", "2026-02-01"),
+      row("A-1", "2026-02-01"),
+    ]);
+    assert.equal(found.length, 1);
+  });
+
+  test("🔵 번호가 같아도 **연도가 다르면** 다른 폴더라 둘 다 띄운다", () => {
+    const found = resolveDomesticOrderQuoteArchiveLookups([
+      row("A-1", "2026-02-01"),
+      row("A-1", "2025-02-01"),
+    ]);
+    assert.equal(found.length, 2, "연도가 다른데 하나로 뭉갰다");
+  });
+
+  test("🔴 열쇠에 **구분자가 있다** — 번호와 날짜를 이어 붙이면 한 줄이 조용히 사라진다", () => {
+    // 구분자가 없으면 "A1" + "2026-01-01" 과 "A12026-01-01" + "" 가 같은 열쇠가 된다.
+    // 🔵 뒤쪽은 번호에 연도가 들어 있어 때운 날짜(2026-01-01)를 얻으므로 status 가 둘 다
+    //    ready 다 — 그래서 status 로는 안 갈리고 **구분자만이 둘을 가른다**.
+    const found = resolveDomesticOrderQuoteArchiveLookups([
+      row("A1", "2026-01-01"),
+      row("A12026-01-01", null),
+    ]);
+    assert.equal(found.length, 2, "🔴 구분자가 빠져 두 줄이 하나로 뭉갰다");
   });
 });
