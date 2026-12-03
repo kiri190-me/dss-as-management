@@ -591,17 +591,6 @@ export default function DomesticOrderEditForm({
     () => selectQuoteLinkChoices(quoteOptions, repairCaseId, quoteId, customerId),
     [quoteOptions, repairCaseId, quoteId, customerId]
   );
-  /**
-   * 🔴 **둘째 줄부터의 후보**는 첫 줄과 따로 센다. 첫 줄이 고른 견적서를 붙잡아
-   * 두는 일(selectedOutsideRepairCase)이 둘째 줄의 목록까지 흔들면 안 되기
-   * 때문이다 — 여기서는 **연결 없음**으로 계산해 순수한 후보만 얻는다.
-   * 🔵 줄마다 다시 계산하지 않는 까닭: 후보는 줄과 무관하게 같다(수리 건 또는
-   * 고객사 하나로 정해진다). 줄마다 부르면 같은 배열을 줄 수만큼 다시 만든다.
-   */
-  const extraQuoteChoices = useMemo(
-    () => selectQuoteLinkChoices(quoteOptions, repairCaseId, null, customerId),
-    [quoteOptions, repairCaseId, customerId]
-  );
 
   /**
    * 붙잡아 둔(고른 수리 건의 것이 아닌) 견적서 항목 앞에 붙일 말. 요약 줄
@@ -1363,26 +1352,12 @@ export default function DomesticOrderEditForm({
             {/* 🔵 아래 단추와 **같은 글자**다(2026-12-03 쓰는 분의 지정). 묶음 제목과
                 단추가 같은 말이어도 헷갈리지 않는다 — 단추는 테두리가 있고 묶음
                 제목은 작은 글자라 눈에 다르게 들어온다. */}
+            {/* 🔵 **설명을 두지 않는다**(2026-12-03 쓰는 분의 지정 — 「[견적서 추가]
+                밑에 있는 설명들을 없애줘」). 한 줄에 칸이 셋인데 그 위에 세 줄이
+                더 붙어 묶음이 설명문처럼 보였다.
+                🔵 쓰는 법은 칸 자신이 말한다 — 드롭다운의 「연결 없음」과 번호 칸의
+                placeholder(「견적서번호」)가 두 길을 다 보여 준다. */}
             <legend className={editLabelClass}>견적서 추가</legend>
-            <p className={hintClass}>
-              기타건은 견적서를 여러 장 달 수 있습니다. 목록에서 고르거나, 목록에 없으면 번호를 직접
-              적으세요. 적은 번호로도 [견적서] 탭에서 공유폴더를 찾습니다.
-            </p>
-            {/* 🔴 「고를 것이 없다」와 「아직 안 더했다」는 다른 말이다 — 앞쪽은
-                거래처를 안 골랐거나 그 거래처의 견적서가 없는 것이고, 뒤쪽은
-                그냥 아직 안 누른 것이다. 섞어 적으면 사람이 단추를 안 누른다. */}
-            {extraQuoteChoices.scope === "none" ? (
-              <p className={hintClass}>
-                거래처를 먼저 고르면 그 거래처의 견적서를 고를 수 있습니다. 지금도 번호는 직접 적을 수
-                있습니다.
-              </p>
-            ) : (
-              extraQuoteChoices.visible.length === 0 && (
-                <p className={hintClass}>
-                  이 거래처로 만든 견적서가 없습니다 — 번호를 직접 적으세요.
-                </p>
-              )
-            )}
             {extraQuoteLinks.length > 0 && (
               <ul className="mt-2 flex flex-col gap-2">
                 {extraQuoteLinks.map((entry) => {
