@@ -16,6 +16,9 @@ import {
   SERVICE_REPORT_CAUSE_LABELS,
   SERVICE_REPORT_CAUSES,
   SERVICE_REPORT_FINDINGS_INTRO,
+  SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS,
+  SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS,
+  SERVICE_REPORT_MATCHER_REPAIR_SUMMARY,
   SERVICE_REPORT_MAX_BODY_ROWS,
   SERVICE_REPORT_SUMMARY_INTRO,
 } from "@/lib/xlsx/service-report-template";
@@ -1543,4 +1546,208 @@ test("줄 번호가 붙은 오류도 그 칸 옆에 보인다", () => {
   assert.equal(serviceReportFieldError(null, "customerName"), null);
   // 접두사가 같은 다른 칸을 끌어오지 않는다.
   assert.equal(serviceReportFieldError({ "body.findingsIntro": "x" }, "body.findings"), null);
+});
+
+/**
+ * ============================================================================
+ * 🔴 매쳐 검사보고서의 기본 멘트 (2026-12-03 사용자 결정)
+ * ============================================================================
+ * 조건이 **둘 다** 맞아야 들어간다 — 매쳐이고, 검사보고서여야 한다.
+ * 🔴 넷을 **한 자리에서 함께** 못 박는다: 들어가는 한 갈래와 **안 들어가는 셋**.
+ *    들어가는 쪽만 재면 「늘 들어간다」로 바뀐 날 아무도 못 잡는다.
+ * ============================================================================
+ */
+
+/** 씨앗에 그 글을 얹은 것 — 서버 페이지가 넘기는 것과 같은 모양이다. */
+const MATCHER_SEED = {
+  ...SEED,
+  matcherInspection: {
+    findings: SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS,
+    actions: SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS,
+  },
+} as const;
+
+/** 접수 건 씨앗 — `productCategory` 만 갈아 끼운다. */
+const caseOf = (productCategory: string) => ({
+  customerName: "㈜한국반도체",
+  modelName: "MBK300-JS3",
+  lotNumber: "L2601",
+  serialNumber: "2601001",
+  receivedAt: "2026-08-20",
+  productCategory,
+  reportedSymptom: "Bias Fwd Drop",
+});
+
+test("🔴 매쳐 + 검사보고서면 확인내용·조치에 기본 멘트가 들어간다", () => {
+  const values = createServiceReportFormValues({
+    ...MATCHER_SEED,
+    kind: "INSPECTION",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+  });
+
+  assert.equal(values.findings, SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS);
+  assert.equal(values.actions, SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS);
+  // 🔴 **확인내용의 첫 줄은 품지 않는다** — 그것은 별도 칸이고 문서에서 윗줄로 찍힌다.
+  assert.equal(values.findingsIntro, SERVICE_REPORT_FINDINGS_INTRO);
+  assert.ok(!values.findings.includes(SERVICE_REPORT_FINDINGS_INTRO), values.findings);
+  // 🔴 **조치는 반대로 첫 줄을 품는다** — 그 칸에는 intro 칸이 따로 없다.
+  assert.ok(values.actions.startsWith(SERVICE_REPORT_ACTIONS_INTRO.INSPECTION), values.actions);
+});
+
+test("🔴 매쳐라도 **수리**보고서면 지금 그대로다 (2026-12-03 결정)", () => {
+  const values = createServiceReportFormValues({
+    ...MATCHER_SEED,
+    kind: "REPAIR",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+  });
+
+  assert.equal(values.findings, "");
+  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.REPAIR);
+});
+
+test("🔴 검사보고서라도 **매쳐가 아니면** 지금 그대로다", () => {
+  for (const category of [
+    productCategoryLabels.PAID_GENERATOR,
+    productCategoryLabels.PAID_TOTAL_CONTROLLER,
+  ]) {
+    const values = createServiceReportFormValues({
+      ...MATCHER_SEED,
+      kind: "INSPECTION",
+      repairCase: caseOf(category),
+    });
+    assert.equal(values.findings, "", category);
+    assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.INSPECTION, category);
+  }
+});
+
+test("🔵 매쳐 세 갈래(유상·무상·보류)가 **같은 라벨**이라 셋 다 들어간다", () => {
+  // 🔴 라벨을 글자로 박지 않고 표에서 꺼내 견준다 — 라벨이 바뀌는 날 이 시험이 먼저 깨진다.
+  const matcherLabels = WORKFLOW_TYPE_CODES.filter((code) => code.endsWith("_MATCHER")).map(
+    (code) => productCategoryLabels[code]
+  );
+  assert.equal(matcherLabels.length, 3, matcherLabels.join(" · "));
+  for (const label of matcherLabels) {
+    const values = createServiceReportFormValues({
+      ...MATCHER_SEED,
+      kind: "INSPECTION",
+      repairCase: caseOf(label),
+    });
+    assert.equal(values.findings, SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS, label);
+  }
+});
+
+test("🔵 씨앗이 그 글을 안 주면 매쳐·검사여도 지금 그대로다", () => {
+  // 씨앗을 손으로 짓는 자리(시험·형제 화면)가 이 칸을 몰라도 뜻이 통해야 한다.
+  const values = createServiceReportFormValues({
+    ...SEED,
+    kind: "INSPECTION",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+  });
+
+  assert.equal(values.findings, "");
+  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.INSPECTION);
+});
+
+test("🔴 접수 건이 없으면 매쳐인지 알 길이 없다 — 지금 그대로다", () => {
+  const values = createServiceReportFormValues({ ...MATCHER_SEED, kind: "INSPECTION" });
+
+  assert.equal(values.findings, "");
+  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.INSPECTION);
+});
+
+/**
+ * ============================================================================
+ * 🔴 매쳐 수리보고서 — 검사보고서를 베껴 오고, 정리에 전용 멘트 (2026-12-03)
+ * ============================================================================
+ * 🔴 **칸 둘의 성질이 다르다.** 한 자리에서 함께 못 박는다:
+ *    · 확인내용·조치 — **검사보고서가 있을 때만**. 없으면 지금까지와 같다.
+ *    · 정리         — **있든 없든** 들어간다.
+ * ============================================================================
+ */
+
+/** 같은 접수 건에 이미 있는 검사보고서에서 베껴 온 글. */
+const PRIOR = {
+  findings: "확인 1\n확인 2",
+  actions: "수리로써 이하의 작업을 실시합니다.\n- 바리콘 교환: 1개",
+} as const;
+
+const REPAIR_SEED = {
+  ...SEED,
+  matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY, priorInspection: PRIOR },
+} as const;
+
+test("🔴 매쳐 + 수리보고서 + 검사보고서가 있으면 확인내용·조치를 그대로 베껴 온다", () => {
+  const values = createServiceReportFormValues({
+    ...REPAIR_SEED,
+    kind: "REPAIR",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+  });
+
+  assert.equal(values.findings, PRIOR.findings);
+  // 🔴 **시제를 안 고친다** — 검사 시제(「…실시합니다.」)가 그대로 온다(사용자 결정).
+  assert.equal(values.actions, PRIOR.actions);
+  assert.ok(values.actions.startsWith(SERVICE_REPORT_ACTIONS_INTRO.INSPECTION), values.actions);
+  // 정리는 전용 멘트다.
+  assert.equal(values.summary, SERVICE_REPORT_MATCHER_REPAIR_SUMMARY);
+});
+
+test("🔴 매쳐 + 수리보고서인데 **검사보고서가 없으면** — 정리만 들어간다", () => {
+  const values = createServiceReportFormValues({
+    ...SEED,
+    kind: "REPAIR",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+    matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY, priorInspection: null },
+  });
+
+  // 🔵 베낄 것이 없으니 이 둘은 지금까지와 같다.
+  assert.equal(values.findings, "");
+  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.REPAIR);
+  // 🔴 정리는 **그래도** 들어간다 — 위 둘과 갈리는 자리다.
+  assert.equal(values.summary, SERVICE_REPORT_MATCHER_REPAIR_SUMMARY);
+});
+
+test("🔴 매쳐가 아니면 수리보고서도 지금 그대로다 (정리는 한 줄)", () => {
+  const values = createServiceReportFormValues({
+    ...REPAIR_SEED,
+    kind: "REPAIR",
+    repairCase: caseOf(productCategoryLabels.PAID_GENERATOR),
+  });
+
+  assert.equal(values.findings, "");
+  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.REPAIR);
+  assert.equal(values.summary, SERVICE_REPORT_SUMMARY_INTRO);
+});
+
+test("🔴 종류가 반대면 서로 안 쓴다 — 검사에 matcherRepair, 수리에 matcherInspection", () => {
+  // 매쳐 + **검사**: matcherRepair 를 줘도 안 쓴다. 「정리」 구역 자체가 없다.
+  const inspection = createServiceReportFormValues({
+    ...MATCHER_SEED,
+    ...REPAIR_SEED,
+    kind: "INSPECTION",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+  });
+  assert.equal(inspection.findings, SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS);
+  assert.equal(inspection.summary, "", "검사보고서에 정리가 들어갔다");
+
+  // 매쳐 + **수리**: matcherInspection 을 줘도 안 쓴다 — 베껴 온 글이 이긴다.
+  const repair = createServiceReportFormValues({
+    ...MATCHER_SEED,
+    ...REPAIR_SEED,
+    kind: "REPAIR",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+  });
+  assert.equal(repair.findings, PRIOR.findings);
+  assert.notEqual(repair.findings, SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS);
+});
+
+test("🔵 씨앗이 matcherRepair 를 안 주면 매쳐 수리보고서도 지금 그대로다", () => {
+  const values = createServiceReportFormValues({
+    ...SEED,
+    kind: "REPAIR",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+  });
+
+  assert.equal(values.findings, "");
+  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.REPAIR);
+  assert.equal(values.summary, SERVICE_REPORT_SUMMARY_INTRO);
 });

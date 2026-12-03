@@ -11,7 +11,10 @@ import {
   canEditServiceReports,
 } from "@/lib/auth/service-report-authorization";
 import { readSession } from "@/lib/auth/session";
-import { getServiceReportForEdit } from "@/lib/db/queries/service-reports";
+import {
+  getServiceReportForEdit,
+  listServiceReportsForRepairCase,
+} from "@/lib/db/queries/service-reports";
 import { toKstDateOnly } from "@/lib/domain/date-only";
 import { repairCaseDetailHrefs } from "@/lib/domain/repair-case-detail-tabs";
 import type { ServiceReportBodyMetrics } from "@/lib/domain/service-report-body-wrap";
@@ -20,6 +23,8 @@ import {
   SERVICE_REPORT_DEFAULT_KIND,
 } from "@/lib/domain/service-report-form";
 import { serviceReportKindFromParam } from "@/lib/domain/service-report-kind-param";
+// 🔴 매쳐인지 가르는 라벨 — **글자로 박지 않는다**(라벨이 바뀌면 함께 따라간다).
+import { productCategoryLabels } from "@/lib/domain/types";
 import { resolveRepairCaseForServer } from "@/lib/server/repair-case-resolver";
 import { readServiceReportTemplateForCase } from "@/lib/storage/service-report-template";
 import {
@@ -35,6 +40,9 @@ import {
   SERVICE_REPORT_ACTIONS_INTRO,
   SERVICE_REPORT_CAUSE_LABELS,
   SERVICE_REPORT_FINDINGS_INTRO,
+  SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS,
+  SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS,
+  SERVICE_REPORT_MATCHER_REPAIR_SUMMARY,
   SERVICE_REPORT_MAX_BODY_ROWS,
   SERVICE_REPORT_SUMMARY_INTRO,
   readServiceReportBodyMetrics,
@@ -208,6 +216,44 @@ export default async function ServiceReportPage({
   const templateKind =
     saved?.values.kind ?? serviceReportKindFromParam(kindParam) ?? SERVICE_REPORT_DEFAULT_KIND;
 
+  /**
+   * 🔴 **매쳐 수리보고서를 새로 만들 때, 같은 접수 건의 검사보고서를 베껴 온다**
+   * (2026-12-03 사용자 결정).
+   *
+   * ── 🔴 언제 안 읽는가 ──────────────────────────────────────────────────
+   * 조건 셋이 **다 맞을 때만** DB 를 친다. 하나라도 어긋나면 **조회를 아예 안
+   * 한다** — 보고서를 여는 흔한 길(저장된 장 열기 · 검사보고서 만들기 ·
+   * 제너레이터)에 쿼리를 두 번 더 얹지 않는다.
+   *
+   *   · `saved === null`      — **새로 만드는 중**이어야 한다. 저장된 장을 열 때는
+   *                             저장된 값이 이기고, 베낀 글이 그것을 덮으면 안 된다.
+   *   · `templateKind` 가 REPAIR
+   *   · 접수 건이 **매쳐**
+   *
+   * ── 🔴 왜 기존 함수 둘을 잇는가 ────────────────────────────────────────
+   * 본문은 `service_report_lines` 에 **줄 단위로** 저장돼 있고, 그것을 폼 값으로
+   * 되돌리는 규칙(구역 차례 · **빈 줄도 한 번호를 차지한다**)이
+   * `getServiceReportForEdit` 안에 있다. 여기서 질의를 새로 쓰면 그 규칙을 **두
+   * 벌로** 적게 되고, 한쪽만 고쳐지는 날 사람이 띄워 둔 문단이 조용히 사라진다.
+   *
+   * 🔵 목록은 이미 **발행일 내림차순 → 만든 시각 내림차순**이라 첫 줄이 가장
+   *    최근이다. 검사보고서가 여러 장이면 **마지막에 낸 것**을 베낀다.
+   */
+  const priorInspection =
+    saved === null &&
+    templateKind === "REPAIR" &&
+    resolved.productCategory === productCategoryLabels.PAID_MATCHER
+      ? await (async () => {
+          const reports = await listServiceReportsForRepairCase(resolved.id);
+          const latest = reports.find((report) => report.kind === "INSPECTION");
+          if (!latest) return null;
+          const detail = await getServiceReportForEdit(latest.id);
+          if (!detail) return null;
+          // 🔴 **그대로** 베낀다 — 시제도 안 고친다(사용자 결정). 사람이 고치는 자리다.
+          return { findings: detail.values.findings, actions: detail.values.actions };
+        })()
+      : null;
+
   let choices: ServiceReportChoices | null = null;
   let bodyMetrics: ServiceReportBodyMetrics | null = null;
   let templateError: string | null = null;
@@ -276,6 +322,23 @@ export default async function ServiceReportPage({
         //    씨앗이 그중 하나를 고른다 — 고르는 규칙이 한 자리에만 있다.
         actionsIntro: SERVICE_REPORT_ACTIONS_INTRO,
         summaryIntro: SERVICE_REPORT_SUMMARY_INTRO,
+        // 🔴 **매쳐 검사보고서의 기본 멘트 둘**(2026-12-03 사용자 결정). 여기서는
+        //    **그냥 넘기기만** 한다 — 쓸지 말지는 씨앗이 정한다
+        //    (`createServiceReportFormValues`: 매쳐이고 검사일 때만).
+        //    🔴 판정을 여기 두면 「어느 때 쓰는가」가 두 자리가 되고, 종류를
+        //       화면에서 바꿀 때의 셈과 어긋난다.
+        matcherInspection: {
+          findings: SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS,
+          actions: SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS,
+        },
+        // 🔴 **매쳐 수리보고서**(2026-12-03). 고정 멘트와 **베껴 온 글**을 함께
+        //    넘긴다 — 쓸지 말지는 여기서 안 정한다(씨앗이 종류·장비로 가른다).
+        //    🔵 `priorInspection` 은 위에서 **매쳐 수리일 때만** 읽었다. 그 밖에는
+        //       null 이고, 그러면 확인내용·조치가 지금까지와 똑같다.
+        matcherRepair: {
+          summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY,
+          priorInspection,
+        },
         // 🔴 형식에서 뽑은 품명은 **이 목록 안에 있을 때만** 골라진다. 양식을 못
         //    읽었으면 빈 목록이 가고, 그러면 아무것도 안 고른다(사람이 고른다).
         productNames: choices?.productNames ?? [],

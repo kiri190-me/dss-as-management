@@ -247,6 +247,48 @@ export type ServiceReportFormSeed = {
    */
   summaryIntro: string;
   /**
+   * 🔴 **매쳐 검사보고서의 기본 본문 둘**(2026-12-03 사용자 결정).
+   * `SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS` · `…_ACTIONS` 가 그대로 온다.
+   *
+   * 🔴 **매쳐이고 검사일 때만** 쓴다 — 고르는 규칙은 아래
+   * `createServiceReportFormValues` 한 자리에 있다. 제너레이터·토탈컨트롤러와
+   * 수리보고서는 지금 문구 그대로다.
+   *
+   * ⚠️ **안 줘도 된다.** 안 주면 지금까지와 똑같이 확인내용 본문은 빈 칸이고
+   * 조치는 `actionsIntro[kind]` 한 줄이다 — 씨앗을 손으로 짓는 자리(시험·형제
+   * 화면)가 이 칸을 몰라도 뜻이 통한다.
+   *
+   * 🔴 **문장을 여기 적지 않는다.** 이 파일은 브라우저에서도 돌아
+   * `@/lib/xlsx/*` 를 값으로 못 가져온다(머리말) — 그래서 서버 페이지가 읽어
+   * 넘기는 길이고, 그 길은 `findingsIntro`·`actionsIntro` 가 이미 쓰고 있다.
+   */
+  matcherInspection?: { findings: string; actions: string } | null;
+  /**
+   * 🔴 **매쳐 수리보고서의 기본값**(2026-12-03 사용자 결정). 칸 둘의 **성질이
+   * 다르다** — 그래서 한 칸 안에서 나눠 둔다:
+   *
+   *   · `summary`         — **고정 멘트**(`SERVICE_REPORT_MATCHER_REPAIR_SUMMARY`).
+   *                         검사보고서가 있든 없든 들어간다.
+   *   · `priorInspection` — **건마다 다른 값**. 같은 접수 건에 이미 있는
+   *                         **검사보고서의 확인내용·조치를 그대로** 베껴 온 것이다.
+   *                         그 보고서가 없으면 **null** 이고, 그때는 지금까지와
+   *                         똑같다(확인내용 빈 칸 · 조치 한 줄).
+   *
+   * 🔴 **시제를 안 고친다.** 베껴 오는 조치의 첫 줄은 검사 시제
+   * (「…실시합니다.」)인데 수리보고서의 시제는 「…실시하였습니다.」다. 그래도
+   * **그대로 옮긴다**(사용자 결정 — 「그대로 붙여넣고」). 사람이 고치는 자리다.
+   *
+   * 🔴 **열 때 한 번만 베낀다.** 검사보고서를 나중에 고쳐도 이미 저장된 수리
+   * 보고서는 따라가지 않는다 — 저장된 장을 열 때는 이 함수를 아예 안 부른다
+   * (서버 페이지의 삼항).
+   *
+   * ⚠️ **안 줘도 된다.** 안 주면 매쳐 수리보고서도 지금까지와 똑같다.
+   */
+  matcherRepair?: {
+    summary: string;
+    priorInspection: { findings: string; actions: string } | null;
+  } | null;
+  /**
    * 「품명」 드롭다운의 목록(`choices.productNames`). 형식에서 뽑은 값을 **이
    * 목록 안에서만** 고르므로, 목록을 못 읽었으면 빈 배열로 두면 된다 — 그러면
    * 아무것도 안 고른다(`serviceReportProductNameFromModel`).
@@ -700,6 +742,29 @@ export function createServiceReportFormValues(seed: ServiceReportFormSeed): Serv
 
   const kind = seed.kind ?? SERVICE_REPORT_DEFAULT_KIND;
 
+  /**
+   * 🔴 **매쳐 검사보고서의 기본 멘트를 쓸 것인가** (2026-12-03 사용자 결정).
+   *
+   * 조건이 **둘 다** 맞아야 한다 — 매쳐이고, 검사보고서여야 한다. 제너레이터·
+   * 토탈컨트롤러와 수리보고서는 지금 문구 그대로다.
+   *
+   * 🔴 **「Matcher」를 글자로 박지 않는다.** `productCategoryLabels` 에서 꺼내
+   * 견준다 — 그 라벨을 바꾸는 날 이 줄이 조용히 안 맞게 되는 것을 막는다.
+   * 🔵 매쳐 워크플로는 셋(유상·무상·보류)인데 **라벨이 하나로 같으므로**
+   * 대표로 하나만 꺼내면 된다(위 PRODUCT_CATEGORY_TEXTS 가 그 짝지음을 쓴다).
+   *
+   * 🔵 씨앗이 그 글을 안 주면(`matcherInspection` 이 없거나 null) **매쳐·검사여도
+   * 지금까지와 똑같다** — 빈 칸과 한 줄짜리 문구다.
+   */
+  const isMatcher = repairCase?.productCategory === productCategoryLabels.PAID_MATCHER;
+  const matcherInspection =
+    kind === "INSPECTION" && isMatcher ? (seed.matcherInspection ?? null) : null;
+  /**
+   * 🔴 **매쳐 수리보고서**(2026-12-03 사용자 결정). 위와 **종류가 반대**다 —
+   * 그래서 둘이 한꺼번에 차는 일은 없다.
+   */
+  const matcherRepair = kind === "REPAIR" && isMatcher ? (seed.matcherRepair ?? null) : null;
+
   return {
     kind,
 
@@ -744,7 +809,18 @@ export function createServiceReportFormValues(seed: ServiceReportFormSeed): Serv
     causes: [],
 
     findingsIntro: seed.findingsIntro,
-    findings: "",
+    /**
+     * 🔴 **매쳐 검사보고서에만** 기본 멘트가 들어간다(2026-12-03 사용자 결정).
+     * 그 밖에는 지금까지와 똑같이 **빈 칸**이다 — 사람이 적는다.
+     *
+     * 🔵 `findingsIntro` 는 여기 안 품는다. 그것은 **별도 칸**이고 문서에서 이
+     * 본문의 **윗줄**로 찍힌다(양식의 글상자에 원래 있던 문장이다).
+     */
+    /**
+     * 🔵 **매쳐 수리보고서**는 같은 접수 건의 **검사보고서에서 베껴 온다**
+     * (2026-12-03). 그 보고서가 없으면 여기도 빈 칸이다.
+     */
+    findings: matcherInspection?.findings ?? matcherRepair?.priorInspection?.findings ?? "",
     /**
      * 🔴 정형 문구를 **본문의 첫 줄로** 미리 적어 둔다. 사람이 그 아래에 항목을
      * 이어 적고, 필요 없으면 지운다 — 여느 본문 글자와 똑같다.
@@ -755,9 +831,17 @@ export function createServiceReportFormValues(seed: ServiceReportFormSeed): Serv
      */
     // 🔴 종류에 맞는 문구다 — 검사는 「…실시합니다.」, 수리는 「…실시하였습니다.」
     //    (시제. `SERVICE_REPORT_ACTIONS_INTRO` 참조).
-    actions: seed.actionsIntro[kind],
+    //    🔴 **매쳐 검사보고서면** 그 문구를 첫 줄로 품은 **여러 줄**이 들어간다
+    //       (2026-12-03 — 첫 줄은 글자까지 같다. 아래 matcherInspection 참조).
+    //    🔴 **매쳐 수리보고서**는 검사보고서의 조치를 **그대로** 베껴 온다 —
+    //       첫 줄의 시제(「…실시합니다.」)까지 그대로다(사용자 결정). 사람이 고친다.
+    actions:
+      matcherInspection?.actions ?? matcherRepair?.priorInspection?.actions ?? seed.actionsIntro[kind],
     // ⚠️ 검사 보고서에는 「정리」 구역이 없다 — 그때는 미리 채우지 않는다.
-    summary: kind === "REPAIR" ? seed.summaryIntro : "",
+    //    🔴 **매쳐 수리보고서**는 전용 멘트가 **대신** 들어간다(품는 것이 아니다 —
+    //       첫 문장이 `summaryIntro` 와 다르다. `SERVICE_REPORT_MATCHER_REPAIR_SUMMARY`).
+    //    🔵 검사보고서가 없어도 이 멘트는 들어간다 — 위 findings·actions 와 다른 점이다.
+    summary: kind === "REPAIR" ? (matcherRepair?.summary ?? seed.summaryIntro) : "",
 
     remark: "",
   };

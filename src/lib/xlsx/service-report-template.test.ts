@@ -49,6 +49,9 @@ import {
   SERVICE_REPORT_CLOSING_TRAILING_ROWS,
   SERVICE_REPORT_FINDINGS_INTRO,
   SERVICE_REPORT_FINDINGS_ROW_OFFSET,
+  SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS,
+  SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS,
+  SERVICE_REPORT_MATCHER_REPAIR_SUMMARY,
   SERVICE_REPORT_MAX_BODY_ROWS,
   SERVICE_REPORT_OCCURRED_ON_PLACEHOLDER,
   SERVICE_REPORT_SECTION_GAP_ROWS,
@@ -3085,6 +3088,110 @@ test("🔴 정형 문구가 원본 양식과 코드 포인트까지 같다", () 
   // 전각 공백(U+3000)도 전각 마침표(U+FF0E)도 섞이지 않았다.
   assert.ok(!SERVICE_REPORT_FINDINGS_INTRO.includes("　"), "전각 공백이 섞였다");
   assert.equal(SERVICE_REPORT_FINDINGS_INTRO.at(-1), ".");
+});
+
+/**
+ * 🔴 **매쳐 검사보고서의 기본 멘트 둘** (2026-12-03 사용자 결정).
+ *
+ * 위의 한 줄짜리 문구들과 달리 **본문 여러 줄**이고, 들어가는 자리도 다르다 —
+ * 확인내용 쪽은 `findingsIntro` 를 **안 품고**(그것은 별도 칸), 조치 쪽은
+ * 첫 줄로 **품는다**(그 칸에는 intro 칸이 따로 없다).
+ *
+ * 🔴 **기호 셋이 ASCII 가 아니다**(`±` `・` `Ω`). 눈으로 베끼면 비슷하게 생긴
+ * 다른 코드 포인트가 섞여도 아무도 못 잡는다 — 특히 `Ω` 는 **옴 기호(U+2126)**와
+ * **그리스 대문자 오메가(U+03A9)**가 화면에서 구별되지 않는다. 발행본에 쓰는
+ * 것은 **U+03A9** 다. 여기서 코드 포인트로 못 박는다.
+ */
+test("🔴 매쳐 검사보고서의 기본 멘트 — 줄 수와 기호가 코드 포인트까지 같다", () => {
+  const findings = SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS.split("\n");
+  const actions = SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS.split("\n");
+
+  assert.equal(findings.length, 10, findings.join(" / "));
+  assert.equal(actions.length, 6, actions.join(" / "));
+
+  /**
+   * 🔴 **조치의 첫 줄은 같은 문장을 두 벌 적은 것이 아니라 그 상수 자체다.**
+   * 시제가 바뀌는 날 한쪽만 고쳐지는 것을 막는다.
+   */
+  assert.equal(actions[0], SERVICE_REPORT_ACTIONS_INTRO.INSPECTION);
+
+  // 🔴 확인내용은 그 윗줄(별도 칸)을 **안 품는다** — 품으면 문서에 두 번 찍힌다.
+  assert.ok(
+    !SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS.includes(SERVICE_REPORT_FINDINGS_INTRO),
+    "확인내용 본문이 intro 를 품었다"
+  );
+
+  /**
+   * 🔴 **ASCII 와 한글 밖의 글자를 전부 센다.** 「없는가」가 아니라 «무엇이
+   * 있는가»를 적어 두는 자리다 — 새 기호가 섞여 들어오면 이 줄이 먼저 깨진다.
+   */
+  const outside = new Set<string>();
+  for (const ch of SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS + SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS) {
+    const code = ch.codePointAt(0)!;
+    if (code > 0x7f && !(code >= 0xac00 && code <= 0xd7a3)) outside.add(ch);
+  }
+  assert.deepEqual(
+    [...outside].map((ch) => `${ch} U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`).sort(),
+    ["± U+00B1", "Ω U+03A9", "・ U+30FB"].sort()
+  );
+
+  // 🔴 옴 기호(U+2126)·반각 가운뎃점(U+FF65)·전각 공백(U+3000)이 섞이지 않았다.
+  for (const [name, char] of [
+    ["옴 기호(U+2126)", "Ω"],
+    ["반각 가운뎃점(U+FF65)", "･"],
+    ["전각 공백(U+3000)", "　"],
+  ] as const) {
+    assert.ok(
+      !SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS.includes(char),
+      `확인내용에 ${name} 가 섞였다`
+    );
+  }
+
+  /**
+   * 🔵 **줄바꿈을 손으로 넣지 않았다** — 양식 폭에 맞추는 것은 채우개가 한다.
+   * 여기서 접어 두면 폭이 바뀐 날 두 번 접힌다.
+   */
+  for (const line of [...findings, ...actions]) {
+    assert.ok(line.trim() !== "", "빈 줄이 섞였다");
+    assert.equal(line, line.trim(), `줄 끝에 공백이 남았다: ${JSON.stringify(line)}`);
+  }
+});
+
+/**
+ * 🔴 **매쳐 수리보고서의 「정리」 멘트** (2026-12-03 사용자 결정).
+ *
+ * 🔴 조치 쪽과 **반대로** 기존 문구를 **안 품는다** — 발행본의 첫 문장이
+ * `SERVICE_REPORT_SUMMARY_INTRO` 와 다른 문장이라 **대신 들어간다.**
+ * 그 둘을 한 줄에서 함께 못 박는다: 하나는 품고(조치) 하나는 안 품는다(정리).
+ */
+test("🔴 매쳐 수리보고서의 정리 멘트 — 세 줄이고 기존 문구를 품지 않는다", () => {
+  const lines = SERVICE_REPORT_MATCHER_REPAIR_SUMMARY.split("\n");
+  assert.equal(lines.length, 3, lines.join(" / "));
+  assert.equal(lines[0], "상기 조치 후 통전검사를 실시하여 이하의 항목을 확인하였습니다.");
+
+  // 🔴 **대신 들어간다** — 품으면 문서에 비슷한 문장이 두 번 찍힌다.
+  assert.ok(
+    !SERVICE_REPORT_MATCHER_REPAIR_SUMMARY.includes(SERVICE_REPORT_SUMMARY_INTRO),
+    "정리 멘트가 기존 문구를 품었다"
+  );
+  // 🔵 **조치 쪽은 반대다** — 그쪽은 품는다. 둘을 같은 줄에서 견준다.
+  assert.ok(
+    SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS.includes(SERVICE_REPORT_ACTIONS_INTRO.INSPECTION),
+    "조치 멘트가 기존 문구를 안 품었다"
+  );
+
+  // ASCII 와 한글 밖의 글자가 없다 — 이 멘트에는 기호가 안 들어간다.
+  for (const ch of SERVICE_REPORT_MATCHER_REPAIR_SUMMARY) {
+    const code = ch.codePointAt(0)!;
+    assert.ok(
+      code <= 0x7f || (code >= 0xac00 && code <= 0xd7a3),
+      `뜻밖의 글자: ${ch} U+${code.toString(16).toUpperCase().padStart(4, "0")}`
+    );
+  }
+
+  for (const line of lines) {
+    assert.equal(line, line.trim(), `줄 끝에 공백이 남았다: ${JSON.stringify(line)}`);
+  }
 });
 
 /**
