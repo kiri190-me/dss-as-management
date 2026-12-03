@@ -279,12 +279,19 @@ describe("㉥ 특이사항 · 아직 안 되는 일", () => {
   test("🔴 품명 자동 제안은 케이블에서 하지 않는다 — 「수리 件」은 수리 건의 말이다", () => {
     const suggest = sliceBetween(form, "const suggestedSubject = useMemo(", "/**");
     assert.ok(suggest.includes('isCable ? "" : buildQuoteSubject({'), suggest);
-    // 지어내는 규칙(내자 · OH 의 것)은 한 글자도 건드리지 않았다.
+    /**
+     * 🔵 **OH 꼬리말 규칙은 그대로다.** 품명의 앞쪽은 2026-12-03 에 신고증상에서
+     * L/N · S/N 으로 바뀌었지만(사용자 결정), `+ OH` 를 붙이는 조건은 그때도 한
+     * 글자도 안 건드렸다 — 그 꼬리말은 OH 양식의 `D13` 수식과 짝이라, 여기서
+     * 어긋나면 양식과 화면이 다른 말을 하게 된다.
+     * 🔴 이 줄이 보는 것은 **꼬리말 규칙 하나**다. 품명을 무엇으로 짓는지까지
+     *    묶어 막으면, 앞쪽을 바꾸라는 지시가 올 때마다 이 시험이 까닭 없이 깨진다.
+     */
     assert.ok(
       flat(read("src/lib/domain/quote-subject.ts")).includes(
         'const suffix = input.kind === "OVERHAUL" ? `${REPAIR_SUFFIX}${OVERHAUL_SUFFIX}` : REPAIR_SUFFIX;'
       ),
-      "품명 짓는 규칙이 바뀌었다"
+      "OH 꼬리말 규칙이 바뀌었다"
     );
   });
 });

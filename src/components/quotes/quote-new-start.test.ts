@@ -363,7 +363,7 @@ describe("폼 · 새 견적서 화면이 규칙을 제자리에서 부르는가"
     for (const setter of ["setKind(", "setIsExcelOnly(", "setExcelOnlyStash(", "setItems(", "setScopeLines(", "setScopeTouched(", "setTaskQuantities("]) {
       assert.ok(!lookup.includes(setter), `불러오기가 ${setter} 를 부른다`);
     }
-    assert.ok(lookup.includes("buildQuoteSubject({ modelName: found.modelName, faultDescription: found.faultDescription, kind, })"), lookup);
+    assert.ok(lookup.includes("buildQuoteSubject({ modelName: found.modelName, lotNumber: found.lotNumber, serialNumber: found.serialNumber, kind, })"), lookup);
     // 종류 · 엑셀 전용을 바꾸는 곳은 사람의 칸 하나씩이다 — 처음 상태 말고 몰래 바꾸는 길이 없다.
     assert.equal(form.split("setKind(").length - 1, 1, "종류를 바꾸는 곳이 select 하나가 아니다");
     assert.equal(form.split("setIsExcelOnly(").length - 1, 1, "엑셀 전용을 바꾸는 곳이 스위치 판정 하나가 아니다");

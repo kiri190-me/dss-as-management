@@ -1314,7 +1314,7 @@ export default function QuoteEditForm({
   const vat = supplyAmount === null ? null : supplyAmount * VAT_RATE;
 
   /**
-   * 모델명·신고증상·종류로 지은 품명. 지금 적힌 것과 같으면 아래 단추를
+   * 모델명·L/N·S/N·종류로 지은 품명. 지금 적힌 것과 같으면 아래 단추를
    * 그리지 않는다 — 눌러도 아무 일도 일어나지 않는 단추는 두지 않는다.
    *
    * 작업비와 같은 방식이다: **자동으로 덮지 않고 제안만 한다.** 글자를 칠
@@ -1332,10 +1332,11 @@ export default function QuoteEditForm({
         ? ""
         : buildQuoteSubject({
             modelName: modelNameText,
-            faultDescription: faultDescriptionText,
+            lotNumber: lotNumberText,
+            serialNumber: serialNumberText,
             kind,
           }),
-    [modelNameText, faultDescriptionText, kind, isCable]
+    [modelNameText, lotNumberText, serialNumberText, kind, isCable]
   );
 
   /**
@@ -1756,7 +1757,8 @@ export default function QuoteEditForm({
         setSubject(
           buildQuoteSubject({
             modelName: found.modelName,
-            faultDescription: found.faultDescription,
+            lotNumber: found.lotNumber,
+            serialNumber: found.serialNumber,
             kind,
           })
         );
