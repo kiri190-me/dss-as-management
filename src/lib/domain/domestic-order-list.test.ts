@@ -7,6 +7,7 @@ import {
   filterDomesticOrdersBySearch,
   filterDomesticOrdersByYear,
   foldBlankToNull,
+  domesticOrderQuoteLines,
   formatDomesticOrderQuoteNumbers,
   isDomesticOrderSearchActive,
   formatDomesticOrderDueDateLines,
@@ -754,4 +755,44 @@ test("🔵 빈 값은 자리를 안 먹는다 — 없는 번호가 쉼표만 남
 
 test("🔵 앞뒤 공백은 턴다 — 사람이 붙여 넣은 번호가 그대로 들어온다", () => {
   assert.equal(formatDomesticOrderQuoteNumbers("  A-1  ", [{ displayQuoteNumber: " A-2 " }]), "A-1, A-2");
+});
+
+test("🔴 표의 두 칸은 **같은 줄 수**를 받는다 — 어긋나면 1번 번호와 2번 날짜가 한 줄에 선다", () => {
+  const lines = domesticOrderQuoteLines({
+    displayQuoteNumber: "A-1",
+    displayQuoteIssuedDate: "2026-01-05",
+    quoteLinks: [{ displayQuoteNumber: "A-2", displayQuoteIssuedDate: "2026-02-01" }],
+  });
+  assert.deepEqual(lines, [
+    { quoteNumber: "A-1", quoteIssuedDate: "2026-01-05" },
+    { quoteNumber: "A-2", quoteIssuedDate: "2026-02-01" },
+  ]);
+});
+
+test("🔵 한쪽만 비는 것은 정상이다 — 번호는 적었는데 발행일을 아직 모르는 줄이 흔하다", () => {
+  const lines = domesticOrderQuoteLines({
+    displayQuoteNumber: "A-1",
+    displayQuoteIssuedDate: null,
+    quoteLinks: [{ displayQuoteNumber: null, displayQuoteIssuedDate: "2026-02-01" }],
+  });
+  assert.deepEqual(lines, [
+    { quoteNumber: "A-1", quoteIssuedDate: null },
+    { quoteNumber: null, quoteIssuedDate: "2026-02-01" },
+  ]);
+});
+
+test("🔴 **둘 다 빈 줄은 넣지 않는다** — 빈 줄이 표의 높이만 먹는다", () => {
+  assert.deepEqual(
+    domesticOrderQuoteLines({
+      displayQuoteNumber: "  ",
+      displayQuoteIssuedDate: null,
+      quoteLinks: [{ displayQuoteNumber: null, displayQuoteIssuedDate: null }],
+    }),
+    []
+  );
+  // 🔵 딸린 표가 없는 옛 줄은 부모 칸 하나가 전부다.
+  assert.deepEqual(
+    domesticOrderQuoteLines({ displayQuoteNumber: "OLD-1", displayQuoteIssuedDate: null }),
+    [{ quoteNumber: "OLD-1", quoteIssuedDate: null }]
+  );
 });

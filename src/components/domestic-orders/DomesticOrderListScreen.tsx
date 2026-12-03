@@ -61,6 +61,7 @@ import {
   filterDomesticOrdersByYear,
   groupDomesticOrdersByCustomer,
   isDomesticOrderCompleted,
+  domesticOrderQuoteLines,
   formatDomesticOrderQuoteNumbers,
   isDomesticOrderSearchActive,
   nextDomesticOrderOrderIssuedSort,
@@ -645,6 +646,38 @@ function sumAmounts(rows: DomesticOrderListItem[]): { total: string; skipped: nu
  * 마디도, 메모 줄도 참일 때만 더해진다 — 이 칸은 모든 줄이 함께 쓰므로 평소 모양이
  * 바뀌면 표 전체가 한꺼번에 바뀐다.
  */
+/**
+ * 견적서 칸 둘(견적발행일 · 견적서번호)의 **줄마다 한 줄**(2026-12-03).
+ *
+ * 🔴 **두 칸이 같은 함수에서 줄을 받는다**(domesticOrderQuoteLines). 각자 세면 줄
+ * 수가 어긋나 1번 견적서의 번호와 2번 견적서의 발행일이 같은 높이에 서게 된다 —
+ * 표에서는 그것이 곧 틀린 자료로 읽힌다.
+ *
+ * 🔵 바로 아래 납기요청일 칸과 같은 꼴이다 — `<span className="block">` 으로 제
+ * 마디를 나누므로 바깥 칸의 줄바꿈 설정을 건드리지 않는다.
+ */
+function QuoteLinesCellContent({
+  row,
+  pick,
+}: {
+  row: DomesticOrderListItem;
+  pick: "quoteNumber" | "quoteIssuedDate";
+}) {
+  const lines = domesticOrderQuoteLines(row);
+  if (lines.length === 0) return <>{dash(null)}</>;
+  return (
+    <>
+      {lines.map((line, index) => (
+        // 🔵 열쇠가 index 인 까닭: 이 목록은 **그리기 전용**이고 줄이 끼어들거나
+        //    바뀌지 않는다(바뀌는 것은 편집칸 쪽이고 거기는 제 열쇠를 쓴다).
+        <span key={index} className="block">
+          {dash(line[pick])}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function DueDateCellContent({ row }: { row: DomesticOrderListItem }) {
   const display = resolveDomesticOrderDueDateDisplay(row);
   if (display.lines.length === 0) return <>-</>;
@@ -3683,12 +3716,16 @@ export default function DomesticOrderListScreen({
                             <DomesticOrderTextCell
                               row={row}
                               field="quoteIssuedDate"
-                              displayText={dash(row.displayQuoteIssuedDate)}
+                              /* 🔵 기타건은 견적서가 여럿이다(2026-12-03) — 줄마다
+                                 한 줄로 그린다. 🔴 **고치는 값은 여전히 부모 칸
+                                 하나**다: 편집 시작값은 displayText 가 아니라
+                                 row[field] 에서 온다. */
+                              displayText={<QuoteLinesCellContent row={row} pick="quoteIssuedDate" />}
                               wrapping="whitespace-nowrap"
                               numeric="tabular-nums"
                             />
                           ) : (
-                            dash(row.displayQuoteIssuedDate)
+                            <QuoteLinesCellContent row={row} pick="quoteIssuedDate" />
                           )}
                         </td>
                         <td className="px-3 py-2">
@@ -3700,13 +3737,11 @@ export default function DomesticOrderListScreen({
                                  적는다. 🔴 **고치는 값은 여전히 부모 칸 하나**다: 편집
                                  시작값은 displayText 가 아니라 row[field] 에서 온다
                                  (DomesticOrderTextCell 의 useState). */
-                              displayText={dash(
-                                formatDomesticOrderQuoteNumbers(row.displayQuoteNumber, row.quoteLinks)
-                              )}
+                              displayText={<QuoteLinesCellContent row={row} pick="quoteNumber" />}
                               wrapping="whitespace-nowrap"
                             />
                           ) : (
-                            dash(formatDomesticOrderQuoteNumbers(row.displayQuoteNumber, row.quoteLinks))
+                            <QuoteLinesCellContent row={row} pick="quoteNumber" />
                           )}
                         </td>
                         {/* 사람이 줄바꿈을 섞어 적는 칸 — 적은 그대로 여러 줄로

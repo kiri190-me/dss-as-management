@@ -234,6 +234,46 @@ export function formatDomesticOrderDueDates(dueDates: readonly DueDateLike[]): s
  * 🔵 **표시용이다** — 셀 편집이 고치는 것은 부모 칸 하나이고(그 표의 edit.field),
  * 이 글자가 그 편집의 시작값이 되지 않는다.
  */
+/**
+ * 그 줄의 견적서를 **줄마다 하나씩** 늘어놓는다(2026-12-03).
+ *
+ * 🔴 **번호와 발행일을 한 함수가 함께 낸다.** 두 칸이 따로 세면 줄 수가 어긋나,
+ * 1번 견적서의 번호와 2번 견적서의 발행일이 같은 높이에 서게 된다 — 표에서는
+ * 그것이 곧 틀린 자료로 읽힌다(납기요청일이 날짜와 납품일을 한 줄에 묶어 두는
+ * 것과 같은 까닭).
+ *
+ * 🔵 **부모 칸이 첫 줄**이다 — 딸린 표가 둘째 줄부터만 담는다(저장 쪽 규칙).
+ * 🔵 둘 다 비어 있는 줄은 넣지 않는다. 🔵 한쪽만 비는 것은 정상이다(번호는
+ * 적었는데 발행일을 아직 모르는 줄이 흔하다).
+ */
+export function domesticOrderQuoteLines(
+  row: {
+    displayQuoteNumber: string | null;
+    displayQuoteIssuedDate: string | null;
+    quoteLinks?: readonly {
+      displayQuoteNumber: string | null;
+      displayQuoteIssuedDate: string | null;
+    }[] | null;
+  }
+): { quoteNumber: string | null; quoteIssuedDate: string | null }[] {
+  const filled = (value: string | null | undefined) =>
+    typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+  return [
+    // 🔵 첫 줄도 **딸린 줄과 같은 칸 이름**으로 맞춰 넣는다 — 섞어 두면 아래
+    //    map 이 둘 중 하나를 못 읽는다.
+    {
+      displayQuoteNumber: row.displayQuoteNumber,
+      displayQuoteIssuedDate: row.displayQuoteIssuedDate,
+    },
+    ...(row.quoteLinks ?? []),
+  ]
+    .map((line) => ({
+      quoteNumber: filled(line.displayQuoteNumber),
+      quoteIssuedDate: filled(line.displayQuoteIssuedDate),
+    }))
+    .filter((line) => line.quoteNumber !== null || line.quoteIssuedDate !== null);
+}
+
 export function formatDomesticOrderQuoteNumbers(
   displayQuoteNumber: string | null,
   quoteLinks: readonly { displayQuoteNumber: string | null }[] | null | undefined
