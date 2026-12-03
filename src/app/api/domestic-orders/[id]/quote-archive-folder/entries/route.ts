@@ -24,7 +24,13 @@ import { resolveQuoteArchiveRoot } from "@/lib/storage/quote-archive";
  * 받는 것은 **내자 줄의 id 하나**다. 견적서번호는 서버가 그 줄에서 꺼낸다
  * (domain/domestic-order-quote-archive.ts). 번호를 요청에 실어 받으면 내자 정리를 볼 수
  * 있는 사람이 **아무 견적서 번호나 넣어 남의 폴더를 들여다볼 수 있다** — 그 폴더에는 다른
- * 고객사의 견적서 · 결재본이 들어 있다. 그래서 이 파일에는 `searchParams` 도 본문 읽기도 없다.
+ * 고객사의 견적서 · 결재본이 들어 있다. 그래서 이 파일은 **본문을 읽지 않고**, 요청에서
+ * 꺼내는 값도 **딱 하나**다 — 「이 줄의 몇 번째 견적서인가」를 가리키는 `link`(딸린 표
+ * 행의 id)다.
+ *
+ * 🔴 **번호는 끝까지 받지 않는다**(2026-12-02 에 여러 장을 달 수 있게 되고도 그대로다).
+ * 번호를 받으면 내자 정리를 볼 수 있는 사람이 **아무 번호나 넣어 남의 폴더**를 들여다볼
+ * 수 있다. id 는 다르다 — **이 줄에 딸린 것인지 서버가 확인**할 수 있고, 아니면 404 다.
  *
  * ── 🔴 권한이 **두 겹**이다 ───────────────────────────────────────────────
  *  · `domesticOrders` READ — 이 줄(내자 정리)을 볼 수 있는가. 번호 · 발행일이 그 표의 값이다.
@@ -128,7 +134,7 @@ function modifiedAtOf(modifiedAtMs: number | null): { modifiedAt?: string } {
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ): Promise<NextResponse> {
   // ── 1) 저장 모드 ──────────────────────────────────────────────────────
@@ -180,8 +186,26 @@ export async function GET(
     return respond({ status: "disabled" });
   }
 
+  // ── 5-2) 🔴 **어느 견적서 줄인가**(2026-12-02) ────────────────────────────
+  //    기타건은 견적서를 여러 장 단다. 첫 줄은 내자 줄의 칸 셋(부모 칸)이고,
+  //    둘째 줄부터는 딸린 표의 행이다 — 화면이 그 행의 **id** 를 실어 보낸다.
+  //
+  //    🔴 **번호를 실어 보내게 하지 않는다.** 그러면 아무 번호나 넣어 남의 폴더를
+  //    들여다볼 수 있다(이 파일이 처음부터 지키는 규칙). id 는 **이 줄에 딸린
+  //    것인지 서버가 확인할 수 있어서** 그 구멍이 없다 — 못 찾으면 404 다.
+  //
+  //    🔵 link 가 없으면 지금까지 그대로 부모 칸이다.
+  const linkId = request.nextUrl.searchParams.get("link");
+  const target =
+    linkId === null ? row : (row.quoteLinks.find((link) => link.id === linkId) ?? null);
+  if (target === null) {
+    return fail(404, "NOT_FOUND", "해당 견적서 줄을 찾을 수 없습니다.");
+  }
+
   // ── 6) 🔴 번호 · 연도를 못 정하면 **여기서 끝난다** — 디스크를 보지 않는다 ──
-  const lookup = resolveDomesticOrderQuoteArchiveLookup(row);
+  //    🔵 부모 칸이든 딸린 줄이든 **같은 함수**가 받는다 — 둘 다 display* 두 칸을
+  //       같은 규칙으로 들고 있다(queries 의 DomesticOrderQuoteLink).
+  const lookup = resolveDomesticOrderQuoteArchiveLookup(target);
   if (lookup.status === "no-quote-number") {
     return respond({ status: "no-quote-number" });
   }

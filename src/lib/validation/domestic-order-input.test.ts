@@ -60,6 +60,10 @@ test("빈 입력도 통과한다 — 이 표에는 필수 칸이 없다", () => 
     dueDates: [],
     quoteIssuedDate: null,
     quoteNumber: null,
+    // 🔴 **빈 배열이 아니라 null** 이다(2026-12-02) — 「견적서가 없다」가 아니라
+    //    「이 payload 는 견적서를 모른다」는 뜻이고, 저장이 딸린 표를 안 건드린다.
+    //    []로 바꾸면 칸 하나만 고치는 통로가 그 줄의 견적서를 통째로 날린다.
+    quoteLinks: null,
     progressNote: null,
     deliveredDate: null,
     deliveredBy: null,

@@ -73,8 +73,10 @@ describe("기타건 공유폴더 통로 — 소스로 지킨다", () => {
     assert.ok(route.length > 2000, `원본이 너무 짧다(${route.length})`);
     assert.ok(getBody.length > 500, `GET 몸통을 못 찾았다(${getBody.length})`);
     // 머리말에는 금지 낱말이 그대로 적혀 있고, 코드에는 없다 — 둘 다 확인해야 「없다」가 뜻을 갖는다.
-    assert.ok(route.includes("searchParams"), "머리말이 바뀌었다 — 이 못을 다시 보라");
-    assert.equal(code.includes("searchParams"), false);
+    // 🔵 못으로 쓰던 낱말이 searchParams 였는데 2026-12-02 에 **코드에도 생겼다**(link 를
+    //    꺼낸다). 그러면 못이 안 문다 — 머리말에만 있는 다른 낱말로 옮긴다.
+    assert.ok(route.includes("mkdir"), "머리말이 바뀌었다 — 이 못을 다시 보라");
+    assert.equal(code.includes("mkdir"), false);
   });
 
   test("🔴 Next 가 정한 이름만 export 한다 — GET · runtime · dynamic 뿐", () => {
@@ -95,10 +97,28 @@ describe("기타건 공유폴더 통로 — 소스로 지킨다", () => {
   });
 
   test("🔴 **번호를 요청에서 받지 않는다** — 받는 것은 줄 id 하나다", () => {
-    // 요청에서 값을 꺼내는 길이 아예 없다. `_request` 는 이름만 받고 쓰지 않는다.
-    for (const forbidden of ["searchParams", "nextUrl", "_request.", "request.json", "headers.get", "cookies.get"]) {
+    // 🔴 **본문도 머리말도 쿠키도 안 읽는다.** 2026-12-02 에 요청에서 꺼내는 값이
+    //    하나 생겼지만(link), 나머지 길은 그대로 막혀 있다.
+    for (const forbidden of ["request.json", "request.text", "headers.get", "cookies.get"]) {
       assert.equal(code.includes(forbidden), false, `요청에서 값을 꺼낸다: ${forbidden}`);
     }
+    // 🔴🔴 **꺼내는 것은 link 하나뿐**이다. 번호·날짜를 받기 시작하면 아무 번호나
+    //    넣어 남의 폴더를 들여다볼 수 있다 — 이 통로가 처음부터 막아 둔 구멍이다.
+    assert.deepEqual(
+      [...code.matchAll(/searchParams\.get\((["'])([^"']+)\1\)/g)].map((m) => m[2]),
+      ["link"],
+      "요청에서 꺼내는 값이 link 하나가 아니다"
+    );
+    // 🔴 받은 id 는 **이 줄에 딸린 것인지 확인**한 뒤에 쓴다. 안 그러면 남의 줄의
+    //    견적서 번호로 폴더를 열 수 있어, 번호를 받는 것과 똑같아진다.
+    assert.ok(
+      /row\.quoteLinks\.find\(/.test(code),
+      "받은 id 가 이 줄의 것인지 확인하지 않는다"
+    );
+    assert.ok(
+      /target === null[\s\S]{0,120}404/.test(code),
+      "이 줄의 것이 아닌 id 를 404 로 막지 않는다"
+    );
     // 🔴 번호가 코드에 나오는 자리는 **저장소에 넘기는 그 한 줄**뿐이고, 값의 출처는 줄에서
     //    꺼낸 lookup 이다. 화면이 보낸 값이 끼어들 자리가 없다.
     assert.ok(
@@ -107,7 +127,9 @@ describe("기타건 공유폴더 통로 — 소스로 지킨다", () => {
     );
     assert.equal(code.match(/quoteNumber/g)?.length, 2, "번호가 다른 자리에서도 쓰인다");
     // 번호와 날짜를 고르는 일은 순수 함수 한 벌이다 — 통로가 제 손으로 고르지 않는다.
-    assert.ok(getBody.includes("const lookup = resolveDomesticOrderQuoteArchiveLookup(row);"));
+    // 🔵 받는 줄이 둘이 됐다(2026-12-02) — 부모 칸(row)이거나 딸린 줄이다. 어느
+    //    쪽이든 **같은 순수 함수**가 번호와 날짜를 고른다는 것이 이 못의 뜻이다.
+    assert.ok(getBody.includes("const lookup = resolveDomesticOrderQuoteArchiveLookup(target);"));
     assert.equal(code.match(/resolveDomesticOrderQuoteArchiveLookup/g)?.length, 2, "들여오고 한 번 부르는 것이 전부가 아니다");
   });
 
@@ -121,7 +143,11 @@ describe("기타건 공유폴더 통로 — 소스로 지킨다", () => {
       'hasPermission(actingUser, "quotes", "READ")',
       "await getDomesticOrderDetail(id)",
       "resolveQuoteArchiveRoot()",
-      "resolveDomesticOrderQuoteArchiveLookup(row)",
+      // 🔴 **줄을 고르는 일이 번호를 꺼내는 일보다 앞**이다 — 뒤면 부모 칸의 번호로
+      //    먼저 찾아 놓고 나서 줄을 고르게 되어, 남의 폴더를 한 번 들여다본 뒤에
+      //    막는 꼴이 된다.
+      "row.quoteLinks.find(",
+      "resolveDomesticOrderQuoteArchiveLookup(target)",
       "listQuoteArchiveEntries({",
       "isQuoteFolderRelativePath(listed.relativePath)",
     ];

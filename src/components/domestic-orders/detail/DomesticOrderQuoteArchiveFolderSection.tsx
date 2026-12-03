@@ -67,9 +67,24 @@ import {
  * ============================================================================
  */
 
-/** 목록 통로의 주소. 🔴 **번호를 싣는 칸이 없다** — 받는 것은 내자 줄의 id 하나다. */
-export function domesticOrderQuoteArchiveFolderEntriesUrl(domesticOrderId: string): string {
-  return `/api/domestic-orders/${encodeURIComponent(domesticOrderId)}/quote-archive-folder/entries`;
+/**
+ * 목록 통로의 주소.
+ *
+ * 🔴 **번호를 싣는 칸이 없다.** 싣기 시작하면 내자 정리를 볼 수 있는 사람이 아무
+ * 번호나 넣어 남의 폴더를 들여다볼 수 있다 — 통로가 처음부터 막아 둔 구멍이다.
+ *
+ * 🔵 싣는 것은 **id 뿐**이다: 내자 줄의 id, 그리고 2026-12-02 부터 「그 줄의 몇
+ * 번째 견적서인가」를 가리키는 `link`(딸린 표 행의 id). 🔴 id 는 **그 줄에 딸린
+ * 것인지 서버가 확인**하므로 번호와 다르다 — 아니면 404 다.
+ * 🔵 `link` 가 없으면 지금까지 그대로 **첫 줄(부모 칸)** 이다.
+ */
+export function domesticOrderQuoteArchiveFolderEntriesUrl(
+  domesticOrderId: string,
+  quoteLinkId?: string | null
+): string {
+  const base = `/api/domestic-orders/${encodeURIComponent(domesticOrderId)}/quote-archive-folder/entries`;
+  if (quoteLinkId === null || quoteLinkId === undefined || quoteLinkId === "") return base;
+  return `${base}?link=${encodeURIComponent(quoteLinkId)}`;
 }
 
 // ── 값 ───────────────────────────────────────────────────────────────────
@@ -127,11 +142,15 @@ async function failureReason(response: EntriesResponse): Promise<string> {
  */
 export async function loadDomesticOrderQuoteArchiveFolderEntries(
   domesticOrderId: string,
-  fetchImpl: DomesticOrderQuoteArchiveFolderEntriesFetch = (url) => fetch(url)
+  fetchImpl: DomesticOrderQuoteArchiveFolderEntriesFetch = (url) => fetch(url),
+  /** 🔵 둘째 줄부터의 견적서. 안 넘기면 첫 줄(부모 칸)이다. */
+  quoteLinkId?: string | null
 ): Promise<DomesticOrderQuoteArchiveFolderSectionState> {
   let response: EntriesResponse;
   try {
-    response = await fetchImpl(domesticOrderQuoteArchiveFolderEntriesUrl(domesticOrderId));
+    response = await fetchImpl(
+      domesticOrderQuoteArchiveFolderEntriesUrl(domesticOrderId, quoteLinkId)
+    );
   } catch {
     return { kind: "failed", reason: NETWORK_FAILED_REASON };
   }
@@ -192,27 +211,41 @@ export function DomesticOrderQuoteArchiveFolderSectionView({
 export default function DomesticOrderQuoteArchiveFolderSection({
   domesticOrderId,
   label = "",
+  quoteLinkId = null,
 }: {
   domesticOrderId: string;
   label?: string;
+  /**
+   * 🔵 둘째 줄부터의 견적서(2026-12-02). 안 넘기면 첫 줄(부모 칸)이다.
+   * 🔴 **번호가 아니라 id** 다 — 서버가 이 줄에 딸린 것인지 확인한다.
+   */
+  quoteLinkId?: string | null;
 }) {
   const [answer, setAnswer] = useState<{
     domesticOrderId: string;
+    /** 🔴 **줄 id 만으로는 모자라다** — 한 화면에 구역이 여럿이라 서로의 답을 집는다. */
+    quoteLinkId: string | null;
     state: DomesticOrderQuoteArchiveFolderSectionState;
   } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void loadDomesticOrderQuoteArchiveFolderEntries(domesticOrderId).then((state) => {
-      if (!cancelled) setAnswer({ domesticOrderId, state });
+    void loadDomesticOrderQuoteArchiveFolderEntries(
+      domesticOrderId,
+      undefined,
+      quoteLinkId
+    ).then((state) => {
+      if (!cancelled) setAnswer({ domesticOrderId, quoteLinkId, state });
     });
     return () => {
       cancelled = true;
     };
-  }, [domesticOrderId]);
+  }, [domesticOrderId, quoteLinkId]);
 
   const state: DomesticOrderQuoteArchiveFolderSectionState =
-    answer !== null && answer.domesticOrderId === domesticOrderId ? answer.state : { kind: "loading" };
+    answer !== null && answer.domesticOrderId === domesticOrderId && answer.quoteLinkId === quoteLinkId
+      ? answer.state
+      : { kind: "loading" };
 
   return <DomesticOrderQuoteArchiveFolderSectionView state={state} label={label} />;
 }

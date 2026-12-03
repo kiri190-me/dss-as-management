@@ -11,11 +11,11 @@ import { requireAreaAccessForCurrentUser } from "@/lib/auth/area-guard";
 import { canOpenDomesticOrderDetailTab } from "@/lib/auth/domestic-order-detail-tab-access";
 import { readSession } from "@/lib/auth/session";
 import { getDomesticOrderDetail } from "@/lib/db/queries/domestic-orders";
-import { listQuotesForDomesticOrder } from "@/lib/db/queries/quotes";
+import { listQuotesForDomesticOrderQuoteIds } from "@/lib/db/queries/quotes";
 import {
   DOMESTIC_ORDER_QUOTE_ARCHIVE_NO_NUMBER_TEXT,
   domesticOrderQuoteArchiveNoDateText,
-  domesticOrderQuoteArchiveOnlyText,
+  domesticOrderQuoteArchiveOnlyTextMany,
   resolveDomesticOrderQuoteArchiveLookup,
 } from "@/lib/domain/domestic-order-quote-archive";
 import {
@@ -37,6 +37,15 @@ import {
  *      그 견적서 id 로 부르는 공유폴더 구역. 쓰는 조각도 그 탭이 쓰는 것 그대로다.
  *   ② **없다** → 내자 정리에 적힌 **견적서번호**로 공유폴더만 찾아 띄운다(아래 구역).
  *      목록은 그릴 것이 없으니 세우지 않고, **왜 비었는지**를 한 줄로 적는다.
+ *
+ * ── 🔵 2026-12-02: 한 줄에 견적서가 **여럿**이다 ────────────────────────
+ * 기타건은 견적을 여러 건 묶어 처리한다(쓰는 분의 요청 — 「견적서를 복수로 적을 수 있도록」
+ * · 「추가된 견적서도 공유폴더에서 찾을 수 있어야 한다」). 첫 줄은 내자 줄의 칸 셋이고
+ * 둘째 줄부터는 딸린 표(domestic_order_quotes)다.
+ *
+ * 🔴 **갈래 ①②가 더 이상 배타가 아니다.** 첫 줄은 시스템 견적서인데 둘째 줄은 번호만인
+ * 경우가 보통이라, 둘을 **같은 탭에 나란히** 세운다 — 사람에게는 둘 다 「이 줄의
+ * 견적서」라서 나누면 오히려 어느 쪽을 봐야 하는지 묻게 된다.
  *
  * ── 🔴 갈래를 가르는 것은 「연결이 있는가」가 아니라 「볼 장이 있는가」다 ───
  * `domestic_orders.quote_id` 가 있어도 그 장이 **휴지통에 들어가면** 목록은 빈다
@@ -123,10 +132,37 @@ export default async function DomesticOrderQuotesPage({
   if (!row) notFound();
 
   /**
-   * 이 줄이 가리키는 견적서. 많아야 한 장이고(내자 줄의 `quote_id`), 그 장이 휴지통에
-   * 있으면 빈 배열이다 — 아래에서 ②로 간다(머리말 「갈래를 가르는 것은…」).
+   * 이 줄이 가리키는 견적서들. 🔵 **여러 장일 수 있다**(2026-12-02) — 첫 줄은 내자
+   * 줄의 `quote_id` 이고 둘째 줄부터는 딸린 표의 `quote_id` 다. 휴지통에 든 장은
+   * 빠지고, 빠진 줄은 아래 「번호만 있는 줄」로 떨어진다.
    */
-  const rows = await listQuotesForDomesticOrder(row.quoteId);
+  const rows = await listQuotesForDomesticOrderQuoteIds([
+    row.quoteId,
+    ...row.quoteLinks.map((link) => link.quoteId),
+  ]);
+
+  /**
+   * 🔴 **번호만 있는 줄들**(2026-12-02) — 연결이 없거나, 연결된 장이 휴지통이라
+   * 위 목록에 안 든 줄이다. 이 줄들은 목록에 설 자리가 없고 **공유폴더만** 찾는다.
+   *
+   * 🔵 첫 줄(부모 칸)도 같은 잣대로 본다 — 그래야 「첫 줄은 번호만, 둘째 줄은
+   * 시스템 견적서」처럼 섞인 줄에서 첫 줄의 폴더가 사라지지 않는다.
+   */
+  const aliveQuoteIds = new Set(rows.map((quote) => quote.id));
+  const numberOnlyEntries = [
+    ...(row.quoteId === null || !aliveQuoteIds.has(row.quoteId)
+      ? [{ linkId: null as string | null, source: row }]
+      : []),
+    ...row.quoteLinks
+      .filter((link) => link.quoteId === null || !aliveQuoteIds.has(link.quoteId))
+      .map((link) => ({ linkId: link.id as string | null, source: link })),
+  ]
+    // 🔴 번호도 날짜도 **서버가 그 줄에서 꺼낸다**(순수 함수 한 벌). 화면이 정한
+    //    번호로 찾게 만들면 아무 번호나 넣어 남의 폴더를 들여다볼 수 있다.
+    .map((entry) => ({ ...entry, lookup: resolveDomesticOrderQuoteArchiveLookup(entry.source) }))
+    // 🔵 번호가 없는 줄은 띄울 폴더가 없다. 연도를 못 정하는 줄도 **디스크를 보지
+    //    않으므로** 구역을 세우지 않는다 — 아래 ②에서 까닭을 한 줄로 적는다.
+    .filter((entry) => entry.lookup.status === "ready");
 
   // ── ① 시스템 견적서가 있다 — 수리 건 탭과 똑같이 ─────────────────────
   if (rows.length > 0) {
@@ -171,6 +207,18 @@ export default async function DomesticOrderQuotesPage({
         {archiveFolderGroups.map((group) => (
           <QuoteArchiveFolderSection key={group.baseNumber} quoteId={group.quoteId} label={group.baseNumber} />
         ))}
+
+        {/* 🔵 시스템 견적서와 **섞여 있는** 번호만의 줄들(2026-12-02). 같은 탭에
+            나란히 선다 — 사람에게는 둘 다 「이 줄의 견적서」라서 나누면 오히려
+            어느 쪽을 봐야 하는지 묻게 된다. */}
+        {numberOnlyEntries.map((entry) => (
+          <DomesticOrderQuoteArchiveFolderSection
+            key={entry.linkId ?? "parent"}
+            domesticOrderId={row.id}
+            quoteLinkId={entry.linkId}
+            label={entry.lookup.status === "ready" ? entry.lookup.quoteNumber : ""}
+          />
+        ))}
       </>
     );
   }
@@ -178,34 +226,48 @@ export default async function DomesticOrderQuotesPage({
   // ── ② 시스템 견적서가 없다 — 내자에 적힌 번호로 공유폴더만 ────────────
   //    🔴 번호도 날짜도 **서버가 이 줄에서 꺼낸다**(순수 함수 한 벌). 화면이 정한 번호로
   //    폴더를 찾게 만들면 아무 번호나 넣어 남의 폴더를 들여다볼 수 있다.
-  const lookup = resolveDomesticOrderQuoteArchiveLookup(row);
-
   // 🔴 조용한 빈 화면으로 두지 않는다 — **무엇이 없어서** 못 찾는지를 적는다. 글자는
   //    구역이 같은 상황에서 쓰는 것과 한 벌이다(domain/domestic-order-quote-archive.ts).
-  if (lookup.status === "no-quote-number") {
+  //    🔵 그릴 구역이 하나도 없을 때만 여기로 온다 — 까닭은 **첫 줄**이 말해 준다.
+  if (numberOnlyEntries.length === 0) {
+    const lookup = resolveDomesticOrderQuoteArchiveLookup(row);
+    if (lookup.status === "no-quote-date") {
+      return (
+        <DomesticOrderDetailNotice
+          title="견적서"
+          description={domesticOrderQuoteArchiveNoDateText(lookup.quoteNumber)}
+        />
+      );
+    }
     return <DomesticOrderDetailNotice title="견적서" description={DOMESTIC_ORDER_QUOTE_ARCHIVE_NO_NUMBER_TEXT} />;
-  }
-  if (lookup.status === "no-quote-date") {
-    return (
-      <DomesticOrderDetailNotice
-        title="견적서"
-        description={domesticOrderQuoteArchiveNoDateText(lookup.quoteNumber)}
-      />
-    );
   }
 
   return (
     <>
-      {/* 목록이 없는 까닭을 먼저 적는다 — 없으면 「견적서가 사라졌다」로 읽힌다. */}
+      {/* 목록이 없는 까닭을 먼저 적는다 — 없으면 「견적서가 사라졌다」로 읽힌다.
+          🔵 번호가 여럿이면 문장도 여럿을 말한다 — 한 장짜리 문장을 그대로 쓰면
+          「번호 A 로 찾았습니다」라고 적어 놓고 B 의 폴더가 서 있게 된다. */}
       <DomesticOrderDetailNotice
         title="견적서"
-        description={domesticOrderQuoteArchiveOnlyText(lookup.quoteNumber)}
+        description={domesticOrderQuoteArchiveOnlyTextMany(
+          numberOnlyEntries.map((entry) =>
+            entry.lookup.status === "ready" ? entry.lookup.quoteNumber : ""
+          )
+        )}
       />
       {/*
-        🔴 통로에 넘기는 것은 **이 줄의 id** 하나다. `label` 은 머리에 적는 글자일 뿐이고
-        찾기에 쓰이지 않는다 — 번호는 서버가 그 줄에서 다시 꺼낸다.
+        🔴 통로에 넘기는 것은 **id 뿐**이다 — 이 줄의 id 와, 둘째 줄부터면 딸린 표
+        행의 id. `label` 은 머리에 적는 글자일 뿐이고 찾기에 쓰이지 않는다 —
+        번호는 서버가 그 줄에서 다시 꺼낸다.
       */}
-      <DomesticOrderQuoteArchiveFolderSection domesticOrderId={row.id} label={lookup.quoteNumber} />
+      {numberOnlyEntries.map((entry) => (
+        <DomesticOrderQuoteArchiveFolderSection
+          key={entry.linkId ?? "parent"}
+          domesticOrderId={row.id}
+          quoteLinkId={entry.linkId}
+          label={entry.lookup.status === "ready" ? entry.lookup.quoteNumber : ""}
+        />
+      ))}
     </>
   );
 }

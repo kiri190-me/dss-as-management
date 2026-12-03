@@ -167,6 +167,30 @@ export async function listQuotesForDomesticOrder(quoteId: string | null): Promis
 }
 
 /**
+ * 내자 줄이 가리키는 견적서 **여럿**(2026-12-02).
+ *
+ * 🔵 기타건은 한 줄에 견적서를 여러 장 단다 — 첫 줄은 내자 줄의 `quote_id` 이고
+ * 둘째 줄부터는 딸린 표(domestic_order_quotes)의 `quote_id` 다.
+ *
+ * 🔴 **휴지통에 있는 장은 빠진다**(selectQuoteList 가 `is_deleted = false` 로
+ * 좁힌다) — 바로 위 단수 함수와 같은 규칙이다. 빠진 줄은 「번호만 있는 줄」로
+ * 떨어져 공유폴더만 찾는다.
+ *
+ * 🔵 **차례는 넘긴 순서가 아니다** — selectQuoteList 의 정렬을 그대로 따른다.
+ * 화면이 쓰는 목록 한 벌이라 여기서 다른 차례를 만들면 같은 장이 탭마다 다른
+ * 자리에 선다.
+ */
+export async function listQuotesForDomesticOrderQuoteIds(
+  quoteIds: readonly (string | null)[]
+): Promise<QuoteListItem[]> {
+  // 🔴 중복을 턴다 — 첫 줄과 둘째 줄이 같은 견적서를 가리키면 목록에 두 번 선다.
+  const ids = [...new Set(quoteIds.filter((id): id is string => id !== null && UUID_PATTERN.test(id)))];
+  // 빈 배열을 inArray 에 넘기면 뜻 없는 SQL 이 된다.
+  if (ids.length === 0) return [];
+  return selectQuoteList(inArray(quotes.id, ids));
+}
+
+/**
  * 위 셋의 공통 몸통. `narrow` 는 `is_deleted = false` 에 **더해지는** 조건이다 —
  * 대신하지 않는다. 지운 장을 되살리는 통로가 이 함수를 통해 열리면 안 된다.
  */

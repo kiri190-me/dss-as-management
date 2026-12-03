@@ -15,6 +15,7 @@ import {
   DOMESTIC_ORDER_QUOTE_ARCHIVE_NO_NUMBER_TEXT,
   domesticOrderQuoteArchiveNoDateText,
   domesticOrderQuoteArchiveOnlyText,
+  domesticOrderQuoteArchiveOnlyTextMany,
 } from "@/lib/domain/domestic-order-quote-archive";
 import {
   DomesticOrderQuoteArchiveFolderSectionView,
@@ -245,7 +246,9 @@ describe("🔴 통로를 부르는 길 — 네트워크 없이 값으로", () =>
 
 describe("🔴 탭 페이지 — 갈래 둘이 한 화면에 있다", () => {
   test("① 시스템 견적서가 있으면 **목록 + 그 견적서 id 로 폴더**(수리 건 탭과 같다)", () => {
-    assert.ok(quotesPage.includes("const rows = await listQuotesForDomesticOrder(row.quoteId);"), quotesPage);
+    // 🔵 2026-12-02: 한 줄에 견적서가 여럿이라 **첫 줄 + 딸린 줄들**을 함께 읽는다.
+    assert.ok(quotesPage.includes("await listQuotesForDomesticOrderQuoteIds(["), quotesPage);
+    assert.ok(quotesPage.includes("row.quoteLinks.map((link) => link.quoteId)"), quotesPage);
     assert.ok(quotesPage.includes("if (rows.length > 0) {"), quotesPage);
     assert.ok(quotesPage.includes("<QuoteListSlots rows={rows}"), quotesPage);
     assert.ok(quotesPage.includes("groupQuotesByArchiveBaseNumber(rows)"), quotesPage);
@@ -253,17 +256,45 @@ describe("🔴 탭 페이지 — 갈래 둘이 한 화면에 있다", () => {
       quotesPage.includes("<QuoteArchiveFolderSection key={group.baseNumber} quoteId={group.quoteId}"),
       quotesPage
     );
+    // 🔴 **① 가지도 번호만의 줄을 함께 그린다**(2026-12-02). 갈래가 더는 배타가
+    //    아니다 — 첫 줄은 시스템 견적서인데 둘째 줄은 번호만인 경우가 보통이고,
+    //    여기서 안 그리면 그 줄의 폴더가 어느 탭에도 안 선다.
+    const atBranch = quotesPage.indexOf("if (rows.length > 0) {");
+    const branchBody = quotesPage.slice(atBranch, quotesPage.indexOf("if (numberOnlyEntries.length === 0)"));
+    assert.ok(
+      branchBody.includes("numberOnlyEntries.map((entry) =>"),
+      `① 가지가 번호만의 줄을 안 그린다: ${branchBody}`
+    );
   });
 
   test("② 없으면 **내자에 적힌 번호로 폴더만** — 줄 id 를 넘기고 번호는 머리 글자다", () => {
-    assert.ok(quotesPage.includes("const lookup = resolveDomesticOrderQuoteArchiveLookup(row);"), quotesPage);
+    // 🔴 **번호를 넘기지 않는다** — 넘기는 것은 id 뿐이다(줄 id · 딸린 행 id).
+    //    번호를 넘기면 아무 번호나 넣어 남의 폴더를 들여다볼 수 있다.
+    assert.ok(quotesPage.includes("domesticOrderId={row.id}"), quotesPage);
+    assert.ok(quotesPage.includes("quoteLinkId={entry.linkId}"), quotesPage);
+    assert.equal(
+      /label=\{entry\.lookup\.status === "ready" \? entry\.lookup\.quoteNumber : ""\}/.test(quotesPage),
+      true,
+      "번호가 머리 글자가 아니라 다른 자리에 쓰인다"
+    );
+    // 🔴 번호·날짜는 **서버가 그 줄에서 꺼낸다** — 화면이 고르지 않는다.
     assert.ok(
-      quotesPage.includes("<DomesticOrderQuoteArchiveFolderSection domesticOrderId={row.id} label={lookup.quoteNumber} />"),
+      quotesPage.includes("lookup: resolveDomesticOrderQuoteArchiveLookup(entry.source)"),
       quotesPage
     );
     // 목록이 왜 비었는지를 적는다 — 없으면 「견적서가 사라졌다」로 읽힌다.
-    assert.ok(quotesPage.includes("domesticOrderQuoteArchiveOnlyText(lookup.quoteNumber)"), quotesPage);
+    // 🔵 번호가 여럿이면 문장도 여럿을 말한다(2026-12-02).
+    assert.ok(quotesPage.includes("domesticOrderQuoteArchiveOnlyTextMany("), quotesPage);
     assert.ok(domesticOrderQuoteArchiveOnlyText(QUOTE_NUMBER).includes(QUOTE_NUMBER));
+    // 🔴 한 장이면 **글자까지 그대로**다 — 갈래가 늘었다고 지금까지 보던 줄이 안 바뀐다.
+    assert.equal(
+      domesticOrderQuoteArchiveOnlyTextMany([QUOTE_NUMBER]),
+      domesticOrderQuoteArchiveOnlyText(QUOTE_NUMBER)
+    );
+    // 🔴 여럿이면 **그 번호들이 전부** 문장에 든다 — 하나만 적으면 나머지 폴더가
+    //    어디서 왔는지 사람이 묻게 된다.
+    const many = domesticOrderQuoteArchiveOnlyTextMany([QUOTE_NUMBER, "DSS 2026-777"]);
+    assert.ok(many.includes(QUOTE_NUMBER) && many.includes("DSS 2026-777"), many);
   });
 
   test("🔴 둘 다 아닐 때도 **조용한 빈 화면이 아니다** — 까닭이 갈라 적힌다", () => {
@@ -272,13 +303,24 @@ describe("🔴 탭 페이지 — 갈래 둘이 한 화면에 있다", () => {
      * 이름은 import 줄에도 있어서, `return null;` 로 바꿔도 「글자가 있다」는 그대로
      * 통과한다(이 시험을 쓰면서 실제로 그랬다).
      */
+    /*
+     * 🔵 2026-12-02: 가지가 **그릴 구역이 하나도 없을 때** 안으로 들어갔다. 까닭은
+     * 그대로 둘로 갈린다 — 연도를 못 정한다 · 번호가 없다.
+     */
+    const atEmpty = quotesPage.indexOf("if (numberOnlyEntries.length === 0) {");
+    assert.ok(atEmpty >= 0, "그릴 구역이 없을 때의 가지가 사라졌다");
+    const emptyBody = quotesPage.slice(atEmpty, atEmpty + 520);
+    assert.ok(
+      emptyBody.includes("resolveDomesticOrderQuoteArchiveLookup(row)"),
+      `까닭을 첫 줄에서 꺼내지 않는다: ${emptyBody}`
+    );
     for (const [name, branch, text] of [
-      ["번호가 없다", 'if (lookup.status === "no-quote-number") {', "DOMESTIC_ORDER_QUOTE_ARCHIVE_NO_NUMBER_TEXT"],
       ["연도를 못 정한다", 'if (lookup.status === "no-quote-date") {', "domesticOrderQuoteArchiveNoDateText(lookup.quoteNumber)"],
+      ["번호가 없다", "return <DomesticOrderDetailNotice", "DOMESTIC_ORDER_QUOTE_ARCHIVE_NO_NUMBER_TEXT"],
     ] as const) {
-      const at = quotesPage.indexOf(branch);
-      assert.ok(at >= 0, `${name} 가지가 없다`);
-      const body = quotesPage.slice(at, at + 260);
+      const at = emptyBody.indexOf(branch);
+      assert.ok(at >= 0, `${name} 가지가 없다: ${emptyBody}`);
+      const body = emptyBody.slice(at, at + 260);
       assert.ok(body.includes("<DomesticOrderDetailNotice"), `${name} 가지가 안내 상자를 세우지 않는다: ${body}`);
       assert.ok(body.includes(text), `${name} 가지가 그 문장을 쓰지 않는다: ${body}`);
     }

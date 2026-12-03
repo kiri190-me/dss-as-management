@@ -199,6 +199,21 @@ export function domesticOrderQuoteArchiveOnlyText(quoteNumber: string): string {
 }
 
 /**
+ * 번호가 **여럿**인 줄의 같은 설명(2026-12-02).
+ *
+ * 🔴 **한 장짜리 문장을 그대로 쓰면 거짓이 된다** — 「번호 A 로 찾았습니다」라고
+ * 적어 놓고 아래에 B 의 폴더도 서 있으면, 사람은 B 가 어디서 왔는지 묻게 된다.
+ *
+ * 🔵 한 장이면 위 문장과 **글자까지 같다** — 갈래가 늘었다고 지금까지 보던 줄의
+ * 글자가 바뀌지 않는다.
+ */
+export function domesticOrderQuoteArchiveOnlyTextMany(quoteNumbers: readonly string[]): string {
+  if (quoteNumbers.length === 1) return domesticOrderQuoteArchiveOnlyText(quoteNumbers[0]);
+  const joined = quoteNumbers.map((number) => `「${number}」`).join(" · ");
+  return `시스템에서 만든 견적서가 없는 줄입니다 — 내자 정리에 적힌 견적서번호 ${quoteNumbers.length}개(${joined})로 공유폴더만 찾았습니다.`;
+}
+
+/**
  * 🔴 번호조차 없는 줄. **조용한 빈 화면으로 두지 않는다**(사용자가 탭이 깨졌다고 읽는다).
  * 무엇이 없어서 못 찾는지와, 어디에 적으면 찾기 시작하는지를 함께 적는다.
  */
