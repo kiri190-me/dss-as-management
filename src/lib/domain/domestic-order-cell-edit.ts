@@ -755,6 +755,51 @@ export function domesticOrderDueDateEditDraft(row: {
  * 배열이 나가고, 저장하는 쪽이 그 줄의 날짜를 모두 지운다 — 그러면 목록은 다시
  * 수리 건의 요청일을 빌려 보여 준다.
  */
+/** 표에서 줄마다 고치는 견적서 한 줄(2026-12-03). */
+export type DomesticOrderQuoteLineDraftPayload = {
+  /**
+   * 🔴 **고치지 않지만 되실어 보낸다.** 표에서는 연결을 바꾸지 않는데(그 일은 줄
+   * 수정 폼이 한다), 여기서 안 실으면 저장이 그 줄을 「번호만 적은 줄」로 다시
+   * 만들어 **연결이 조용히 끊긴다**. 납기요청일 쪽이 납품 두 칸을 되실어 보내는
+   * 것과 같은 까닭이다.
+   */
+  quoteId: string | null;
+  quoteNumber: string | null;
+  quoteIssuedDate: string | null;
+};
+
+/**
+ * 표에서 고친 견적서 줄들을 **그 줄 전체와 함께** 실어 보낸다(2026-12-03).
+ *
+ * 🔴 **첫 줄은 부모 칸**이고 둘째 줄부터가 딸린 표다 — 저장 쪽이 그렇게 나눠
+ * 쓴다(mutations 의 replaceQuoteLinks). 여기서 전부를 quoteLinks 에 담으면 첫
+ * 줄이 두 번 저장되고, 부모 칸만 담으면 둘째 줄부터가 사라진다.
+ *
+ * 🔵 첫 줄의 연결(quote_id)은 collectRowFields 가 이미 싣는다 — 여기서 또 적지
+ * 않는다. 둘째 줄부터의 연결은 위 Draft 가 들고 온 값을 그대로 되실어 보낸다.
+ */
+export function buildDomesticOrderQuoteLinesUpdateFields(
+  row: DomesticOrderCellEditRow,
+  lines: readonly DomesticOrderQuoteLineDraftPayload[]
+): Record<string, unknown> {
+  const [first, ...rest] = lines;
+  return {
+    ...collectRowFields(row),
+    // 🔵 줄이 하나도 없으면 부모 칸이 빈다 — 「이 줄의 견적서는 없다」는 말이고
+    //    그것이 맞다(사람이 줄을 다 지운 경우다).
+    quoteNumber: first?.quoteNumber ?? null,
+    quoteIssuedDate: first?.quoteIssuedDate ?? null,
+    // 🔴 **빈 배열과 「없음」이 다른 말**이라 늘 배열을 보낸다 — 여기서 안 보내면
+    //    저장이 딸린 표를 안 건드려, 사람이 지운 줄이 그대로 남는다
+    //    (validation 의 quoteLinks 주석).
+    quoteLinks: rest.map((line) => ({
+      quoteId: line.quoteId,
+      quoteNumber: line.quoteNumber,
+      quoteIssuedDate: line.quoteIssuedDate,
+    })),
+  };
+}
+
 export function buildDomesticOrderDueDatesUpdateFields(
   row: DomesticOrderCellEditRow,
   // 🔴 **서버로 나가는 네 칸**만 요구한다(2026-11-08) — 회차별 완료 표시는 이 목록에

@@ -130,6 +130,7 @@ import {
 import FinalShipmentApprovedBadge from "@/components/approvals/FinalShipmentApprovedBadge";
 import DomesticOrderCompletionReleaseDialog from "./DomesticOrderCompletionReleaseDialog";
 import DomesticOrderEditForm, { type QuoteOption } from "./DomesticOrderEditForm";
+import DomesticOrderQuoteLinesCell from "@/components/domestic-orders/DomesticOrderQuoteLinesCell";
 import DomesticOrderTextCell from "./DomesticOrderTextCell";
 import DomesticOrderDueDatesCell from "./DomesticOrderDueDatesCell";
 import DomesticOrderDeliveriesCell from "./DomesticOrderDeliveriesCell";
@@ -3713,13 +3714,13 @@ export default function DomesticOrderListScreen({
                             눌러도 열리지 않는다(domesticOrderInlineEditQuoteLock). */}
                         <td className="px-3 py-2 tabular-nums">
                           {rowCanEdit ? (
-                            <DomesticOrderTextCell
+                            /* 🔵 기타건은 견적서가 여럿이라 **줄 목록을 통째로** 고친다
+                               (2026-12-03) — 칸 하나짜리 DomesticOrderTextCell 로는 첫
+                               줄밖에 못 고친다. 🔵 연결된 줄은 그 줄의 입력칸만 잠긴다
+                               (전에는 이 칸이 아예 안 열렸다 — 그러면 같은 줄의 다른
+                               견적서도 함께 못 고친다). */
+                            <DomesticOrderQuoteLinesCell
                               row={row}
-                              field="quoteIssuedDate"
-                              /* 🔵 기타건은 견적서가 여럿이다(2026-12-03) — 줄마다
-                                 한 줄로 그린다. 🔴 **고치는 값은 여전히 부모 칸
-                                 하나**다: 편집 시작값은 displayText 가 아니라
-                                 row[field] 에서 온다. */
                               displayText={<QuoteLinesCellContent row={row} pick="quoteIssuedDate" />}
                               wrapping="whitespace-nowrap"
                               numeric="tabular-nums"
@@ -3730,13 +3731,10 @@ export default function DomesticOrderListScreen({
                         </td>
                         <td className="px-3 py-2">
                           {rowCanEdit ? (
-                            <DomesticOrderTextCell
+                            /* 🔵 위 견적발행일 칸과 **같은 부품**이다 — 두 칸이 같은
+                               줄 목록을 고치므로 어느 쪽을 눌러도 같은 편집이 열린다. */
+                            <DomesticOrderQuoteLinesCell
                               row={row}
-                              field="quoteNumber"
-                              /* 🔵 기타건은 견적서가 여럿이다(2026-12-03) — 더 단 번호까지
-                                 적는다. 🔴 **고치는 값은 여전히 부모 칸 하나**다: 편집
-                                 시작값은 displayText 가 아니라 row[field] 에서 온다
-                                 (DomesticOrderTextCell 의 useState). */
                               displayText={<QuoteLinesCellContent row={row} pick="quoteNumber" />}
                               wrapping="whitespace-nowrap"
                             />
