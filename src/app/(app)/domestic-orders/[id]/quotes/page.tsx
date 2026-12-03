@@ -160,9 +160,20 @@ export default async function DomesticOrderQuotesPage({
     // 🔴 번호도 날짜도 **서버가 그 줄에서 꺼낸다**(순수 함수 한 벌). 화면이 정한
     //    번호로 찾게 만들면 아무 번호나 넣어 남의 폴더를 들여다볼 수 있다.
     .map((entry) => ({ ...entry, lookup: resolveDomesticOrderQuoteArchiveLookup(entry.source) }))
-    // 🔵 번호가 없는 줄은 띄울 폴더가 없다. 연도를 못 정하는 줄도 **디스크를 보지
-    //    않으므로** 구역을 세우지 않는다 — 아래 ②에서 까닭을 한 줄로 적는다.
-    .filter((entry) => entry.lookup.status === "ready");
+    /*
+     * 🔴 **번호가 있으면 세운다** — 연도를 못 정하는 줄도 마찬가지다(2026-12-03).
+     *
+     * 처음에는 ready 인 줄만 세웠는데, 그러면 번호가 적혀 있는데도 그 줄이 **조용히
+     * 사라진다**. 쓰는 분이 번호 둘을 적고 하나만 보이는 것을 보고 「적용이 안 되어
+     * 있다」고 하셨다 — 맞는 읽기다. 못 찾는 것과 없는 것은 다른 말이라 **까닭을
+     * 적어 보여 줘야** 한다(이 탭이 처음부터 지키던 규칙이다).
+     *
+     * 🔵 연도를 못 정하는 줄도 **디스크는 안 본다** — 통로가 no-quote-date 를
+     * 돌려주고 구역이 그 까닭 한 줄을 그린다. 여기서 가지를 더 치지 않는 까닭이다.
+     *
+     * 🔵 번호조차 없는 줄만 뺀다 — 띄울 폴더도, 적을 번호도 없다.
+     */
+    .filter((entry) => entry.lookup.status !== "no-quote-number");
 
   // ── ① 시스템 견적서가 있다 — 수리 건 탭과 똑같이 ─────────────────────
   if (rows.length > 0) {
@@ -216,7 +227,7 @@ export default async function DomesticOrderQuotesPage({
             key={entry.linkId ?? "parent"}
             domesticOrderId={row.id}
             quoteLinkId={entry.linkId}
-            label={entry.lookup.status === "ready" ? entry.lookup.quoteNumber : ""}
+            label={entry.lookup.status === "no-quote-number" ? "" : entry.lookup.quoteNumber}
           />
         ))}
       </>
@@ -251,7 +262,7 @@ export default async function DomesticOrderQuotesPage({
         title="견적서"
         description={domesticOrderQuoteArchiveOnlyTextMany(
           numberOnlyEntries.map((entry) =>
-            entry.lookup.status === "ready" ? entry.lookup.quoteNumber : ""
+            entry.lookup.status === "no-quote-number" ? "" : entry.lookup.quoteNumber
           )
         )}
       />
@@ -265,7 +276,7 @@ export default async function DomesticOrderQuotesPage({
           key={entry.linkId ?? "parent"}
           domesticOrderId={row.id}
           quoteLinkId={entry.linkId}
-          label={entry.lookup.status === "ready" ? entry.lookup.quoteNumber : ""}
+          label={entry.lookup.status === "no-quote-number" ? "" : entry.lookup.quoteNumber}
         />
       ))}
     </>

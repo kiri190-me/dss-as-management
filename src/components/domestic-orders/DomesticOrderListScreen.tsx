@@ -3696,11 +3696,17 @@ export default function DomesticOrderListScreen({
                             <DomesticOrderTextCell
                               row={row}
                               field="quoteNumber"
-                              displayText={dash(row.displayQuoteNumber)}
+                              /* 🔵 기타건은 견적서가 여럿이다(2026-12-03) — 더 단 번호까지
+                                 적는다. 🔴 **고치는 값은 여전히 부모 칸 하나**다: 편집
+                                 시작값은 displayText 가 아니라 row[field] 에서 온다
+                                 (DomesticOrderTextCell 의 useState). */
+                              displayText={dash(
+                                formatDomesticOrderQuoteNumbers(row.displayQuoteNumber, row.quoteLinks)
+                              )}
                               wrapping="whitespace-nowrap"
                             />
                           ) : (
-                            dash(row.displayQuoteNumber)
+                            dash(formatDomesticOrderQuoteNumbers(row.displayQuoteNumber, row.quoteLinks))
                           )}
                         </td>
                         {/* 사람이 줄바꿈을 섞어 적는 칸 — 적은 그대로 여러 줄로

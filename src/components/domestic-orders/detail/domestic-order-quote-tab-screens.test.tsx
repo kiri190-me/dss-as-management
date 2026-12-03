@@ -272,10 +272,20 @@ describe("🔴 탭 페이지 — 갈래 둘이 한 화면에 있다", () => {
     //    번호를 넘기면 아무 번호나 넣어 남의 폴더를 들여다볼 수 있다.
     assert.ok(quotesPage.includes("domesticOrderId={row.id}"), quotesPage);
     assert.ok(quotesPage.includes("quoteLinkId={entry.linkId}"), quotesPage);
+    // 🔵 2026-12-03: 연도를 못 정하는 줄도 세우므로 조건이 뒤집혔다 — 번호가
+    //    **없을 때만** 빈 글자다. 번호는 여전히 머리 글자로만 쓰인다.
     assert.equal(
-      /label=\{entry\.lookup\.status === "ready" \? entry\.lookup\.quoteNumber : ""\}/.test(quotesPage),
+      /label=\{entry\.lookup\.status === "no-quote-number" \? "" : entry\.lookup\.quoteNumber\}/.test(
+        quotesPage
+      ),
       true,
       "번호가 머리 글자가 아니라 다른 자리에 쓰인다"
+    );
+    // 🔴 **번호가 있는 줄은 빠지지 않는다** — ready 만 남기면 번호가 적혀 있는데도
+    //    그 줄이 조용히 사라져, 사람은 「적용이 안 됐다」로 읽는다(2026-12-03 지적).
+    assert.ok(
+      quotesPage.includes('entry.lookup.status !== "no-quote-number"'),
+      "번호가 있는데도 빠지는 줄이 생긴다"
     );
     // 🔴 번호·날짜는 **서버가 그 줄에서 꺼낸다** — 화면이 고르지 않는다.
     assert.ok(
