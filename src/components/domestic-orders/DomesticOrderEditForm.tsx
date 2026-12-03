@@ -1422,19 +1422,25 @@ export default function DomesticOrderEditForm({
                           updateQuoteLink(entry.key, { quoteNumber: event.target.value })
                         }
                       />
-                      {/* 🔵 max 는 연도를 네 자리로 묶는 처방이다 — 납기요청일 칸과
-                          같다(date-input-limits.ts). min 은 그쪽도 안 쓴다. */}
-                      <input
-                        type="date"
-                        aria-label="견적발행일"
-                        max={DATE_INPUT_MAX}
-                        className={`${editInputClass} w-auto min-w-[9rem]`}
-                        value={entry.quoteIssuedDate}
-                        disabled={disabled}
-                        onChange={(event) =>
-                          updateQuoteLink(entry.key, { quoteIssuedDate: event.target.value })
-                        }
-                      />
+                      {/* 🔴 **보이는 이름을 붙인다**(2026-12-03 쓰는 분의 지적 —
+                          「년도가 뭘 말하는건지 한번에 와닿지 않으니까」). 날짜 칸은
+                          type="date" 라 placeholder 가 안 먹어서, 비어 있을 때 브라우저가
+                          제 글자(「연도. 월. 일.」)만 보여 준다 — 옆 칸들과 달리 무엇을
+                          적는 자리인지 화면에 아무 데도 안 적혀 있었다.
+                          🔵 max 는 연도를 네 자리로 묶는 처방이다(date-input-limits.ts). */}
+                      <label className="flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                        추가 견적 발행일
+                        <input
+                          type="date"
+                          max={DATE_INPUT_MAX}
+                          className={`${editInputClass} w-auto min-w-[9rem]`}
+                          value={entry.quoteIssuedDate}
+                          disabled={disabled}
+                          onChange={(event) =>
+                            updateQuoteLink(entry.key, { quoteIssuedDate: event.target.value })
+                          }
+                        />
+                      </label>
                       <button
                         type="button"
                         className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-700"

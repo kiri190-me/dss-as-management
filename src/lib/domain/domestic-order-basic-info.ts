@@ -13,6 +13,9 @@ import {
   DELIVERED_DATE_FROM_REPAIR_CASE_LABEL,
   DOMESTIC_ORDER_DELIVERED_DATE_NOTE,
 } from "./delivered-date-link";
+// 🔵 목록 표와 **같은 함수**를 쓴다 — 두 화면이 같은 줄에서 다른 번호를 보이면
+//    어느 쪽이 참인지 답할 수 없다.
+import { formatDomesticOrderQuoteNumbers } from "./domestic-order-list";
 
 /**
  * ============================================================================
@@ -144,6 +147,12 @@ export type DomesticOrderBasicInfoRow = {
   reportedSymptom: string | null;
   displayQuoteIssuedDate: string | null;
   displayQuoteNumber: string | null;
+  /**
+   * 🔵 이 줄에 **더 달린** 견적서들(2026-12-03). 기타건은 여러 장을 단다 —
+   * 첫 줄(위 칸)만 그리면 방금 더한 번호가 상세에 안 나타나 「저장이 안 됐다」로
+   * 읽힌다. 🔵 **없어도 된다** — 이 칸을 안 싣는 부르는 쪽이 있다.
+   */
+  quoteLinks?: readonly { displayQuoteNumber: string | null }[] | null;
   progressNote: string | null;
   /**
    * 🔴 **납기요청일 행마다 하나씩**이다(2026-11-08). 두 목록은 길이가 같고 자리가
@@ -204,7 +213,9 @@ export function domesticOrderBasicInfoBoxes(
         one("형식", row.modelName),
         // 견적 · 납품
         one("견적발행일", row.displayQuoteIssuedDate),
-        one("견적서번호", row.displayQuoteNumber),
+        // 🔵 기타건은 견적서가 여럿이다(2026-12-03) — 전부 적는다. 한 장이면
+        //    글자가 지금까지와 똑같다(formatDomesticOrderQuoteNumbers).
+        one("견적서번호", formatDomesticOrderQuoteNumbers(row.displayQuoteNumber, row.quoteLinks)),
         one("현황", row.progressNote),
         // 🔴 납품 둘은 **줄마다 하나**다(2026-11-08). 납기요청일 칸과 같은 모양으로
         //    늘어놓고, 빌려 온 날짜에는 꼬리표를 단다 — 꼬리표가 없으면 「내가 적은

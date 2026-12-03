@@ -219,6 +219,33 @@ export function formatDomesticOrderDueDates(dueDates: readonly DueDateLike[]): s
 }
 
 /**
+ * 그 줄의 견적서번호 **전부**를 한 칸에 적는다(2026-12-03).
+ *
+ * 🔴 **왜 전부인가**: 기타건은 견적서를 여러 장 단다. 첫 줄(부모 칸)만 그리면
+ * 사람이 방금 더한 번호가 표에도 상세에도 안 나타나 「저장이 안 됐다」로 읽는다
+ * (쓰는 분이 실제로 그렇게 보셨다 — 2026-12-03).
+ *
+ * 🔵 **접지 않고 전부 잇는다** — 바로 위 납기요청일과 같은 꼴이다. 「외 N건」으로
+ * 접으면 그 N 이 무엇인지 보려고 상세를 또 열어야 한다.
+ *
+ * 🔴 **같은 번호는 한 번만** 적는다. 첫 줄의 번호를 딸린 줄에 또 적는 일이 흔한데,
+ * 그대로 두면 같은 번호가 두 번 보여 사람이 두 장인 줄 안다.
+ *
+ * 🔵 **표시용이다** — 셀 편집이 고치는 것은 부모 칸 하나이고(그 표의 edit.field),
+ * 이 글자가 그 편집의 시작값이 되지 않는다.
+ */
+export function formatDomesticOrderQuoteNumbers(
+  displayQuoteNumber: string | null,
+  quoteLinks: readonly { displayQuoteNumber: string | null }[] | null | undefined
+): string | null {
+  const numbers = [displayQuoteNumber, ...(quoteLinks ?? []).map((link) => link.displayQuoteNumber)]
+    .map((number) => (typeof number === "string" ? number.trim() : ""))
+    .filter((number) => number !== "");
+  if (numbers.length === 0) return null;
+  return [...new Set(numbers)].join(", ");
+}
+
+/**
  * 이 줄의 발주 년도. 날짜가 없거나 년도를 읽을 수 없으면 null 이고, null 은
  * "년도로 가릴 수 없는 줄"이라는 뜻이다(파일 헤더).
  */

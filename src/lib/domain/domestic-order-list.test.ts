@@ -7,6 +7,7 @@ import {
   filterDomesticOrdersBySearch,
   filterDomesticOrdersByYear,
   foldBlankToNull,
+  formatDomesticOrderQuoteNumbers,
   isDomesticOrderSearchActive,
   formatDomesticOrderDueDateLines,
   formatDomesticOrderDueDates,
@@ -710,4 +711,47 @@ test("검색 중이 아닌 검색어는 거르지도 않는다 — 한쪽만 참
   for (const query of ["한빛", " 한빛 ", "HANBIT"]) {
     assert.equal(isDomesticOrderSearchActive(query), true);
   }
+});
+
+/* ------------------------------------------------------------------ */
+/* 🔴 견적서번호가 **여럿**인 줄 (2026-12-03)                          */
+/* ------------------------------------------------------------------ */
+/*
+ * 기타건은 견적서를 여러 장 단다. 첫 줄(부모 칸)만 그리면 사람이 방금 더한
+ * 번호가 표에도 상세에도 안 나타나 「저장이 안 됐다」로 읽는다 — 쓰는 분이
+ * 실제로 그렇게 보셨다(2026-12-03).
+ */
+
+test("🔴 더 달린 번호까지 **전부** 적는다 — 첫 줄만 그리면 저장이 안 된 줄 안다", () => {
+  assert.equal(
+    formatDomesticOrderQuoteNumbers("458784654", [{ displayQuoteNumber: "8749845" }]),
+    "458784654, 8749845"
+  );
+});
+
+test("🔵 한 장이면 **글자가 지금까지와 똑같다** — 갈래가 늘었다고 옛 줄이 안 바뀐다", () => {
+  for (const links of [[], null, undefined]) {
+    assert.equal(formatDomesticOrderQuoteNumbers("DSS 2026-089", links), "DSS 2026-089");
+  }
+});
+
+test("🔴 같은 번호는 **한 번만** — 두 번 보이면 사람이 두 장인 줄 안다", () => {
+  assert.equal(
+    formatDomesticOrderQuoteNumbers("A-1", [{ displayQuoteNumber: "A-1" }, { displayQuoteNumber: "A-2" }]),
+    "A-1, A-2"
+  );
+});
+
+test("🔵 빈 값은 자리를 안 먹는다 — 없는 번호가 쉼표만 남기지 않는다", () => {
+  assert.equal(
+    formatDomesticOrderQuoteNumbers(null, [{ displayQuoteNumber: "B-1" }, { displayQuoteNumber: "  " }]),
+    "B-1"
+  );
+  // 🔴 하나도 없으면 null 이다 — 화면이 "-" 를 그릴 수 있게(dash).
+  assert.equal(formatDomesticOrderQuoteNumbers(null, []), null);
+  assert.equal(formatDomesticOrderQuoteNumbers("   ", [{ displayQuoteNumber: null }]), null);
+});
+
+test("🔵 앞뒤 공백은 턴다 — 사람이 붙여 넣은 번호가 그대로 들어온다", () => {
+  assert.equal(formatDomesticOrderQuoteNumbers("  A-1  ", [{ displayQuoteNumber: " A-2 " }]), "A-1, A-2");
 });

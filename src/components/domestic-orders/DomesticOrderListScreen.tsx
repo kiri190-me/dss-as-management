@@ -61,6 +61,7 @@ import {
   filterDomesticOrdersByYear,
   groupDomesticOrdersByCustomer,
   isDomesticOrderCompleted,
+  formatDomesticOrderQuoteNumbers,
   isDomesticOrderSearchActive,
   nextDomesticOrderOrderIssuedSort,
   resolveInitialDomesticOrderYear,
@@ -1286,7 +1287,10 @@ const CARD_FIELD_GROUPS: {
       },
       {
         label: "견적서번호",
-        of: (row) => dash(row.displayQuoteNumber),
+        // 🔵 기타건은 견적서가 여럿이다(2026-12-03) — 첫 줄만 그리면 방금 더한
+        //    번호가 안 보여 「저장이 안 됐다」로 읽힌다. 🔴 고치는 것은 여전히
+        //    부모 칸 하나다(아래 edit.field) — 이 글자는 보여 주기만 한다.
+        of: (row) => dash(formatDomesticOrderQuoteNumbers(row.displayQuoteNumber, row.quoteLinks)),
         edit: { field: "quoteNumber", wrapping: "whitespace-nowrap" },
       },
       // 사람이 <textarea> 에 줄바꿈을 섞어 적는 칸이다 — 표와 마찬가지로
