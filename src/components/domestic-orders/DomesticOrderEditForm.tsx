@@ -1360,7 +1360,10 @@ export default function DomesticOrderEditForm({
             여기는 둘째 줄부터다. 저장이 첫 줄을 부모 칸에 함께 쓴다. */}
         {repairCaseId === "" && (
           <fieldset className="sm:col-span-2 lg:col-span-3">
-            <legend className={editLabelClass}>견적서 더 달기</legend>
+            {/* 🔵 아래 단추와 **같은 글자**다(2026-12-03 쓰는 분의 지정). 묶음 제목과
+                단추가 같은 말이어도 헷갈리지 않는다 — 단추는 테두리가 있고 묶음
+                제목은 작은 글자라 눈에 다르게 들어온다. */}
+            <legend className={editLabelClass}>견적서 추가</legend>
             <p className={hintClass}>
               기타건은 견적서를 여러 장 달 수 있습니다. 목록에서 고르거나, 목록에 없으면 번호를 직접
               적으세요. 적은 번호로도 [견적서] 탭에서 공유폴더를 찾습니다.
@@ -1395,6 +1398,28 @@ export default function DomesticOrderEditForm({
                   );
                   return (
                     <li key={entry.key} className="flex flex-wrap items-center gap-2">
+                      {/* 🔴 **칸 차례가 위 첫 줄과 같다**(2026-12-03 쓰는 분의 지정 —
+                          「추가 견적 발행일 - 견적서 연결 - 견적서 번호 순으로」). 같은
+                          값을 적는 자리가 줄마다 다른 차례로 서면 눈이 매번 다시 찾는다.
+
+                          🔴 **보이는 이름을 붙인다** — 날짜 칸은 type="date" 라
+                          placeholder 가 안 먹어서, 비어 있을 때 브라우저가 제 글자
+                          (「연도. 월. 일.」)만 보여 준다. 옆 칸들과 달리 무엇을 적는
+                          자리인지 화면 어디에도 안 적혀 있었다.
+                          🔵 max 는 연도를 네 자리로 묶는 처방이다(date-input-limits.ts). */}
+                      <label className="flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                        추가 견적 발행일
+                        <input
+                          type="date"
+                          max={DATE_INPUT_MAX}
+                          className={`${editInputClass} w-auto min-w-[9rem]`}
+                          value={entry.quoteIssuedDate}
+                          disabled={disabled}
+                          onChange={(event) =>
+                            updateQuoteLink(entry.key, { quoteIssuedDate: event.target.value })
+                          }
+                        />
+                      </label>
                       <select
                         aria-label="견적서 연결"
                         className={`${editInputClass} w-auto min-w-[12rem] flex-1`}
@@ -1422,25 +1447,6 @@ export default function DomesticOrderEditForm({
                           updateQuoteLink(entry.key, { quoteNumber: event.target.value })
                         }
                       />
-                      {/* 🔴 **보이는 이름을 붙인다**(2026-12-03 쓰는 분의 지적 —
-                          「년도가 뭘 말하는건지 한번에 와닿지 않으니까」). 날짜 칸은
-                          type="date" 라 placeholder 가 안 먹어서, 비어 있을 때 브라우저가
-                          제 글자(「연도. 월. 일.」)만 보여 준다 — 옆 칸들과 달리 무엇을
-                          적는 자리인지 화면에 아무 데도 안 적혀 있었다.
-                          🔵 max 는 연도를 네 자리로 묶는 처방이다(date-input-limits.ts). */}
-                      <label className="flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-                        추가 견적 발행일
-                        <input
-                          type="date"
-                          max={DATE_INPUT_MAX}
-                          className={`${editInputClass} w-auto min-w-[9rem]`}
-                          value={entry.quoteIssuedDate}
-                          disabled={disabled}
-                          onChange={(event) =>
-                            updateQuoteLink(entry.key, { quoteIssuedDate: event.target.value })
-                          }
-                        />
-                      </label>
                       <button
                         type="button"
                         className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-700"
