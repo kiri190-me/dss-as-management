@@ -21,6 +21,10 @@ import {
   type QuoteAmountLine,
   type QuoteItemKind,
 } from "@/lib/domain/quote-list";
+import {
+  toQuoteDomesticCarryover,
+  type QuoteDomesticCarryover,
+} from "@/lib/domain/quote-domestic-carryover";
 import type { WorkflowKind } from "@/lib/domain/workflow-kind";
 import {
   isQuoteKind,
@@ -810,6 +814,72 @@ export async function lookupIntakeForQuote(intakeNumber: string): Promise<QuoteI
     .limit(1);
 
   return row ?? null;
+}
+
+/**
+ * 이 수리 건의 **가장 최근 내자(DOMESTIC) 견적서** 한 장과 그 부품 줄.
+ *
+ * O/H 견적서를 쓸 때 그 줄들을 물려받으려고 읽는다(2026-12-04 사용자 요청 —
+ * 까닭 전문은 domain/quote-domestic-carryover.ts 머리말).
+ *
+ * 🔴 **한 장만 읽는다**(2026-12-04 사용자 결정). 한 건에 내자가 여럿인 경우가
+ * 실제로 있고(개발 DB 에 세 장짜리 건이 있다), 전부 합치면 같은 부품이 장마다
+ * 다른 금액으로 여러 줄 뜬다 — 어느 값으로 청구할지 사람이 알 수 없게 된다.
+ *
+ * 🔴 차례는 **이 파일의 다른 「최근」과 같은 자**다 — `quote_date` 내림, 같으면
+ * `created_at` 내림(목록·드롭다운이 쓰는 그 정렬). 자를 따로 두면 사람이 목록에서
+ * 맨 위로 본 장과 여기서 물려받는 장이 **다른 날**이 온다.
+ *
+ * 🔵 **치운 견적서는 안 읽는다.** 휴지통에 넣은 장의 금액을 물려받으면 지운 뜻이
+ * 화면에서 되살아난다. (인수번호로 접수 건을 찾을 때 지워진 건까지 보는 것과는
+ * 다른 판단이다 — 그쪽은 「그 건으로 이미 견적을 냈다」는 사실을 살리는 일이고,
+ * 이쪽은 **버린 값을 다시 쓰는** 일이다.)
+ *
+ * 못 찾으면 null 이다 — 내자 견적서를 아직 안 쓴 건이 정상이라 오류가 아니다.
+ */
+export async function findLatestDomesticQuoteForCarryover(
+  repairCaseId: string
+): Promise<QuoteDomesticCarryover | null> {
+  const [quote] = await db
+    .select({
+      id: quotes.id,
+      quoteNumber: quotes.quoteNumber,
+      quoteDate: quotes.quoteDate,
+    })
+    .from(quotes)
+    .where(
+      and(
+        eq(quotes.repairCaseId, repairCaseId),
+        eq(quotes.kind, "DOMESTIC"),
+        eq(quotes.isDeleted, false)
+      )
+    )
+    .orderBy(desc(quotes.quoteDate), desc(quotes.createdAt))
+    .limit(1);
+  if (!quote) return null;
+
+  /**
+   * 🔴 **칸을 하나씩 적는다** — 이 값은 견적서 폼을 거쳐 문서로도 흘러가므로,
+   * 표에 칸이 느는 날 아무도 모르게 따라 나가는 자리가 되면 안 된다(바로 위
+   * getQuoteForEdit 의 같은 항목).
+   */
+  const rows = await db
+    .select({
+      lineNo: quoteItems.lineNo,
+      kind: quoteItems.kind,
+      partNameText: quoteItems.partNameText,
+      quantity: quoteItems.quantity,
+      unitPrice: quoteItems.unitPrice,
+      inventoryPartNo: quoteItems.inventoryPartNo,
+    })
+    .from(quoteItems)
+    .where(eq(quoteItems.quoteId, quote.id))
+    .orderBy(asc(quoteItems.lineNo));
+
+  return toQuoteDomesticCarryover(
+    { quoteId: quote.id, quoteNumber: quote.quoteNumber, quoteDate: quote.quoteDate },
+    rows
+  );
 }
 
 /**

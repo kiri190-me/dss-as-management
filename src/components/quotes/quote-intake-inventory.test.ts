@@ -225,10 +225,15 @@ describe("㉣ 🔴 담은 줄이 「고른 부품」을 기억한다", () => {
 });
 
 describe("㉤ 서버 모듈 — 나란히 부르고, 상단 정보는 저쪽과 무관하다", () => {
-  test("🔴 셋을 `Promise.all` 로 나란히 부른다", () => {
+  /**
+   * 🔵 2026-12-04 — **넷이 됐다.** 이 건의 내자 견적서에서 부품 줄을 물려받는
+   * 통로가 늘었는데(사용자 요청), 그쪽은 **우리 DB** 라 재고 관리와 서로 기다릴
+   * 까닭이 하나도 없다 — 차례로 두면 저쪽이 느린 날 우리 조회까지 끌려간다.
+   */
+  test("🔴 넷을 `Promise.all` 로 나란히 부른다", () => {
     assert.ok(
       loader.includes(
-        "const [parts, template, requests] = await Promise.all([ fetchInventoryParts(), ohTemplatePromise, fetchInventoryStockRequestsByIntake(header.intakeNumber), ]);"
+        "const [parts, template, requests, domesticCarryover] = await Promise.all([ fetchInventoryParts(), ohTemplatePromise, fetchInventoryStockRequestsByIntake(header.intakeNumber), findLatestDomesticQuoteForCarryover(found.repairCaseId), ]);"
       ),
       "차례로 기다리면 저쪽이 느린 날 통로 수만큼 느려진다"
     );
@@ -270,10 +275,78 @@ describe("㉤ 서버 모듈 — 나란히 부르고, 상단 정보는 저쪽과 
   });
 
   test("🔴 상단 정보는 저쪽이 꺼져 있어도 그대로 채워진다 — 통로 하나가 전체를 실패로 만들지 않는다", () => {
-    assert.ok(loader.includes("return { ...header, usedParts, ohTemplate };"), "머리 칸을 조건부로 내려보낸다");
+    // 🔵 2026-12-04 — 돌려주는 칸에 domesticCarryover 가 늘었다(내자 견적서 물려받기).
+    //    재는 뜻은 그대로다: 머리 칸이 **조건 없이** 그대로 나간다.
+    assert.ok(
+      loader.includes("return { ...header, usedParts, ohTemplate, domesticCarryover };"),
+      "머리 칸을 조건부로 내려보낸다"
+    );
     // 못 받아 온 것을 이유로 통째로 null 을 돌려주는 길이 없다 — null 은 「건을 못 찾았다」뿐이다.
     assert.equal(loader.split("return null;").length - 1, 1, "못 받아 온 것을 「건이 없다」로 접는 자리가 있다");
     assert.ok(loader.includes("if (found === null) return null;"), "그 한 자리가 「건을 못 찾았다」가 아니다");
+  });
+});
+
+/**
+ * ㉥ 내자 견적서에서 **물려받는** 부품 줄 (2026-12-04 사용자 요청).
+ *
+ * 규칙 자체(무엇을 가져오고 무엇을 두고 오는가)는 순수 쪽이 값으로 잰다
+ * (`lib/domain/quote-domestic-carryover.test.ts`). 여기서는 그 줄이 **어느 칸으로
+ * 가는가**와 **어디서만 뜨는가**를 원본 글자로 본다 — 틀리면 금액이 엉뚱한 칸으로
+ * 나가는데, 그것은 고객에게 나간 뒤에야 드러난다.
+ */
+describe("㉥ 내자 견적서에서 물려받기", () => {
+  test("🔴 담긴 줄은 **O/H 부품이 아니다** — 양식의 `1) 부품 비용` 칸으로 간다", () => {
+    // 사용자 원문: 「이 부품들은 OH부품은 아닌거야」. true 로 가면 `2) OH 부품 비용`
+    // 칸으로 넘어가 두 칸의 금액이 통째로 뒤바뀐다.
+    const at = indexOrFail(form, "function domesticCarryoverPartToItem(");
+    const body = form.slice(at, at + 600);
+    assert.ok(body.includes("isOverhaulPart: false,"), "물려받은 줄이 OH 부품으로 들어간다");
+  });
+
+  test("🔴 금액을 **재고 값으로 다시 셈하지 않는다** — 그 견적서에 적힌 단가 그대로다", () => {
+    // 고객에게 이미 내민 값이 기준이다. 재고 마스터의 견적가를 끌어다 쓰면 그 사이
+    // 값이 바뀐 날 두 견적서의 같은 부품이 다른 금액으로 나간다.
+    const at = indexOrFail(form, "function domesticCarryoverPartToItem(");
+    const body = form.slice(at, at + 600);
+    assert.ok(body.includes("unitPrice: toPriceFieldValue(part.unitPrice),"), "단가를 다른 데서 가져온다");
+    assert.ok(!body.includes("option"), "고르개 줄을 끌어들였다 — 재고 값을 보고 있다");
+  });
+
+  test("🔴 **O/H 견적서에서만** 구역이 뜬다", () => {
+    assert.ok(
+      form.includes('{kind === "OVERHAUL" && domesticCarryover !== null && domesticCarryover.parts.length > 0 && ('),
+      "내자 · 케이블에서도 구역이 뜬다"
+    );
+  });
+
+  test("담긴 줄을 다시 안 담게 하는 열쇠도 **순수 쪽이 지은 것**을 그대로 쓴다", () => {
+    const at = indexOrFail(form, "function domesticCarryoverPartToItem(");
+    assert.ok(form.slice(at, at + 600).includes("sourceKey: part.sourceKey,"), "폼이 열쇠를 제 손으로 다시 짓는다");
+  });
+
+  test("🔵 「고른 부품」 기억은 **저장된 줄을 되살릴 때와 같은 함수**로 만든다", () => {
+    // 손으로 고른 줄 · 저장된 줄 · 물려받은 줄이 서로 다른 규칙으로 굴면 같은 화면에서
+    // 어떤 줄은 단가가 따라오고 어떤 줄은 안 따라온다.
+    const at = indexOrFail(form, "function domesticCarryoverPartToItem(");
+    assert.ok(form.slice(at, at + 600).includes("pickedPart: quoteRestoredPickedPart({"), "기억을 손으로 짓는다");
+  });
+
+  test("🔴 질의는 **치운 견적서를 안 읽고**, 한 장만 읽는다", () => {
+    const at = indexOrFail(query, "export async function findLatestDomesticQuoteForCarryover(");
+    const body = query.slice(at, at + 900);
+    assert.ok(body.includes('eq(quotes.kind, "DOMESTIC")'), "내자만 고르지 않는다");
+    assert.ok(body.includes("eq(quotes.isDeleted, false)"), "휴지통의 금액을 물려받는다");
+    assert.ok(body.includes(".limit(1)"), "여러 장을 읽는다");
+  });
+
+  test("🔴 「최근」을 재는 자가 **이 파일의 다른 목록과 같다**", () => {
+    // 자가 두 벌이면 사람이 목록에서 맨 위로 본 장과 물려받는 장이 다른 날이 온다.
+    const at = indexOrFail(query, "export async function findLatestDomesticQuoteForCarryover(");
+    assert.ok(
+      query.slice(at, at + 900).includes("orderBy(desc(quotes.quoteDate), desc(quotes.createdAt))"),
+      "정렬이 목록·드롭다운과 다르다"
+    );
   });
 });
 

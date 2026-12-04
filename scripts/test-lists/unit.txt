@@ -529,6 +529,10 @@ src/lib/validation/quote-input.test.ts
 # 그 갈라짐만 보는 시험이라 글자를 적지 않고 양쪽을 들여와 서로 맞춰 본다.
 src/lib/validation/quote-kind-labels.test.ts
 src/lib/domain/quote-document-support.test.ts
+# 🔵 2026-12-04 — O/H 견적서가 **같은 건의 내자 견적서에서 부품 줄을 물려받는다**
+# (사용자 요청). 무엇을 가져오고 무엇을 두고 오는가만 재는 순수 시험이다 —
+# 어느 장을 고르는가는 db 목록의 quotes.integration.test.ts 가 본다.
+src/lib/domain/quote-domestic-carryover.test.ts
 src/lib/domain/quote-file-name.test.ts
 src/lib/domain/requested-due-date-link.test.ts
 # 🔴 위 파일의 **거울**이다(2026-11-08) — 내자 `납품일` ↔ 수리 건 `실제 출하일`.

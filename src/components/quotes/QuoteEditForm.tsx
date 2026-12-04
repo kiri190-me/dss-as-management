@@ -114,6 +114,12 @@ import {
   type QuoteOhTemplatePart,
   type QuoteUsedPart,
 } from "@/lib/domain/quote-intake-parts";
+/* 🔵 2026-12-04 — O/H 견적서가 **같은 건의 내자 견적서**에서 물려받는 줄. 위 둘과
+   달리 재고 관리가 아니라 **A/S 제 DB** 에서 온다(그 파일 머리말). */
+import type {
+  QuoteDomesticCarryover,
+  QuoteDomesticCarryoverPart,
+} from "@/lib/domain/quote-domestic-carryover";
 import type {
   QuoteTemplateHeader,
   QuoteWorkScopeSectionView,
@@ -489,6 +495,42 @@ function ohTemplatePartToItem(part: QuoteOhTemplatePart, option: PartPickerRow):
     unitPrice: toPriceFieldValue(part.overhaulUnitPrice),
     sourceKey: part.sourceKey,
     pickedPart: { id: option.id, nameText: partNameText },
+  };
+}
+
+/**
+ * 내자 견적서에서 물려받은 한 줄 → 견적서 부품 줄 (2026-12-04 사용자 요청).
+ *
+ * 🔴 `isOverhaulPart` 는 **false** 다 — 사용자가 못 박은 그대로다(「이 부품들은
+ * OH부품은 아닌거야」). 양식의 `1) 부품 비용` 칸으로 간다. O/H 템플릿에서 온
+ * 줄(바로 위)만 `2) OH 부품 비용` 으로 간다.
+ *
+ * 🔴 **고르개를 거치지 않는다.** 위 두 함수는 재고 관리의 줄(`PartPickerRow`)을
+ * 받아 거기서 이름과 단가를 꺼내지만, 이 줄은 **이미 사람이 써 놓은 견적서**에서
+ * 온다 — 이름도 수량도 금액도 그 장에 적힌 그대로가 옳다. 재고 마스터를 다시
+ * 물어 덮으면 **고객에게 이미 내민 값**이 조용히 바뀐다.
+ *
+ * 🔵 그래도 **부품 번호가 있으면 기억은 되살린다** — 되살리는 규칙은 저장된
+ * 견적서를 다시 열 때 쓰는 그 함수 하나다(`quoteRestoredPickedPart`). 그래야
+ * 담긴 줄이 저장된 줄과 **같은 규칙**으로 굴러간다(상세가 보이고, 품명을 지우고
+ * 다른 부품을 고르면 단가가 그 부품을 따라간다).
+ */
+function domesticCarryoverPartToItem(part: QuoteDomesticCarryoverPart): ItemRow {
+  return {
+    key: generateClientUuid(),
+    partId: null,
+    isOverhaulPart: false,
+    lineKind: "ITEM",
+    partNameText: part.partNameText,
+    // 규격 칸은 케이블 견적서에만 있다 — 이 길은 O/H 견적서다.
+    partSpecText: "",
+    quantity: String(part.quantity),
+    unitPrice: toPriceFieldValue(part.unitPrice),
+    sourceKey: part.sourceKey,
+    pickedPart: quoteRestoredPickedPart({
+      inventoryPartNo: part.inventoryPartNo,
+      partNameText: part.partNameText,
+    }),
   };
 }
 
@@ -966,6 +1008,13 @@ export default function QuoteEditForm({
    * 청구할 부품은 여기서 온다.
    */
   const [ohTemplate, setOhTemplate] = useState<InventoryResult<QuoteOhTemplate | null>>(NO_OH_TEMPLATE);
+  /**
+   * 이 건의 **가장 최근 내자 견적서**에서 물려받을 부품 줄(2026-12-04 사용자 요청).
+   *
+   * 🔵 위 둘과 달리 갈래로 감싸지 않는다 — A/S 제 DB 에서 오므로 「못 받아 왔다」가
+   * 없다. `null` 은 **내자 견적서를 아직 안 썼다**는 사실이다.
+   */
+  const [domesticCarryover, setDomesticCarryover] = useState<QuoteDomesticCarryover | null>(null);
 
   /**
    * 어느 장비의 작업 목록으로 작업비를 셈하는가. 목록이 장비 종류마다 통째로
@@ -1657,6 +1706,15 @@ export default function QuoteEditForm({
     () => unaddedOhTemplateParts.filter((part) => canAddQuoteIntakeLine(part.option)),
     [unaddedOhTemplateParts]
   );
+  /**
+   * 내자 견적서에서 아직 안 담은 줄(2026-12-04). 🔵 위 둘과 달리 **「담을 수 있는
+   * 것」을 따로 세지 않는다** — 담을 수 없는 줄(빈 품명 · 수량 없음)은 도메인이
+   * 애초에 목록에 넣지 않으므로 둘이 늘 같은 수다.
+   */
+  const unaddedCarryoverParts = useMemo(
+    () => (domesticCarryover?.parts ?? []).filter((part) => !addedSourceKeys.has(part.sourceKey)),
+    [domesticCarryover, addedSourceKeys]
+  );
 
   async function handleLookup() {
     const intakeNumber = intakeNumberText.trim();
@@ -1765,6 +1823,11 @@ export default function QuoteEditForm({
       }
       setUsedParts(found.usedParts);
       setOhTemplate(found.ohTemplate);
+      // 🔵 2026-12-04 — 이 건의 내자 견적서에서 물려받을 줄. O/H 견적서에서만
+      //    구역이 뜨지만 **받아 두는 것은 종류와 무관**하다 — 사람이 종류를
+      //    O/H 로 바꾸는 순간 구역이 서야 하고, 그때 다시 불러오게 하면
+      //    「불러왔는데 안 뜬다」가 된다.
+      setDomesticCarryover(found.domesticCarryover);
       // 받아 온 근거가 다시 생겼다 — 앞서 못 찾아 세워 둔 깃발을 내린다. 안 내리면
       // 이번엔 제대로 찾았는데도 「인수번호를 불러오지 못했다」는 문구가 남는다.
       setLookupMissed(false);
@@ -1928,6 +1991,25 @@ export default function QuoteEditForm({
     const rows = list.flatMap((part) =>
       canAddQuoteIntakeLine(part.option) ? [ohTemplatePartToItem(part, part.option)] : []
     );
+    if (rows.length === 0) return;
+    setItems((prev) => {
+      const next = prev.filter(
+        (row) => !(row.partNameText.trim() === "" && row.unitPrice.trim() === "")
+      );
+      return [...next, ...rows];
+    });
+  }
+
+  /**
+   * 내자 견적서에서 물려받은 부품을 담는다(2026-12-04). 위 둘과 **다른 함수인
+   * 것이 요점**은 같다 — 값이 오는 곳이 재고 마스터가 아니라 **이미 쓴 견적서**다.
+   *
+   * 🔵 담을 수 있는가를 여기서 따로 가르지 않는다. 위 둘은 고객사 품명이 없는 줄을
+   * 막아야 해서 `canAddQuoteIntakeLine` 을 거치는데, 이 목록은 **이미 품명이 적힌
+   * 줄만** 들어 있다(도메인이 빈 품명·수량 없는 줄을 두고 온다).
+   */
+  function addDomesticCarryoverParts(list: readonly QuoteDomesticCarryoverPart[]) {
+    const rows = list.map(domesticCarryoverPartToItem);
     if (rows.length === 0) return;
     setItems((prev) => {
       const next = prev.filter(
@@ -3480,6 +3562,77 @@ export default function QuoteEditForm({
       {/* ── 사용한 부품 (참고) ────────────────────────────────────────────
           🔴 케이블 견적서에는 그리지 않는다 — 출고된 부품은 수리 건에 딸린 값이고, 그
           종류에는 수리 건이 없다. (내자로 불러온 뒤 종류만 바꾼 장에서도 감춘다.) */}
+      {/* ──────────────────────────────────────────────────────────────────
+          내자 견적서에서 물려받기 (2026-12-04 사용자 요청)
+
+          🔴 **O/H 견적서에서만 뜬다.** 내자 견적서를 쓰면서 제 부품을 저에게 다시
+          담으라고 권하는 꼴이 되면 안 되고, 케이블은 아예 다른 양식이다.
+          🔵 구역 자체는 담을 줄이 하나도 없으면 안 그린다 — 「물려받을 것이 없다」를
+          빈 상자로 말하면 화면만 길어진다. 내자 견적서가 있다는 사실은 아래
+          안내 문구가 말한다. */}
+      {kind === "OVERHAUL" && domesticCarryover !== null && domesticCarryover.parts.length > 0 && (
+        <section className="rounded-lg border border-sky-200 bg-sky-50 p-4 dark:border-sky-900 dark:bg-sky-950/40">
+          <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">
+            이 건의 내자 견적서에 적은 부품{" "}
+            <span className="font-normal text-zinc-500 dark:text-zinc-400">(참고용)</span>
+          </h2>
+          <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
+            <b>{domesticCarryover.quoteNumber}</b>
+            <span className="text-zinc-500 dark:text-zinc-400"> ({domesticCarryover.quoteDate})</span> 에 적은
+            부품입니다. 담으면 품명 · 수량 · 단가가 <b>그 견적서에 적힌 그대로</b> 들어오고,{" "}
+            <b>O/H 부품이 아닌</b> 줄로 — 양식의 <b>1) 부품 비용</b> 칸으로 — 갑니다. 재고의 값으로 다시
+            셈하지 않습니다.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => addDomesticCarryoverParts(unaddedCarryoverParts)}
+              disabled={disabled || unaddedCarryoverParts.length === 0}
+              className="rounded border border-zinc-400 bg-white px-2 py-1 text-xs font-medium text-zinc-800 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+            >
+              {unaddedCarryoverParts.length > 0
+                ? `내자 견적서의 부품 ${unaddedCarryoverParts.length}줄 전부 담기`
+                : "전부 담았습니다"}
+            </button>
+            <span className="text-xs text-zinc-600 dark:text-zinc-300">
+              담은 뒤에도 줄마다 고치거나 지울 수 있습니다.
+            </span>
+          </div>
+          <ul className="mt-2 flex flex-col gap-1">
+            {domesticCarryover.parts.map((part) => {
+              const added = addedSourceKeys.has(part.sourceKey);
+              return (
+                <li key={part.sourceKey} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-zinc-800 dark:text-zinc-200">{part.partNameText}</span>
+                  <span className="text-xs text-zinc-500 dark:text-zinc-400">{part.quantity}개</span>
+                  <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {isPriceUnset(toPriceFieldValue(part.unitPrice)) ? (
+                      // 🔵 「0 원」과 「안 적음」은 다른 값이다 — 0 을 「미정」으로 적으면
+                      //    무상 부품이 금액 미정으로 둔갑한다.
+                      <span className="text-amber-700 dark:text-amber-400">단가 미정</span>
+                    ) : (
+                      `₩${AMOUNT_FORMAT.format(Number(part.unitPrice))}`
+                    )}
+                  </span>
+                  {added ? (
+                    <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">담김 ✓</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => addDomesticCarryoverParts([part])}
+                      disabled={disabled}
+                      className="rounded border border-zinc-400 bg-white px-2 py-0.5 text-xs text-zinc-800 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+                    >
+                      담기
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       {!isCable && (usedParts.status !== "ok" || usedParts.value.length > 0) && (
         <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
           <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">

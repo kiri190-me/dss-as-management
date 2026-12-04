@@ -9,12 +9,14 @@ import { db, pgClient } from "../connection";
 import {
   customers,
   products,
+  quoteItems,
+  quotes,
   repairCaseIntakeSequences,
   repairCases,
   users,
 } from "../schema";
 import { createRepairCase } from "../mutations/repair-cases";
-import { lookupIntakeForQuote } from "./quotes";
+import { findLatestDomesticQuoteForCarryover, lookupIntakeForQuote } from "./quotes";
 import type { ValidatedCreateRepairCaseInput } from "@/lib/validation/repair-case-input";
 
 /**
@@ -42,6 +44,8 @@ const TEST_CUSTOMER_NAME_PREFIX = "AS-TEST-QUOTE-LOOKUP-";
 const TEST_MODEL_PREFIX = "QUOTE-LOOKUP-TEST-";
 const TEST_YEAR_MONTH = "9603";
 const TEST_RECEIVED_AT = "2096-03-05";
+/** 내자 견적서 물려받기 시험이 꽂는 견적서 번호 접두사(2026-12-04) — 치우는 자도 이 글자다. */
+const TEST_QUOTE_NUMBER_PREFIX = "AS-TEST-QUOTE-CARRYOVER-";
 
 let engineerId: string;
 let customerId: string;
@@ -141,5 +145,88 @@ describe("lookupIntakeForQuote", () => {
       .from(products)
       .where(eq(products.id, found.productId));
     assert.ok(product?.modelName?.startsWith(TEST_MODEL_PREFIX), "다른 개체를 가리킨다");
+  });
+});
+
+/**
+ * O/H 견적서가 물려받을 **내자 견적서 한 장**(2026-12-04 사용자 요청).
+ *
+ * 줄을 어떻게 읽는가는 순수 쪽이 값으로 잰다(domain/quote-domestic-carryover.test.ts).
+ * 여기서 재는 것은 **어느 장을 고르는가** 셋이다 — 내자만, 치우지 않은 것만, 가장
+ * 최근 한 장만. 셋 중 하나만 틀려도 **고객에게 내민 적 없는 금액**이 O/H 견적서로
+ * 흘러든다.
+ */
+describe("findLatestDomesticQuoteForCarryover", () => {
+  /** 이 건에 견적서 한 장을 꽂는다. 번호는 겹치지 않게 지어 쓴다. */
+  async function insertQuote(input: {
+    kind: "DOMESTIC" | "OVERHAUL" | "CABLE";
+    quoteDate: string;
+    isDeleted?: boolean;
+    itemName?: string;
+  }): Promise<string> {
+    const [quote] = await db
+      .insert(quotes)
+      .values({
+        quoteNumber: `${TEST_QUOTE_NUMBER_PREFIX}${randomUUID().slice(0, 8)}`,
+        quoteDate: input.quoteDate,
+        repairCaseId,
+        kind: input.kind,
+        // 비울 수 없는 칸들 — 이 시험이 재는 것과 무관하지만 없으면 insert 가 거절된다.
+        customerNameText: "시험 고객사",
+        subject: "시험용",
+        isDeleted: input.isDeleted ?? false,
+        createdBy: engineerId,
+        updatedBy: engineerId,
+      })
+      .returning({ id: quotes.id });
+    await db.insert(quoteItems).values({
+      quoteId: quote.id,
+      lineNo: 1,
+      kind: "ITEM",
+      partNameText: input.itemName ?? "시험 부품",
+      quantity: 2,
+      unitPrice: "1000.00",
+    });
+    return quote.id;
+  }
+
+  after(async () => {
+    await db.delete(quotes).where(like(quotes.quoteNumber, `${TEST_QUOTE_NUMBER_PREFIX}%`));
+  });
+
+  test("내자 견적서가 없으면 null — 아직 안 쓴 건이 정상이라 오류가 아니다", async () => {
+    assert.equal(await findLatestDomesticQuoteForCarryover(repairCaseId), null);
+  });
+
+  test("🔴 O/H · 케이블 견적서는 안 고른다 — 물려받을 것은 **내자**다", async () => {
+    await insertQuote({ kind: "OVERHAUL", quoteDate: "2096-03-10" });
+    await insertQuote({ kind: "CABLE", quoteDate: "2096-03-11" });
+    assert.equal(await findLatestDomesticQuoteForCarryover(repairCaseId), null);
+  });
+
+  test("내자 견적서 한 장과 그 부품 줄이 온다", async () => {
+    await insertQuote({ kind: "DOMESTIC", quoteDate: "2096-03-12", itemName: "첫 장 부품" });
+    const carried = await findLatestDomesticQuoteForCarryover(repairCaseId);
+    assert.ok(carried, "못 찾았다");
+    assert.equal(carried.parts.length, 1);
+    assert.equal(carried.parts[0].partNameText, "첫 장 부품");
+    assert.equal(carried.parts[0].quantity, 2);
+    assert.equal(carried.parts[0].unitPrice, "1000.00");
+  });
+
+  test("🔴 여럿이면 **가장 최근 한 장**만 — 장마다 금액이 다르면 어느 값인지 알 수 없게 된다", async () => {
+    await insertQuote({ kind: "DOMESTIC", quoteDate: "2096-03-20", itemName: "나중 장 부품" });
+    const carried = await findLatestDomesticQuoteForCarryover(repairCaseId);
+    assert.ok(carried);
+    assert.equal(carried.parts.length, 1, "두 장을 합쳐 왔다");
+    assert.equal(carried.parts[0].partNameText, "나중 장 부품");
+    assert.equal(carried.quoteDate, "2096-03-20");
+  });
+
+  test("🔴 치운 견적서는 안 읽는다 — 버린 금액을 되살리면 지운 뜻이 사라진다", async () => {
+    await insertQuote({ kind: "DOMESTIC", quoteDate: "2096-03-25", isDeleted: true, itemName: "치운 장 부품" });
+    const carried = await findLatestDomesticQuoteForCarryover(repairCaseId);
+    assert.ok(carried);
+    assert.equal(carried.parts[0].partNameText, "나중 장 부품", "치운 장을 물려받았다");
   });
 });

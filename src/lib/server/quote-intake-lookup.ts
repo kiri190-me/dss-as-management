@@ -1,5 +1,10 @@
 import "server-only";
-import { lookupIntakeForQuote, type QuoteIntakeCase } from "@/lib/db/queries/quotes";
+import {
+  findLatestDomesticQuoteForCarryover,
+  lookupIntakeForQuote,
+  type QuoteIntakeCase,
+} from "@/lib/db/queries/quotes";
+import type { QuoteDomesticCarryover } from "@/lib/domain/quote-domestic-carryover";
 import { getProductModelIdForProduct } from "@/lib/db/queries/repair-cases";
 import type { InventoryOhTemplate, InventoryResult } from "@/lib/domain/inventory-gateway";
 import {
@@ -56,6 +61,17 @@ export type QuoteIntakeLookup = Omit<QuoteIntakeCase, "productId"> & {
    * 왔다」가 다른 값이다.
    */
   ohTemplate: InventoryResult<QuoteOhTemplate | null>;
+  /**
+   * 이 건의 **가장 최근 내자 견적서**와 그 부품 줄(2026-12-04 사용자 요청).
+   * O/H 견적서를 쓸 때 참고 목록으로 뜨고, 담으면 양식의 `1) 부품 비용` 칸으로
+   * 간다 — **O/H 부품이 아니다**(domain/quote-domestic-carryover.ts 머리말).
+   *
+   * 🔴 위 둘과 달리 `InventoryResult` 로 감싸지 않는다. 이 값은 **A/S 제 DB**
+   * 에서 오므로 「못 받아 왔다」라는 갈래가 아예 없다 — 재고 관리가 꺼진 날에도
+   * 이 목록은 멀쩡히 온다. 없으면 `null` 이고 그것은 「내자 견적서를 아직 안
+   * 썼다」는 **사실**이다.
+   */
+  domesticCarryover: QuoteDomesticCarryover | null;
 };
 
 export async function loadQuoteIntakeLookup(intakeNumber: string): Promise<QuoteIntakeLookup | null> {
@@ -76,10 +92,16 @@ export async function loadQuoteIntakeLookup(intakeNumber: string): Promise<Quote
       ? Promise.resolve({ status: "ok", value: null })
       : fetchInventoryOhTemplate(productModelId);
 
-  const [parts, template, requests] = await Promise.all([
+  /**
+   * 🔵 넷째 통로가 늘었다(2026-12-04) — 이 건의 내자 견적서. 🔴 **앞의 셋과 나란히**
+   * 부른다. 차례로 기다리면 재고 관리가 느린 날 이 조회까지 그만큼 늦어지는데,
+   * 이쪽은 우리 DB 라 저쪽과 서로 기다릴 까닭이 하나도 없다(머리말의 「셋을 나란히」).
+   */
+  const [parts, template, requests, domesticCarryover] = await Promise.all([
     fetchInventoryParts(),
     ohTemplatePromise,
     fetchInventoryStockRequestsByIntake(header.intakeNumber),
+    findLatestDomesticQuoteForCarryover(found.repairCaseId),
   ]);
 
   /**
@@ -102,5 +124,5 @@ export async function loadQuoteIntakeLookup(intakeNumber: string): Promise<Quote
         ? template
         : { status: "ok", value: toQuoteOhTemplate(template.value, parts.value) };
 
-  return { ...header, usedParts, ohTemplate };
+  return { ...header, usedParts, ohTemplate, domesticCarryover };
 }
