@@ -226,6 +226,10 @@ src/components/domestic-orders/requested-due-date-link-notice.test.ts
 # repair-cases/detail/due-date-inversion-note.test.ts 다.
 src/components/domestic-orders/domestic-order-due-date-inversion.test.ts
 src/components/quotes/quote-edit-work-scope-suppression.test.ts
+# 🔵 2026-12-04 — 참고 구역 셋(O/H 템플릿 · 내자 물려받기 · 출고된 부품)을 접히는
+# 그릇으로 싼다. 접을지와 머리글 글자는 domain/quote-reference-fold.test.ts 가 값으로
+# 보고, 여기서는 **화면이 그 판정을 제자리에서 쓰는가**만 원본을 글자로 읽어 본다.
+src/components/quotes/quote-reference-fold-screens.test.ts
 src/lib/domain/range-selection.test.ts
 src/lib/hooks/useShiftRangeSelection.test.ts
 src/components/common/shift-range-selection-screens.test.ts

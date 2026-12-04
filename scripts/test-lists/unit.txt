@@ -533,6 +533,11 @@ src/lib/domain/quote-document-support.test.ts
 # (사용자 요청). 무엇을 가져오고 무엇을 두고 오는가만 재는 순수 시험이다 —
 # 어느 장을 고르는가는 db 목록의 quotes.integration.test.ts 가 본다.
 src/lib/domain/quote-domestic-carryover.test.ts
+# 🔵 2026-12-04 — 위 구역을 포함한 **참고 구역 셋을 접는다**(사용자 요청). 🔴 재는
+# 것은 「접힌다」가 아니라 **접혀도 사실이 안 사라지는가**다 — 못 불러온 구역은
+# 펼친 채로 열리고, 접힌 머리글에는 늘 수가 적힌다. 화면이 그 판정을 제자리에서
+# 쓰는지는 components 목록의 quote-reference-fold-screens.test.ts 가 본다.
+src/lib/domain/quote-reference-fold.test.ts
 src/lib/domain/quote-file-name.test.ts
 src/lib/domain/requested-due-date-link.test.ts
 # 🔴 위 파일의 **거울**이다(2026-11-08) — 내자 `납품일` ↔ 수리 건 `실제 출하일`.

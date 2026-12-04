@@ -86,7 +86,13 @@ describe("㉡ 케이블이면 작업 구역을 접고, 저장에도 안 싣는�
       assert.ok(works < indexOrFail(form, marker), `${marker} 가 접는 조건 밖이다`);
     }
     // O/H 부품 템플릿은 이미 종류가 OH 일 때만 그린다 — 케이블에는 저절로 없다.
-    assert.ok(form.includes('{kind === "OVERHAUL" && ( <section'), "O/H 템플릿 구역의 조건이 달라졌다");
+    // 🔵 2026-12-04 부터 그릇이 <section> 이 아니라 접히는 QuoteReferenceFoldSection 이다.
+    //    🔴 fold 이름까지 함께 본다 — 그 그릇을 쓰는 OH 전용 구역이 **둘**이라
+    //    (템플릿 · 내자 물려받기) 꼬리표만 보면 어느 쪽에 걸렸는지 알 수 없다.
+    assert.ok(
+      form.includes('{kind === "OVERHAUL" && ( <QuoteReferenceFoldSection fold={ohTemplateFold}'),
+      "O/H 템플릿 구역의 조건이 달라졌다"
+    );
   });
 
   test("🔴 감춘 값은 **저장에 실리지 않는다** — 보이지 않는 작업비가 합계에 남지 않게", () => {

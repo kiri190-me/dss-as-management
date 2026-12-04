@@ -120,6 +120,8 @@ import type {
   QuoteDomesticCarryover,
   QuoteDomesticCarryoverPart,
 } from "@/lib/domain/quote-domestic-carryover";
+import { buildQuoteReferenceFold } from "@/lib/domain/quote-reference-fold";
+import QuoteReferenceFoldSection from "@/components/quotes/QuoteReferenceFoldSection";
 import type {
   QuoteTemplateHeader,
   QuoteWorkScopeSectionView,
@@ -1722,6 +1724,71 @@ export default function QuoteEditForm({
   const unaddedCarryoverParts = useMemo(
     () => (domesticCarryover?.parts ?? []).filter((part) => !addedSourceKeys.has(part.sourceKey)),
     [domesticCarryover, addedSourceKeys]
+  );
+
+  /**
+   * ── 참고 구역 셋을 어떻게 접는가 (2026-12-04 사용자 요청) ──────────────
+   * 「기본적으로 접혀 있고, 펼치는 형태로」. 🔴 **판정은 여기서 안 한다** —
+   * buildQuoteReferenceFold 가 정하고 이 세 줄은 **지금 무엇을 아는가**만 넘긴다.
+   * 그래야 「못 불러온 구역은 펼친다」가 한 자리에만 적힌다.
+   *
+   * 🔴 담은 수는 **total - 안 담은 수**로 센다. 안 담은 목록은 이미 위에서
+   * addedSourceKeys 로 걸러 둔 그 배열이라, 따로 세면 두 수가 어긋나는 날이 온다.
+   */
+  const ohTemplateFold = useMemo(
+    () =>
+      buildQuoteReferenceFold({
+        title: "O/H 부품 템플릿",
+        unit: "종",
+        availability:
+          ohTemplate.status !== "ok"
+            ? { kind: "UNAVAILABLE" }
+            : ohTemplateParts.length > 0
+              ? {
+                  kind: "READY",
+                  total: ohTemplateParts.length,
+                  added: ohTemplateParts.length - unaddedOhTemplateParts.length,
+                }
+              : // 🔴 담을 줄이 0 인 까닭을 가른다 — 불러오기가 실패했거나 아직 안
+                // 불렀으면 「담을 것 없음」이 거짓말이다(도메인 머리말).
+                lookupMissed || repairCaseId === null
+                ? { kind: "NOT_LOADED" }
+                : { kind: "READY", total: 0, added: 0 },
+      }),
+    [ohTemplate.status, ohTemplateParts.length, unaddedOhTemplateParts.length, lookupMissed, repairCaseId]
+  );
+  /**
+   * 🔵 이 구역은 담을 줄이 하나라도 있을 때만 그려진다(아래 조건) — 그래서
+   * 못 불러온 갈래도 빈 갈래도 없다.
+   */
+  const carryoverFold = useMemo(
+    () =>
+      buildQuoteReferenceFold({
+        title: "이 건의 내자 견적서에 적은 부품",
+        unit: "줄",
+        availability: {
+          kind: "READY",
+          total: domesticCarryover?.parts.length ?? 0,
+          added: (domesticCarryover?.parts.length ?? 0) - unaddedCarryoverParts.length,
+        },
+      }),
+    [domesticCarryover, unaddedCarryoverParts.length]
+  );
+  const usedPartsFold = useMemo(
+    () =>
+      buildQuoteReferenceFold({
+        title: "이 접수 건에 출고된 부품",
+        unit: "종",
+        availability:
+          usedParts.status !== "ok"
+            ? { kind: "UNAVAILABLE" }
+            : {
+                kind: "READY",
+                total: usedParts.value.length,
+                added: usedParts.value.length - unaddedUsedParts.length,
+              },
+      }),
+    [usedParts, unaddedUsedParts.length]
   );
 
   async function handleLookup() {
@@ -3502,15 +3569,11 @@ export default function QuoteEditForm({
 
           O/H 견적서일 때만 그린다. 내자 견적서에는 이 칸 자체가 없다. */}
       {kind === "OVERHAUL" && (
-        <section className="rounded-lg border border-sky-200 bg-sky-50 p-4 dark:border-sky-900 dark:bg-sky-950/40">
-          <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">
-            O/H 부품 템플릿
-            {ohTemplateValue && (
-              <span className="ml-2 font-normal text-zinc-500 dark:text-zinc-400">
-                {ohTemplateValue.name || "이름 없음"}
-              </span>
-            )}
-          </h2>
+        <QuoteReferenceFoldSection
+          fold={ohTemplateFold}
+          tone="SKY"
+          titleNote={ohTemplateValue ? ohTemplateValue.name || "이름 없음" : null}
+        >
           {/* 🔴 **못 받아 온 것을 「없다」로 그리지 않는다**(2026-10-16). 템플릿은 이제 재고
               관리에서 오므로, 저쪽이 꺼진 날 아래 빈 상태 문구를 그리면 「이 모델에 템플릿이
               이어져 있지 않습니다」가 떠서 사람이 멀쩡히 이어 둔 설정을 뒤지러 간다.
@@ -3628,7 +3691,7 @@ export default function QuoteEditForm({
               </ul>
             </>
           )}
-        </section>
+        </QuoteReferenceFoldSection>
       )}
 
       {/* ── 사용한 부품 (참고) ────────────────────────────────────────────
@@ -3643,11 +3706,7 @@ export default function QuoteEditForm({
           빈 상자로 말하면 화면만 길어진다. 내자 견적서가 있다는 사실은 아래
           안내 문구가 말한다. */}
       {kind === "OVERHAUL" && domesticCarryover !== null && domesticCarryover.parts.length > 0 && (
-        <section className="rounded-lg border border-sky-200 bg-sky-50 p-4 dark:border-sky-900 dark:bg-sky-950/40">
-          <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">
-            이 건의 내자 견적서에 적은 부품{" "}
-            <span className="font-normal text-zinc-500 dark:text-zinc-400">(참고용)</span>
-          </h2>
+        <QuoteReferenceFoldSection fold={carryoverFold} tone="SKY" titleNote="(참고용)">
           <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
             <b>{domesticCarryover.quoteNumber}</b>
             <span className="text-zinc-500 dark:text-zinc-400"> ({domesticCarryover.quoteDate})</span> 에 적은
@@ -3702,14 +3761,11 @@ export default function QuoteEditForm({
               );
             })}
           </ul>
-        </section>
+        </QuoteReferenceFoldSection>
       )}
 
       {!isCable && (usedParts.status !== "ok" || usedParts.value.length > 0) && (
-        <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
-          <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">
-            이 접수 건에 출고된 부품 <span className="font-normal text-zinc-500 dark:text-zinc-400">(참고용)</span>
-          </h2>
+        <QuoteReferenceFoldSection fold={usedPartsFold} tone="AMBER" titleNote="(참고용)">
           {/* 🔴 **못 받아 온 것을 「없다」로 그리지 않는다**(2026-10-16). 이 목록은 이제 재고
               관리에서 오고, 저쪽이 꺼진 날 구역을 통째로 감추면 화면이 「이 건에 나간 부품이
               없다」고 말한 것과 같다 — 사람은 그 말을 믿고 청구를 빠뜨린다. */}
@@ -3806,7 +3862,7 @@ export default function QuoteEditForm({
           </ul>
             </>
           )}
-        </section>
+        </QuoteReferenceFoldSection>
       )}
 
       {/* ── 부품 줄 ───────────────────────────────────────────────────────
