@@ -216,8 +216,23 @@ function StripShell({ children, note, actions }: { children?: ReactNode; note?: 
 /**
  * 그림을 못 그릴 때 그 자리에 적는 한 줄. 🔴 까닭마다 글이 다르다 — 「이 절차가
  * 안 이어져 있다」와 「지금 할 일이 없다」는 사람이 해야 할 다음 행동이 다르다.
+ *
+ * 🔵 2026-12-04 — **끝난 실행이 맨 앞에 선다.** 길의 끝에 닿으면 실행이 끝나므로
+ * (completingNodeEndsProcedure) 지금 할 일이 없는 것이 당연한데, 그때 「지금 할
+ * 일이 없어 그릴 수 없습니다 — 옮길 수 있습니다」를 읽으면 **아직 할 일이 남은
+ * 것처럼** 들린다. 끝난 실행에 할 말은 「끝났다」와 **안 간 가지가 몇인가**이지
+ * 「옮기세요」가 아니다.
  */
-function hiddenNoteFor(reason: "NO_LINKED_STEPS_AT_ALL" | "NO_CURRENT_TASK"): string {
+function hiddenNoteFor(
+  reason: "NO_LINKED_STEPS_AT_ALL" | "NO_CURRENT_TASK",
+  /** 끝난 실행이면 그 실행의 남은 작업 수. 아직 도는 실행이면 null. */
+  finishedUntakenCount: number | null
+): string {
+  if (finishedUntakenCount !== null) {
+    return finishedUntakenCount > 0
+      ? `이 절차는 끝났습니다. 남은 ${finishedUntakenCount}개는 이번에 가지 않은 가지라 그대로 둡니다 — 지나온 길은 [전체 단계 보기]와 아래 [실행 이력]에 그대로 있습니다.`
+      : "이 절차는 끝났습니다 — 지나온 길은 [전체 단계 보기]와 아래 [실행 이력]에 그대로 있습니다.";
+  }
   return reason === "NO_LINKED_STEPS_AT_ALL"
     ? "이 절차는 단계끼리 선으로 이어져 있지 않아 흐름을 그릴 수 없습니다 — [전체 단계 보기]에서 전체를 보고 옮길 수 있습니다."
     : "지금 할 일이 없어 흐름을 그릴 수 없습니다 — [전체 단계 보기]에서 전체를 보고 옮길 수 있습니다.";
@@ -226,6 +241,7 @@ function hiddenNoteFor(reason: "NO_LINKED_STEPS_AT_ALL" | "NO_CURRENT_TASK"): st
 export default function ExecutionFlowStrip({
   minimap,
   actions,
+  finishedUntakenCount = null,
 }: {
   minimap: ProcedureExecutionMinimap<FlowStripNode>;
   /**
@@ -235,6 +251,12 @@ export default function ExecutionFlowStrip({
    * import 에서 바로 던지기 때문이다(조각 7 의 graphSlot 과 같은 수법).
    */
   actions?: ReactNode;
+  /**
+   * 끝난 실행이면 그 실행에 **남은 작업 수**, 아직 도는 실행이면 null
+   * (2026-12-04). 🔴 여기서 세지 않고 받는 까닭은 끝내기 확인 창·아래 목록과
+   * **같은 수**여야 하기 때문이다(assessExecutionFinish 한 벌).
+   */
+  finishedUntakenCount?: number | null;
 }) {
   // 🔴 절차 전체에 이을 선이 없거나 지금 할 일 자체가 없으면 **그림을** 안
   // 그린다. 빈 네모 하나를 세우는 것은 「그림이 있는데 비어 있다」는 거짓말이다.
@@ -245,7 +267,7 @@ export default function ExecutionFlowStrip({
   // 화면에서 통째로 사라지면 안 된다.
   if (minimap.kind === "HIDDEN") {
     if (!actions) return null;
-    return <StripShell actions={actions} note={hiddenNoteFor(minimap.reason)} />;
+    return <StripShell actions={actions} note={hiddenNoteFor(minimap.reason, finishedUntakenCount)} />;
   }
 
   if (minimap.kind === "NOTE") {

@@ -420,8 +420,15 @@ export default function ProcedureExecutionScreen({
           🔵 단추를 띠가 직접 import 하지 않고 **슬롯으로** 넘기는 까닭은 띠를
           그려서 재는 시험 때문이다 — 둘 다 서버 액션을 직접 부르는 부품이라
           띠가 그것을 물면 import 에서 바로 던진다. */}
+      {/* 🔵 2026-12-04 — 끝난 실행에서는 띠가 **다른 말**을 한다. 길의 끝에 닿으면
+          실행이 끝나므로(completingNodeEndsProcedure) 「지금 할 일이 없다」가
+          당연한데, 그 글을 그대로 두면 아직 할 일이 남은 것처럼 읽힌다
+          (hiddenNoteFor 의 머리말).
+
+          🔴 남은 수를 여기서 다시 세지 않는다 — 끝내기 확인 창이 쓰는 그 수다. */}
       <ExecutionFlowStrip
         minimap={minimap}
+        finishedUntakenCount={isExecutionFinished ? finish.remainingCount : null}
         actions={
           <>
             <ExecutionStepsDialog

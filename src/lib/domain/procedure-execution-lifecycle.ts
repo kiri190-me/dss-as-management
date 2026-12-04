@@ -42,6 +42,8 @@
  */
 
 import type { ProcedureCaseExecutionNodeStatus } from "./procedure-case-execution-types";
+import type { ProcedureNodeType } from "./procedure-template-types";
+import type { AutoAdvanceDecision } from "./procedure-execution-focus";
 
 export type ExecutionFinishCandidate = { status: ProcedureCaseExecutionNodeStatus };
 
@@ -86,4 +88,60 @@ export function assessExecutionFinish(nodes: readonly ExecutionFinishCandidate[]
           (blockedCount > 0 ? `(그중 차단됨 ${blockedCount}개)` : "") +
           ". 그래도 이 절차를 끝낼까요?",
   };
+}
+
+/**
+ * 방금 완료한 노드가 **이 길의 끝**인가 — 그렇다면 실행을 끝낸 것으로 본다
+ * (2026-12-04 사용자 결정).
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 왜 이것이 생겼는가 — 「다 했는데 처음으로 돌아온다」
+ * ──────────────────────────────────────────────────────────────────────
+ * 전에는 종료(END) 노드를 완료해도 실행이 안 끝났다. completed_at 을 채우는
+ * 곳이 finishProcedureExecution 하나뿐이라 **사람이 [절차 끝내기]를 눌러야만**
+ * 끝났기 때문이다. 그런데 안 끝난 실행에서는 pickCurrentTask 가 「지금 할 일」을
+ * 다시 고르고, 그 규칙은 **대기 중 절차 차례가 맨 앞인 것**이다. 판단이 열인
+ * 절차를 전부 「정상」으로 밟으면 안 간 NG 가지의 조치가 전부 대기로 남으므로,
+ * 끝에 닿는 순간 차례가 가장 앞선 조치(맨 위)가 「지금 할 일」로 섰다.
+ *
+ * 사람 눈에는 **끝까지 갔는데 맨 앞으로 되감기는 것**으로 보인다. 실측
+ * (2026-12-04, D260887): 진척도가 그 한 번의 클릭에 **100% → 17%** 로 떨어졌다.
+ *
+ * ──────────────────────────────────────────────────────────────────────
+ * 🔴 「종료 노드를 완료했다」만으로는 모자란다 — 나가는 간선을 본다
+ * ──────────────────────────────────────────────────────────────────────
+ * 종료인데 **나가는 간선이 있는** 노드가 실제로 있다(2026-12-04 실측:
+ * 「RF Generator 전체 표준 절차 (1~12단계)」 초안의 종료 노드 둘이 각각 선을
+ * 하나씩 더 갖고 있다 — 들여온 FULL_SERVICE 자료에서 END 가 「다른 절차로
+ * 넘어간다」는 표식으로 쓰였다). 그런 노드에서 끝내 버리면 **아직 갈 길이
+ * 남은 절차를 한가운데서 닫는다.**
+ *
+ * 그래서 나가는 간선이 없다는 사실을 **자동 전진의 판정으로** 받는다 —
+ * resolveAutoAdvanceTarget 이 이미 그림 전체(템플릿 간선 + 이 건에서 그은 선)를
+ * 걸어 보고 NO_OUTGOING_EDGE 를 돌려준다. 여기서 간선을 다시 세면 두 곳이
+ * 서로 다른 그림을 볼 수 있고, 그러면 「전진은 안 하는데 끝나지도 않는」 자리가
+ * 생긴다.
+ *
+ * 🔵 NO_OUTGOING_EDGE 는 종료가 아닌 노드에서도 나온다(그리다 만 가지, 아직
+ * 아무 데도 안 이은 추가 작업). 그래서 **갈래가 END 라는 것과 함께** 봐야 한다 —
+ * 둘 중 하나만으로는 거짓이 된다.
+ *
+ * 🔴 이미 끝낸 실행에서는 아무 일도 하지 않는다. 끝낸 실행에서도 노드는 계속
+ * 고칠 수 있고(loadExecutionNodeOrFail 머리말), 그때 completed_at 을 다시 쓰면
+ * **사람이 끝낸 시각이 덮인다.**
+ *
+ * 되돌릴 길은 이미 있다 — [절차 다시 잇기](resumeProcedureExecution)가
+ * completed_at 만 비워 다시 돌게 한다.
+ */
+export function completingNodeEndsProcedure(input: {
+  /** 방금 완료한 노드의 갈래. 추가 작업이면 extra_task_node_type 를 준다. */
+  completedNodeType: ProcedureNodeType | null;
+  /** 그 완료에 이어 돈 자동 전진의 판정(advanceToNextNode 가 돌려준 그대로). */
+  autoAdvance: AutoAdvanceDecision;
+  /** 이 실행의 completed_at 이 이미 차 있는가. */
+  isExecutionFinished: boolean;
+}): boolean {
+  if (input.isExecutionFinished) return false;
+  if (input.completedNodeType !== "END") return false;
+  return input.autoAdvance.kind === "SKIP" && input.autoAdvance.reason === "NO_OUTGOING_EDGE";
 }

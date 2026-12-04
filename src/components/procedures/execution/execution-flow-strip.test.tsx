@@ -148,6 +148,42 @@ describe("🔴 그릴 수 없을 때", () => {
 });
 
 /**
+ * 끝난 실행의 띠(2026-12-04). 길의 끝에 닿으면 실행이 끝나므로
+ * (completingNodeEndsProcedure) 「지금 할 일」이 없는 것이 **정상**이다. 그때
+ * 「지금 할 일이 없어 그릴 수 없습니다 — 옮길 수 있습니다」를 읽으면 아직 할 일이
+ * 남은 것처럼 들린다 — 바로 그 오해가 「다 했는데 처음으로 돌아온다」의 마지막
+ * 한 조각이었다.
+ */
+describe("🔵 끝난 실행에서는 다른 말을 한다", () => {
+  const minimapWithoutCurrent = () =>
+    buildProcedureExecutionMinimap<Node>({ nodes: makeNodes(5), edges: [edge(1, 2)], current: null });
+
+  test("끝났다고 말하고, **안 간 가지가 몇인지**를 적는다", () => {
+    const html = renderToStaticMarkup(
+      <ExecutionFlowStrip minimap={minimapWithoutCurrent()} actions={<span />} finishedUntakenCount={10} />
+    );
+    assert.ok(html.includes("이 절차는 끝났습니다"), html);
+    assert.ok(html.includes("남은 10개"), "몇 개가 남았는지를 적어야 한다");
+    assert.ok(html.includes("가지 않은 가지"), "남은 까닭까지 적어야 한다");
+    assert.ok(!html.includes("옮길 수 있습니다"), "끝난 실행에 할 말은 「옮기세요」가 아니다");
+  });
+
+  test("남은 것이 없으면 수를 안 적는다 — 「남은 0개」는 읽을 값이 없다", () => {
+    const html = renderToStaticMarkup(
+      <ExecutionFlowStrip minimap={minimapWithoutCurrent()} actions={<span />} finishedUntakenCount={0} />
+    );
+    assert.ok(html.includes("이 절차는 끝났습니다"), html);
+    assert.ok(!html.includes("남은 0개"), html);
+  });
+
+  test("🔴 아직 도는 실행의 글은 그대로다 — 안 넘기면 종전 그대로여야 한다", () => {
+    const html = renderToStaticMarkup(<ExecutionFlowStrip minimap={minimapWithoutCurrent()} actions={<span />} />);
+    assert.ok(html.includes("지금 할 일이 없어 흐름을 그릴 수 없습니다"), html);
+    assert.ok(!html.includes("이 절차는 끝났습니다"), html);
+  });
+});
+
+/**
  * 🔴 2026-11-02(조각 10) — 상자 머리줄에 단추 둘이 선다([전체 단계 보기] ·
  * [추가 작업 등록]). 단추는 서버 액션을 직접 부르는 클라이언트 부품이라 띠가
  * 직접 import 하면 이 시험이 import 에서 던진다 — 그래서 **슬롯**으로 받는다.

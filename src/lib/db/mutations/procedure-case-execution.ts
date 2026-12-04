@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../client";
 import {
   procedureCaseExecutions,
@@ -25,7 +25,7 @@ import {
   resolveAutoAdvanceTarget,
   type AutoAdvanceDecision,
 } from "@/lib/domain/procedure-execution-focus";
-import { assessExecutionFinish } from "@/lib/domain/procedure-execution-lifecycle";
+import { assessExecutionFinish, completingNodeEndsProcedure } from "@/lib/domain/procedure-execution-lifecycle";
 import { classifyStartNode, type StartNodeRejectionReason } from "@/lib/domain/procedure-start-picker";
 import { planNodeJump, type JumpRejectionReason } from "@/lib/domain/procedure-execution-jump";
 import { resolveJumpPath } from "@/lib/domain/procedure-execution-path";
@@ -1663,7 +1663,7 @@ export async function completeExecutionNode(input: CompleteExecutionNodeInput): 
 
       // 다음 하나를 세운다. 못 세워도 완료는 완료다 — advanceToNextNode 는
       // 던지지 않고 까닭만 돌려준다.
-      await advanceToNextNode(tx, {
+      const advance = await advanceToNextNode(tx, {
         executionId: ctx.node.executionId,
         procedureTemplateId: ctx.execution.procedureTemplateId,
         completedExecutionNodeId: input.executionNodeId,
@@ -1672,6 +1672,43 @@ export async function completeExecutionNode(input: CompleteExecutionNodeInput): 
         selectedOutgoingEdgeId,
         actorUserId: actor.id,
       });
+
+      // 🔵 2026-12-04 — **길의 끝에 닿으면 실행이 끝난다.** 전에는 종료 노드를
+      // 완료해도 실행이 열린 채였고, 그러면 pickCurrentTask 가 안 간 가지의
+      // 조치를 「지금 할 일」로 세워 **맨 앞으로 되감기는 것처럼** 보였다
+      // (까닭 전문과 실측값은 completingNodeEndsProcedure 의 머리말).
+      //
+      // 🔴 판정을 여기서 손으로 적지 않는다 — 갈래(END)와 「나가는 간선이
+      // 없다」를 함께 봐야 하고, 뒤엣것은 바로 위 자동 전진이 이미 그림 전체를
+      // 걸어 보고 낸 답이다. 여기서 간선을 다시 세면 두 곳이 서로 다른 그림을
+      // 볼 수 있다.
+      //
+      // 🔵 추가 작업으로 더한 종료도 같다 — 템플릿 노드가 아니면 갈래가
+      // ctx.nodeType 에 안 실리므로 행 자신의 칸을 본다.
+      if (
+        completingNodeEndsProcedure({
+          completedNodeType: ctx.nodeType ?? ctx.node.extraTaskNodeType,
+          autoAdvance: advance,
+          isExecutionFinished: ctx.execution.completedAt !== null,
+        })
+      ) {
+        const finishedAt = new Date();
+        await tx
+          .update(procedureCaseExecutions)
+          .set({
+            completedAt: finishedAt,
+            // 실행 행의 version 은 여기서 읽지 않았다 — 읽고 더하면 그 사이의
+            // 변경을 덮는다. 칸 자신을 올린다.
+            version: sql`${procedureCaseExecutions.version} + 1`,
+            updatedAt: finishedAt,
+          })
+          // 🔴 아직 안 끝난 실행만 닫는다. 위 판정도 같은 것을 보지만, 그 값은
+          // 이 트랜잭션이 노드를 잠그기 전에 읽은 것이라 여기서 한 번 더 건다 —
+          // 사람이 방금 [절차 끝내기]를 눌렀다면 그 시각이 진짜다.
+          .where(
+            and(eq(procedureCaseExecutions.id, ctx.node.executionId), isNull(procedureCaseExecutions.completedAt))
+          );
+      }
 
       return { ok: true, version: ctx.node.version + 1 };
     });

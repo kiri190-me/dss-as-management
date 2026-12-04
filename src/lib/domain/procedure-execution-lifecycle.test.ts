@@ -1,6 +1,11 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { assessExecutionFinish, type ExecutionFinishCandidate } from "./procedure-execution-lifecycle";
+import {
+  assessExecutionFinish,
+  completingNodeEndsProcedure,
+  type ExecutionFinishCandidate,
+} from "./procedure-execution-lifecycle";
+import type { AutoAdvanceDecision } from "./procedure-execution-focus";
 import { buildExecutionListFold } from "./procedure-execution-list-fold";
 import {
   PROCEDURE_CASE_EXECUTION_NODE_STATUS_CODES,
@@ -98,6 +103,66 @@ describe("🔴 남은 것이 있으면 묻는다", () => {
     const message = assessExecutionFinish(nodesOf({ PENDING: 3, COMPLETED: 1 })).confirmationMessage ?? "";
     assert.match(message, /3개/);
     assert.ok(!message.includes("차단됨"), message);
+  });
+});
+
+/**
+ * 길의 끝에 닿으면 실행이 끝난다(2026-12-04 사용자 결정).
+ *
+ * 이 판정이 틀리면 나타나는 것이 **「다 했는데 처음으로 돌아온다」**다 —
+ * 실측(D260887)에서 진척도가 한 번의 클릭에 100% → 17% 로 떨어졌다. 까닭 전문은
+ * completingNodeEndsProcedure 의 머리말에 있다.
+ */
+describe("길의 끝 — completingNodeEndsProcedure", () => {
+  const NO_EDGE: AutoAdvanceDecision = { kind: "SKIP", reason: "NO_OUTGOING_EDGE" };
+  const ADVANCED: AutoAdvanceDecision = { kind: "ADVANCE", executionNodeId: "x", viaEdgeId: "e" };
+
+  test("종료 노드를 완료했고 나가는 간선이 없으면 — 끝난다", () => {
+    assert.equal(
+      completingNodeEndsProcedure({ completedNodeType: "END", autoAdvance: NO_EDGE, isExecutionFinished: false }),
+      true
+    );
+  });
+
+  test("🔴 종료인데 **나가는 간선이 있으면** 안 끝난다 — 아직 갈 길이 남은 절차를 한가운데서 닫는 일이다", () => {
+    // 실측(2026-12-04): 「RF Generator 전체 표준 절차 (1~12단계)」 초안의 종료
+    // 노드 둘이 각각 선을 하나씩 더 갖고 있다. 그런 자리에서는 자동 전진이
+    // ADVANCE 를 돌려주므로 여기서 끝내면 안 된다.
+    assert.equal(
+      completingNodeEndsProcedure({ completedNodeType: "END", autoAdvance: ADVANCED, isExecutionFinished: false }),
+      false
+    );
+  });
+
+  test("🔴 종료가 아닌 노드는 나가는 간선이 없어도 안 끝난다 — 그리다 만 가지와 아직 안 이은 추가 작업이 그 모양이다", () => {
+    for (const nodeType of ["TASK", "INSPECTION", "DECISION", "CORRECTIVE_ACTION", null] as const) {
+      assert.equal(
+        completingNodeEndsProcedure({ completedNodeType: nodeType, autoAdvance: NO_EDGE, isExecutionFinished: false }),
+        false,
+        `${nodeType ?? "null"} 에서 끝나면 안 된다`
+      );
+    }
+  });
+
+  test("🔴 이미 끝낸 실행에서는 아무 일도 안 한다 — 사람이 끝낸 시각을 덮으면 안 된다", () => {
+    assert.equal(
+      completingNodeEndsProcedure({ completedNodeType: "END", autoAdvance: NO_EDGE, isExecutionFinished: true }),
+      false
+    );
+  });
+
+  test("다른 까닭으로 전진을 못 한 것은 길의 끝이 아니다 — 막혀 있거나 이미 끝난 노드를 가리킨 것뿐이다", () => {
+    for (const reason of ["TARGET_BLOCKED", "TARGET_ALREADY_FINISHED", "AMBIGUOUS_OUTGOING_EDGES"] as const) {
+      assert.equal(
+        completingNodeEndsProcedure({
+          completedNodeType: "END",
+          autoAdvance: { kind: "SKIP", reason },
+          isExecutionFinished: false,
+        }),
+        false,
+        `${reason} 에서 끝나면 안 된다`
+      );
+    }
   });
 });
 

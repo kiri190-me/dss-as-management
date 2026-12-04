@@ -1925,21 +1925,58 @@ describe("procedure-case-execution: 실행 끝내기 · 그만두기", () => {
     assert.equal(unchanged.version, n2.version);
   });
 
-  test("47. 🔴 다 끝낸 실행을 끝내면 completed_at 이 찬다 — 조회는 그대로 보여 준다", async () => {
+  test("47. 🔵 길의 끝(n7 종료)에 닿으면 completed_at 이 **저절로** 찬다 — 조회는 그대로 보여 준다", async () => {
     const { repairCaseId, executionId } = await startedExecution();
-    await completeEveryNode(executionId);
 
     const before = await loadExecutionRow(executionId);
-    // 🔵 표본 확인 — 채우기 전에는 정말 비어 있다(5A 내내 한 번도 안 찼다).
+    // 🔵 표본 확인 — 시작 직후에는 정말 비어 있다.
     assert.equal(before.completedAt, null);
 
-    const result = await finishProcedureExecution(executionId, engineerId, before.version, false);
-    assert.equal(result.ok, true, JSON.stringify(result));
+    // 🔴 먼저 **종료가 아닌** 길 끝에서 안 끝나는 것을 본다. 아직 아무 데도 안
+    //    이은 추가 작업이 바로 그 모양이라, 완료해도 자동 전진이 종료 노드와
+    //    **똑같이** NO_OUTGOING_EDGE 를 돌려준다. 갈래(END)까지 함께 보지 않으면
+    //    그리다 만 가지 하나가 절차를 통째로 닫는다.
+    //
+    //    🔵 접수 건을 따로 안 만들고 이 실행에 얹는다 — 인수번호는 한 달에
+    //    99개뿐이고(INTAKE_SEQUENCE_EXHAUSTED), 이 파일은 이미 그 턱에 닿아 있다.
+    const dangling = await addExecutionExtraTask(executionId, engineerId, "아직 안 이은 추가 작업", null);
+    assert.equal(dangling.ok, true, JSON.stringify(dangling));
+    if (!dangling.ok) throw new Error("unreachable");
+    const [danglingRow] = await db
+      .select()
+      .from(procedureCaseExecutionNodes)
+      .where(eq(procedureCaseExecutionNodes.id, dangling.executionNodeId));
+    const danglingDone = await completeExecutionNode({
+      executionNodeId: danglingRow.id,
+      actorUserId: engineerId,
+      expectedVersion: danglingRow.version,
+    });
+    assert.equal(danglingDone.ok, true, JSON.stringify(danglingDone));
+    assert.equal(
+      (await loadExecutionRow(executionId)).completedAt,
+      null,
+      "종료가 아닌 노드에서 끝나면 아직 갈 길이 남은 절차가 닫힌다"
+    );
 
+    await completeEveryNode(executionId);
+
+    // 🔵 2026-12-04 — 사람이 [절차 끝내기]를 **안 눌러도** 끝난다. 종료 노드를
+    //    완료하는 그 자리에서 completeExecutionNode 가 채운다
+    //    (completingNodeEndsProcedure 의 머리말).
+    //
+    //    🔴 전에는 여기서도 비어 있었고, 그래서 안 끝난 실행에서 pickCurrentTask 가
+    //    「지금 할 일」을 다시 골랐다 — 안 간 가지의 작업 가운데 절차 차례가 맨
+    //    앞인 것이 서므로, 끝까지 간 사람 눈에는 **맨 앞으로 되감기는 것**으로
+    //    보였다(실측 D260887: 진척도가 100% → 17%).
     const after = await loadExecutionRow(executionId);
-    assert.ok(after.completedAt, "completed_at 이 안 차면 「마쳤습니다」를 그릴 재료가 없다");
+    assert.ok(after.completedAt, "길의 끝에 닿았는데 안 차면 「지금 할 일」이 다시 뽑혀 맨 앞으로 되감긴다");
     assert.equal(after.isDeleted, false, "끝내기는 치우는 것이 아니다 — 기록은 그대로 보인다");
-    assert.equal(after.version, before.version + 1);
+    assert.ok(after.version > before.version, "실행 행의 version 도 함께 올라가야 한다");
+
+    // 🔴 이미 끝난 실행을 또 끝내려 들면 거절한다 — 저절로 찬 시각을 덮지 않는다.
+    const again = await finishProcedureExecution(executionId, engineerId, after.version, true);
+    assert.equal(again.ok, false);
+    if (!again.ok) assert.equal(again.code, "ALREADY_FINISHED");
 
     // 🔴 조회가 계속 보여 줘야 화면이 「절차를 마쳤습니다」와 불러오기 카드를
     // 함께 그릴 수 있다. 여기서 걸러 버리면 다 끝낸 화면이 한 번도 실행한 적
