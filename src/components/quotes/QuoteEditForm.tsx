@@ -159,9 +159,11 @@ import {
   type QuoteExcelFormValues,
 } from "@/components/quotes/quote-excel-autofill";
 import {
-  QUOTE_NUMBER_SUGGESTION_HINT_TEXT,
+  applyQuoteNumberSuggestion,
   fetchSuggestedQuoteNumber,
-  fillQuoteNumberIfEmpty,
+  overhaulQuoteNumberFrom,
+  quoteNumberSuggestionHintText,
+  type QuoteNumberSuggestion,
 } from "@/components/quotes/quote-next-number";
 import { scopeLinesFilledFromTemplate, startNewQuoteLines } from "@/components/quotes/quote-new-start";
 import {
@@ -902,7 +904,13 @@ export default function QuoteEditForm({
    * 제안과 같을 때만 「고치셔도 됩니다」를 보이고, 사람이 한 글자라도 고치면 저절로 사라진다.
    * 저장 쪽은 이 값을 보지 않는다(견주어 거절하면 승인된 결정이 코드로 뒤집힌다).
    */
-  const [suggestedQuoteNumber, setSuggestedQuoteNumber] = useState<string | null>(null);
+  const [quoteNumberSuggestion, setQuoteNumberSuggestion] = useState<QuoteNumberSuggestion | null>(null);
+  /**
+   * 공유폴더에서 받아 둔 다음 번호. 🔵 2026-12-04 에 **제안과 따로** 들게 됐다 — 제안이
+   * 둘 중 하나로 갈리면서(O/H 는 내자 번호에서 온다), 공유폴더 값은 **O/H 제안이 없을 때의
+   * 바탕**으로 남아 있어야 하기 때문이다. 종류를 내자로 되돌리면 이 값으로 돌아간다.
+   */
+  const [sharedFolderQuoteNumber, setSharedFolderQuoteNumber] = useState<string | null>(null);
   const [kind, setKind] = useState<QuoteKind>(quote?.kind ?? newQuoteStart?.kind ?? "DOMESTIC");
   const [quoteDate, setQuoteDate] = useState(quote?.quoteDate ?? defaultQuoteDate ?? todayInSeoul());
   /**
@@ -1950,15 +1958,77 @@ export default function QuoteEditForm({
       void (async () => {
         const suggested = await fetchSuggestedQuoteNumber();
         if (suggested === null) return;
-        setQuoteNumber((current) => fillQuoteNumberIfEmpty(current, suggested));
-        setSuggestedQuoteNumber(suggested);
-        // 🔴 번호를 **기계가** 적어 넣었다 — 사람이 친 글이 아니므로 기준선을 다시 뜬다
-        //    (위 baselineToken). 안 올리면 빈 폼을 열자마자 나갈 때 창이 뜬다.
-        setBaselineToken((token) => token + 1);
+        // 🔵 2026-12-04 — 받아 **두기만** 한다. 칸에 넣는 일은 아래 한 곳이 한다
+        //    (제안이 둘로 갈려, 넣는 자리가 둘이면 서로 덮는다).
+        setSharedFolderQuoteNumber(suggested);
       })();
     }, 0);
     return () => clearTimeout(timer);
   }, [quote]);
+
+  /**
+   * ============================================================================
+   * 지금 이 폼이 **제안하는** 발행번호 하나 (2026-12-04)
+   * ============================================================================
+   * 🔴 O/H 견적서는 **그 건의 내자 견적서 번호에 `-1`** 이다(사용자 요청). 공유폴더의
+   * 다음 번호보다 **이쪽이 앞선다** — 같은 접수 건의 짝이라는 사실이 「다음 빈 번호」보다
+   * 구체적이고, 실제로 쓰이던 번호가 그 모양이다(overhaulQuoteNumberFrom 의 실측).
+   *
+   * 🔴 번호를 **부품과 같은 장**에서 가져온다(domesticCarryover) — 둘이 다른 장에서 오면
+   * 「2026-999 의 부품을 담은 2026-102-1 번 견적서」가 만들어진다.
+   *
+   * 고치기(quote !== null)에는 제안하지 않는다 — 그 장에는 이미 번호가 있다.
+   * ============================================================================
+   */
+  const desiredQuoteNumberSuggestion = useMemo<QuoteNumberSuggestion | null>(() => {
+    if (quote !== null) return null;
+    if (kind === "OVERHAUL" && domesticCarryover !== null) {
+      const fromDomestic = overhaulQuoteNumberFrom(domesticCarryover.quoteNumber);
+      if (fromDomestic !== null) return { value: fromDomestic, source: "DOMESTIC_QUOTE" };
+    }
+    return sharedFolderQuoteNumber === null
+      ? null
+      : { value: sharedFolderQuoteNumber, source: "SHARED_FOLDER" };
+  }, [quote, kind, domesticCarryover, sharedFolderQuoteNumber]);
+
+  /**
+   * 제안이 **바뀌면** 칸에 넣는다 — 넣을지 말지는 순수 함수가 가른다
+   * (applyQuoteNumberSuggestion: 빈 칸이거나 기계가 넣어 둔 값일 때만).
+   *
+   * 🔴 `quoteNumber` 를 의존성에 둔다. 사람이 칠 때마다 이 효과가 돌지만 맨 위 두 줄에서
+   * 곧바로 돌아 나간다 — 이미 그 제안을 넣어 둔 뒤이기 때문이다. 빼면 효과가 **옛 값**으로
+   * 재서, 기다리는 사이에 친 글자를 덮는다(이 파일의 다른 비동기 효과들과 같은 사정).
+   */
+  useEffect(() => {
+    const desired = desiredQuoteNumberSuggestion;
+    if (desired === null) return;
+    if (quoteNumberSuggestion !== null && quoteNumberSuggestion.value === desired.value) return;
+    const next = applyQuoteNumberSuggestion({
+      current: quoteNumber,
+      previous: quoteNumberSuggestion?.value ?? null,
+      next: desired.value,
+    });
+    /**
+     * 🔴 한 틱 미뤄서 넣는다 — 이 파일의 다른 효과들과 같은 수법이다(위 자동 불러오기의
+     * 머리말). 효과 본문에서 곧바로 setState 를 부르면 그리는 중에 다시 그리게 된다.
+     *
+     * 🔵 그 한 틱 사이에 사람이 치면 `quoteNumber` 가 바뀌어 이 효과가 **다시 돌고**,
+     * 아래 cleanup 이 지금 세운 타이머를 지운다 — 그래서 친 글자를 덮지 않는다.
+     */
+    const timer = setTimeout(() => {
+      // 🔵 곁말이 **지금 뜬 값의 출처**를 말해야 하므로, 칸에 안 들어갔더라도 제안은 적어
+      //    둔다. 곁말은 칸의 값이 제안과 같을 때만 뜨므로(아래 필드) 거짓말이 되지 않는다.
+      setQuoteNumberSuggestion(desired);
+      if (next === quoteNumber) return;
+      setQuoteNumber(next);
+      // 🔴 번호를 **기계가** 적어 넣었다 — 사람이 친 글이 아니므로 기준선을 다시 뜬다
+      //    (위 baselineToken). 안 올리면 빈 폼을 열자마자 나갈 때 창이 뜬다.
+      //    🔴 **값이 실제로 바뀐 때만** 올린다 — 안 바뀌었는데 올리면 사람이 쳐 둔
+      //    글이 「고친 적 없음」으로 둔갑해 나갈 때 창이 안 뜬다.
+      setBaselineToken((token) => token + 1);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [desiredQuoteNumberSuggestion, quoteNumberSuggestion, quoteNumber]);
 
   /**
    * 출고 부품을 부품 줄에 담는다. 하나든 여럿이든 이 함수 하나를 쓴다 —
@@ -3160,9 +3230,11 @@ export default function QuoteEditForm({
           />
           {/* 미리 적어 둔 번호라는 것과 고쳐도 된다는 것을 알린다. 사람이 한 글자라도 고치면
               값이 제안과 달라져 이 줄은 저절로 사라진다. */}
-          {suggestedQuoteNumber !== null && quoteNumber === suggestedQuoteNumber && (
+          {quoteNumberSuggestion !== null && quoteNumber === quoteNumberSuggestion.value && (
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              {QUOTE_NUMBER_SUGGESTION_HINT_TEXT}
+              {/* 🔵 2026-12-04 — 곁말이 **출처마다 다르다**. O/H 번호는 공유폴더가 아니라
+                  이 건의 내자 견적서에서 왔다. 가르는 일은 도메인 함수 하나가 한다. */}
+              {quoteNumberSuggestionHintText(quoteNumberSuggestion.source)}
             </p>
           )}
         </Field>

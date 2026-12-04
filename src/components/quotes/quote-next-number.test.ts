@@ -4,10 +4,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  OVERHAUL_QUOTE_NUMBER_HINT_TEXT,
   QUOTE_NEXT_NUMBER_URL,
   QUOTE_NUMBER_SUGGESTION_HINT_TEXT,
+  applyQuoteNumberSuggestion,
   fetchSuggestedQuoteNumber,
-  fillQuoteNumberIfEmpty,
+  overhaulQuoteNumberFrom,
+  quoteNumberSuggestionHintText,
   readSuggestedQuoteNumber,
   type QuoteNextNumberFetch,
 } from "./quote-next-number";
@@ -155,16 +158,73 @@ describe("통로에 한 번 묻는다 — 쓸 수 있는 번호만 돌려준다"
 // ── ② 빈 칸일 때만 채운다 (값) ─────────────────────────────────────────────
 
 describe("🔴 ② 빈 칸일 때만 채운다 — 사람이 적은 값을 덮지 않는다", () => {
+  /** 아직 아무것도 안 넣어 둔 상태 — 2026-12-04 이전의 그 자리다. */
+  const fresh = (current: string, next: string) => applyQuoteNumberSuggestion({ current, previous: null, next });
+
   test("빈 칸 · 공백뿐인 칸에는 제안이 들어간다", () => {
-    assert.equal(fillQuoteNumberIfEmpty("", "DSS 2026-096"), "DSS 2026-096");
-    assert.equal(fillQuoteNumberIfEmpty("   ", "DSS 2026-096"), "DSS 2026-096");
+    assert.equal(fresh("", "DSS 2026-096"), "DSS 2026-096");
+    assert.equal(fresh("   ", "DSS 2026-096"), "DSS 2026-096");
   });
 
   test("🔴 이미 적힌 값은 그대로다 — 받아 오는 사이에 치기 시작한 한 글자도 지키다", () => {
-    assert.equal(fillQuoteNumberIfEmpty("D", "DSS 2026-096"), "D");
-    assert.equal(fillQuoteNumberIfEmpty("DSS 2026-077", "DSS 2026-096"), "DSS 2026-077");
+    assert.equal(fresh("D", "DSS 2026-096"), "D");
+    assert.equal(fresh("DSS 2026-077", "DSS 2026-096"), "DSS 2026-077");
     // 사내 번호 체계를 넘겨받지 않는다 — 모양이 달라도 그대로 둔다(승인된 결정).
-    assert.equal(fillQuoteNumberIfEmpty("2026-특-003", "DSS 2026-096"), "2026-특-003");
+    assert.equal(fresh("2026-특-003", "DSS 2026-096"), "2026-특-003");
+  });
+
+  /**
+   * 🔵 2026-12-04 — 제안이 **바뀔 수 있게** 됐다(종류를 O/H 로 바꾸거나 내자 견적서를
+   * 뒤늦게 불러오면 더 맞는 번호가 생긴다). 그때 기계가 제 손으로 넣어 둔 값을 제가
+   * 고치는 것은 사람의 글을 덮는 일이 아니다.
+   */
+  test("🔵 기계가 넣어 둔 값은 새 제안으로 바뀐다", () => {
+    assert.equal(
+      applyQuoteNumberSuggestion({ current: "DSS 2026-096", previous: "DSS 2026-096", next: "DSS 2026-999-1" }),
+      "DSS 2026-999-1"
+    );
+  });
+
+  test("🔴 사람이 친 값은 제안이 바뀌어도 그대로다", () => {
+    assert.equal(
+      applyQuoteNumberSuggestion({ current: "2026-특-003", previous: "DSS 2026-096", next: "DSS 2026-999-1" }),
+      "2026-특-003"
+    );
+  });
+});
+
+// ── ②-나 O/H 번호는 내자 번호에 -1 을 붙인다 (2026-12-04) ──────────────────
+
+describe("🔵 O/H 견적서의 발행번호 — 내자 번호 + -1", () => {
+  test("실측 그대로다 — 같은 접수 건의 내자 번호에 -1 이 붙는다", () => {
+    // 2026-12-04 실측: DSS 2026-077 → -077-1, 2026-078 → -078-1, 2026-102 → -102-1.
+    assert.equal(overhaulQuoteNumberFrom("DSS 2026-077"), "DSS 2026-077-1");
+    assert.equal(overhaulQuoteNumberFrom("DSS 2026-102"), "DSS 2026-102-1");
+  });
+
+  test("앞뒤 공백은 걷는다", () => {
+    assert.equal(overhaulQuoteNumberFrom("  DSS 2026-078  "), "DSS 2026-078-1");
+  });
+
+  test("🔴 글자를 붙일 뿐 **해석하지 않는다** — 이미 -3 으로 끝나도 끝자리를 건드리지 않는다", () => {
+    // 실측 DSS 2026-078-3 이 내자 견적서다. 기계가 뜻을 짐작해 고치면 사람이 세운
+    // 번호 체계를 덮는다 — 칸은 자유 입력이라 다른 번호를 쓰려면 거기서 고치면 된다.
+    assert.equal(overhaulQuoteNumberFrom("DSS 2026-078-3"), "DSS 2026-078-3-1");
+  });
+
+  test("붙일 바탕이 없으면 null — 빈 칸에 -1 만 남기지 않는다", () => {
+    assert.equal(overhaulQuoteNumberFrom(""), null);
+    assert.equal(overhaulQuoteNumberFrom("   "), null);
+  });
+
+  test("🔴 곁말이 출처마다 다르다 — 공유폴더에서 왔다고 거짓말하지 않는다", () => {
+    assert.equal(quoteNumberSuggestionHintText("SHARED_FOLDER"), QUOTE_NUMBER_SUGGESTION_HINT_TEXT);
+    assert.equal(quoteNumberSuggestionHintText("DOMESTIC_QUOTE"), OVERHAUL_QUOTE_NUMBER_HINT_TEXT);
+    assert.notEqual(QUOTE_NUMBER_SUGGESTION_HINT_TEXT, OVERHAUL_QUOTE_NUMBER_HINT_TEXT);
+    // 둘 다 「고쳐도 된다」를 말해야 한다 — 그것이 이 줄의 일이다.
+    for (const text of [QUOTE_NUMBER_SUGGESTION_HINT_TEXT, OVERHAUL_QUOTE_NUMBER_HINT_TEXT]) {
+      assert.match(text, /고치셔도 됩니다$/);
+    }
   });
 });
 
@@ -185,13 +245,37 @@ describe("폼에 붙은 자리 — 새 견적서에서만 · 한 번만 · 조�
     assert.ok(form.includes("return () => clearTimeout(timer); }, [quote]);"), "의존성이 quote 하나가 아니다");
   });
 
-  test("🔴 ② 빈 칸일 때만 — 지금 값을 받아 규칙 함수에 넘긴다(효과가 시작될 때의 값이 아니다)", () => {
+  /**
+   * 🔵 2026-12-04 — 이 효과는 **받아 두기만** 한다. 칸에 넣는 일은 아래 한 곳이 하고,
+   * 그래야 제안 둘(공유폴더 · 내자 번호)이 서로 덮지 않는다.
+   */
+  test("🔵 ② 받은 값을 칸에 **곧바로 밀어 넣지 않는다** — 넣는 자리는 따로 하나다", () => {
+    assert.ok(effect.includes("setSharedFolderQuoteNumber(suggested);"), effect);
+    assert.ok(!effect.includes("setQuoteNumber("), "이 효과가 칸을 직접 건드린다");
+    // 칸에 넣는 자리는 **하나**다 — 둘이면 서로 덮는다.
+    assert.equal(count(form, "applyQuoteNumberSuggestion({"), 1, "제안을 넣는 자리가 둘이다");
+  });
+
+  test("🔴 ② 빈 칸일 때만 — **지금 값**을 규칙 함수에 넘긴다(효과가 시작될 때의 값이 아니다)", () => {
+    const apply = sliceBetween(form, "const desired = desiredQuoteNumberSuggestion;", "setBaselineToken((token) => token + 1);");
+    assert.ok(apply.includes("current: quoteNumber,"), apply);
+    assert.ok(apply.includes("previous: quoteNumberSuggestion?.value ?? null,"), apply);
+    // 🔴 의존성에 quoteNumber 가 있어야 **지금 값**으로 잰다. 빼면 옛 값으로 재서
+    //    기다리는 사이에 친 글자를 덮는다.
     assert.ok(
-      effect.includes("setQuoteNumber((current) => fillQuoteNumberIfEmpty(current, suggested));"),
-      effect
+      form.includes("}, [desiredQuoteNumberSuggestion, quoteNumberSuggestion, quoteNumber]);"),
+      "의존성에 지금 값이 없다"
     );
-    // 받은 값을 칸에 곧바로 밀어 넣는 길이 없다.
-    assert.ok(!effect.includes("setQuoteNumber(suggested)"), "제안을 칸에 곧바로 밀어 넣는다");
+  });
+
+  test("🔴 O/H 제안이 공유폴더 제안보다 **앞선다** — 같은 건의 짝이 더 구체적이다", () => {
+    const desired = sliceBetween(form, "const desiredQuoteNumberSuggestion = useMemo", "}, [quote, kind, domesticCarryover, sharedFolderQuoteNumber]);");
+    assert.ok(desired.includes('if (kind === "OVERHAUL" && domesticCarryover !== null) {'), desired);
+    // 🔴 번호와 부품이 **같은 장**에서 온다 — 다른 장에서 오면 「2026-999 의 부품을 담은
+    //    2026-102-1 번 견적서」가 만들어진다.
+    assert.ok(desired.includes("overhaulQuoteNumberFrom(domesticCarryover.quoteNumber)"), desired);
+    // 고치기에는 제안하지 않는다 — 그 장에는 이미 번호가 있다.
+    assert.ok(desired.includes("if (quote !== null) return null;"), desired);
   });
 
   test("🔴 ③ 못 받으면 아무 일도 없다 — 오류 상자 · 알림 · 콘솔이 없다", () => {
@@ -203,11 +287,11 @@ describe("폼에 붙은 자리 — 새 견적서에서만 · 한 번만 · 조�
 
   test("🔴 저장 쪽은 이 값을 보지 않는다 — 견주어 거절하는 코드가 없다", () => {
     const collect = sliceBetween(form, "function collectFields(): QuoteComparableFields {", "async function handleSubmit(");
-    for (const name of ["suggestedQuoteNumber", "fetchSuggestedQuoteNumber", "fillQuoteNumberIfEmpty"]) {
+    for (const name of ["quoteNumberSuggestion", "fetchSuggestedQuoteNumber", "applyQuoteNumberSuggestion"]) {
       assert.ok(!collect.includes(name), `저장에 실리는 값 셈에 '${name}' 이 끼어 있다`);
     }
     const submit = sliceBetween(form, "async function handleSubmit(", "const disabled = isSubmitting || isConflict;");
-    for (const name of ["suggestedQuoteNumber", "fetchSuggestedQuoteNumber", "fillQuoteNumberIfEmpty"]) {
+    for (const name of ["quoteNumberSuggestion", "fetchSuggestedQuoteNumber", "applyQuoteNumberSuggestion"]) {
       assert.ok(!submit.includes(name), `저장 길에 '${name}' 이 끼어 있다`);
     }
   });
@@ -225,11 +309,15 @@ describe("🔴 ④ 번호 칸은 여전히 자유 입력이다", () => {
   });
 
   test("고쳐도 된다는 곁말이 칸 아래에 붙고, 고치면 사라진다", () => {
+    // 🔵 2026-12-04 — 곁말이 **출처마다 다르다**(공유폴더 · 내자 번호). 뜨고 사라지는
+    //    규칙은 그대로다: 칸의 값이 제안과 같을 때만 뜬다.
     assert.ok(
-      field.includes("{suggestedQuoteNumber !== null && quoteNumber === suggestedQuoteNumber && ("),
+      field.includes("{quoteNumberSuggestion !== null && quoteNumber === quoteNumberSuggestion.value && ("),
       field
     );
-    assert.ok(field.includes("{QUOTE_NUMBER_SUGGESTION_HINT_TEXT}"), field);
+    assert.ok(field.includes("{quoteNumberSuggestionHintText(quoteNumberSuggestion.source)}"), field);
+    // 🔴 화면이 글자를 손으로 고르지 않는다 — 가르는 일은 도메인 함수 하나다.
+    assert.ok(!field.includes("QUOTE_NUMBER_SUGGESTION_HINT_TEXT"), "화면이 곁말을 직접 고른다");
     assert.ok(QUOTE_NUMBER_SUGGESTION_HINT_TEXT.includes("고치셔도 됩니다"), QUOTE_NUMBER_SUGGESTION_HINT_TEXT);
   });
 });
