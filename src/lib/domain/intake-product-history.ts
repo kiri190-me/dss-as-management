@@ -6,28 +6,32 @@
  * 과거 이력(인수번호, 접수일, 출하일)을 간략하게 확인할 수 있도록 해줘.」
  *
  * ──────────────────────────────────────────────────────────────────────
- * 🔴🔴 「같은 장비인가」는 **여기서 정하지 않는다**
+ * 🔴🔴 접수 화면은 **세 칸이 다 같아야** 같은 장비로 본다 (2026-12-04 사용자 결정)
  * ──────────────────────────────────────────────────────────────────────
- * 그 판정은 이미 product-relation.ts 의 classifyProductRelation 이 한다. 수리 건
- * 상세의 「이전 수리 이력」이 그 함수로 돌고 있고, 접수 알림 메일도 같은 것을
- * 쓴다(server/services/send-intake-mail.ts). 접수 화면만 제 기준을 새로 세우면
- * **같은 물음에 세 화면이 다른 답**을 하게 되고, 그중 어느 것이 맞는지 아무도
- * 모르게 된다.
+ * 「L/N까지 같아야 해」 — 사용자 결정이다.
  *
- * 🔴 그래서 **L/N 은 판정에 안 쓴다.** 사용자가 세 칸을 적었지만, 그 규칙이
- * 「로트번호가 고유하다는 업무 규칙은 확인된 적이 없다」는 까닭으로 L/N 만 같은
- * 것은 같은 장비로 올려 주지 않는다(product-relation.ts 의 계단 설명). 여기서
- * L/N 을 더하면 그 보수적인 판단을 접수 화면이 혼자 뒤집는 꼴이 된다.
+ * 저장소에 이미 있는 판정은 **L/N 을 안 본다**(product-relation.ts 의
+ * classifyProductRelation — 품명 + S/N 이 같으면 SAME_PRODUCT). 수리 건 상세의
+ * 「이전 수리 이력」과 접수 알림 메일이 그것으로 돈다.
+ *
+ * 🔵 **그 함수를 고치지 않았다.** 거기는 **이미 저장된 장비 줄**을 짝지어 보는
+ * 자리라 L/N 이 비어 있는 과거 자료가 실제로 있고(그 파일 머리말), L/N 을
+ * 요구하도록 바꾸면 **지금 잘 뜨던 이력이 세 화면에서 한꺼번에 사라진다.**
+ *
+ * 🔴 대신 **그 판정을 바탕에 두고 조건을 하나 더 얹는다**(isSameUnitForIntake).
+ * 그래서 접수 화면의 답은 늘 상세 화면의 답의 **부분집합**이다 — 두 화면이
+ * **서로 어긋날 수 없다.** 접수 화면이 더 좁은 것은 거기서는 사람이 **세 칸을
+ * 눈앞에 두고 직접 치기 때문**이다. 상세 화면에는 그 사람이 없다.
  *
  * ──────────────────────────────────────────────────────────────────────
- * 그래서 **품명 · S/N 둘이 차면** 묻는다
+ * 그래서 **세 칸이 다 차야** 묻는다
  * ──────────────────────────────────────────────────────────────────────
- * 판정이 쓰는 칸이 그 둘뿐이라, L/N 을 기다릴 까닭이 없다. 기다리면 「이미 답을
- * 낼 수 있는데 안 내는」 시간이 생기고, 담당자는 그 사이에 접수를 끝내 버린다.
- * 🔵 L/N 은 접수폼의 필수 칸이라 어차피 곧 채워진다 — 판정이 달라지지 않을 뿐이다.
+ * 판정이 세 칸을 다 쓰므로 하나라도 비면 물어도 답이 틀린다. 🔴 특히 L/N 을
+ * 안 친 채 물으면 「처음 들어오는 장비입니다」가 뜨는데, 그것은 **아직 안 친
+ * 것**이지 **없는 것**이 아니다 — 그 거짓말이 이 구역에서 제일 위험하다.
  */
 
-import type { ProductIdentity } from "./product-relation";
+import { classifyProductRelation, type ProductIdentity } from "./product-relation";
 
 /** 접수 화면이 들고 있는 세 칸. 폼의 draft 에서 글자 그대로 온다. */
 export type IntakeProductFields = {
@@ -47,13 +51,40 @@ export type IntakeProductFields = {
 export function productHistoryQuestionFor(fields: IntakeProductFields): ProductIdentity | null {
   const modelName = fields.modelName.trim();
   const serialNumber = fields.serialNumber.trim();
-  if (modelName === "" || serialNumber === "") return null;
-
-  // 🔵 lotNumber 는 담아 보내되 판정에는 안 쓰인다(머리말). 담는 까닭은
-  //    classifyProductRelation 이 ProductIdentity 를 통째로 받기 때문이고,
-  //    그 모양을 여기서 깎으면 규칙이 바뀌는 날 이 파일도 함께 고쳐야 한다.
+  // 🔴 L/N 도 **있어야** 묻는다 — 판정이 그것까지 보기 때문이다(머리말).
+  //    비었는데 물으면 「처음 들어오는 장비입니다」가 뜨고, 그것은 거짓말이다.
   const lotNumber = fields.lotNumber.trim();
-  return { modelName, serialNumber, lotNumber: lotNumber === "" ? null : lotNumber };
+  if (modelName === "" || serialNumber === "" || lotNumber === "") return null;
+
+  return { modelName, serialNumber, lotNumber };
+}
+
+/**
+ * 접수 화면이 보는 **같은 장비** — 품명 · S/N · **L/N 셋이 다** 같아야 한다
+ * (2026-12-04 사용자 결정: 「L/N까지 같아야 해」).
+ *
+ * 🔴 **기존 판정을 바탕에 둔다.** 품명과 S/N 은 classifyProductRelation 이
+ * 가리고(trim + 대문자 · 양쪽 S/N 이 비어 있지 않아야 한다는 조건까지), 여기서는
+ * **L/N 한 가지만 더** 묻는다. 그래서 이 함수가 참이면 그 함수도 반드시
+ * SAME_PRODUCT 다 — 접수 화면의 답이 상세 화면의 답의 **부분집합**이고, 둘이
+ * 어긋날 수 없다(머리말).
+ *
+ * 🔴 상대의 L/N 이 **비어 있으면 같은 장비가 아니다.** 「모르는 것」을 「같은
+ * 것」으로 올리면, 접수 담당자가 눈앞의 L/N 과 다른 물건을 같은 물건으로 읽는다.
+ */
+export function isSameUnitForIntake(asked: ProductIdentity, candidate: ProductIdentity): boolean {
+  if (classifyProductRelation(asked, candidate) !== "SAME_PRODUCT") return false;
+
+  const askedLot = normalizeLot(asked.lotNumber);
+  const candidateLot = normalizeLot(candidate.lotNumber);
+  return askedLot !== null && candidateLot !== null && askedLot === candidateLot;
+}
+
+/** classifyProductRelation 의 normalizeNullable 과 **같은 눈금**이다(trim + 대문자). */
+function normalizeLot(value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim().toUpperCase();
+  return trimmed === "" ? null : trimmed;
 }
 
 /**

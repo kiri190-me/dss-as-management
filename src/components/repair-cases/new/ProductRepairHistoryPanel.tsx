@@ -48,7 +48,7 @@ export default function ProductRepairHistoryPanel({
   if (rows.length === 0) {
     return (
       <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-        이 품명 · S/N 으로 접수된 적이 없습니다 — 처음 들어오는 장비입니다.
+        이 품명 · S/N · L/N 으로 접수된 적이 없습니다 — 처음 들어오는 장비입니다.
       </p>
     );
   }
@@ -95,10 +95,11 @@ export default function ProductRepairHistoryPanel({
       {summary.moreNote && (
         <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{summary.moreNote}</p>
       )}
-      {/* 🔴 무엇으로 찾았는지 적는다 — L/N 이 달라도 여기 뜬다는 사실을 숨기면
-          담당자가 「L/N 까지 같은 물건」으로 읽는다(lib/domain/product-relation.ts). */}
+      {/* 🔴 무엇으로 찾았는지 적는다 — 셋 다 맞춰 찾았다는 사실을 적어 두어야,
+          「왜 그때 그 건이 안 뜨지」를 담당자가 제 손으로 가려낼 수 있다
+          (칸 하나가 다르면 안 뜬다 — lib/domain/intake-product-history.ts). */}
       <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-        <b>품명 + S/N</b> 이 같은 건입니다 — L/N 은 다를 수 있습니다.
+        <b>품명 · S/N · L/N</b> 이 모두 같은 건입니다.
       </p>
     </section>
   );

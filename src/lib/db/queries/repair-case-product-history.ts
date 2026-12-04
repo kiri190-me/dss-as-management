@@ -5,19 +5,20 @@
  * 접수일 · 출하일** 셋뿐이다(요청한 그 셋이다).
  *
  * ──────────────────────────────────────────────────────────────────────
- * 🔴🔴 판정은 **빌려 쓴다** — classifyProductRelation
+ * 🔴🔴 판정은 **도메인 한 곳**이 한다 — isSameUnitForIntake
  * ──────────────────────────────────────────────────────────────────────
- * 「같은 장비인가」는 수리 건 상세의 「이전 수리 이력」이 쓰는 그 함수가 정한다
- * (lib/domain/product-relation.ts). 여기서 SQL 로 다시 쓰면 두 화면이 같은 물음에
- * 다른 답을 하게 되고, 바뀌는 날 한쪽만 고쳐진다.
+ * 접수 화면은 **품명 · S/N · L/N 셋이 다 같아야** 같은 장비로 본다(2026-12-04
+ * 사용자 결정). 그 판정은 lib/domain/intake-product-history.ts 가 가지고 있고,
+ * 그것은 다시 수리 건 상세가 쓰는 classifyProductRelation 을 **바탕으로** 삼는다.
+ * 여기서 SQL 로 다시 쓰면 두 벌이 되고, 바뀌는 날 한쪽만 고쳐진다.
  *
- * 🔵 그래서 SQL 은 **후보를 좁히기만 한다** — 품명이 다르면 그 함수가 어차피 NONE
- * 이므로(그 함수의 첫 줄), 품명으로 거르는 것은 **판정을 흉내 내는 것이 아니라
- * 판정이 버릴 것을 미리 버리는 것**이다. 마지막 가름은 언제나 JS 쪽 그 함수다.
+ * 🔵 그래서 SQL 은 **후보를 좁히기만 한다** — 품명이 다르면 그 판정이 어차피
+ * 거짓이므로, 품명으로 거르는 것은 **판정을 흉내 내는 것이 아니라 판정이 버릴
+ * 것을 미리 버리는 것**이다. 마지막 가름은 언제나 JS 쪽 그 함수다.
  *
- * 🔴 **S/N 은 SQL 에서 안 거른다.** 걸러도 결과는 같지만, 그 순간 SAME_PRODUCT 의
- * 조건(양쪽 S/N 이 비어 있지 않고 같다)이 SQL 에도 한 벌 적히게 된다 — 계단이
- * 바뀌는 날 고칠 자리가 둘이 된다.
+ * 🔴 **S/N 과 L/N 은 SQL 에서 안 거른다.** 걸러도 결과는 같지만, 그 순간 「비어
+ * 있지 않고 같아야 한다」는 조건이 SQL 에도 한 벌 적히게 된다 — 규칙이 바뀌는 날
+ * 고칠 자리가 둘이 된다.
  *
  * ──────────────────────────────────────────────────────────────────────
  * 지운 건은 안 센다 · **지운 장비는 거르지 않는다**
@@ -31,16 +32,19 @@ import "server-only";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "../client";
 import { products, repairCases } from "../schema";
-import { classifyProductRelation, type ProductIdentity } from "@/lib/domain/product-relation";
-import type { IntakeProductHistoryRow } from "@/lib/domain/intake-product-history";
+import type { ProductIdentity } from "@/lib/domain/product-relation";
+import {
+  isSameUnitForIntake,
+  type IntakeProductHistoryRow,
+} from "@/lib/domain/intake-product-history";
 
 /**
- * 같은 장비(SAME_PRODUCT)의 지난 수리 건. 최근 접수일 순.
+ * **그 장비 한 대**(품명 · S/N · L/N 이 다 같은 것)의 지난 수리 건. 최근 접수일 순.
  *
- * 🔴 **SAME_MODEL_REFERENCE 는 안 돌려준다.** 사용자가 물은 것은 「그 제품의 과거
- * 이력」이고, 같은 모델의 남의 장비까지 섞으면 접수 담당자가 **이 물건이 전에 왔던
- * 것으로 잘못 읽는다.** 그 갈래가 필요한 자리는 수리 건 상세이고 거기는 이미
- * 두 묶음을 갈라서 그린다(RelatedRepairHistoryPanel).
+ * 🔴 **같은 모델의 남의 장비는 안 섞는다.** 사용자가 물은 것은 「그 제품의 과거
+ * 이력」이고, 모델만 같은 것까지 섞으면 접수 담당자가 **이 물건이 전에 왔던
+ * 것으로 잘못 읽는다.** 그런 참고 목록이 필요한 자리는 수리 건 상세이고 거기는
+ * 이미 두 묶음을 갈라서 그린다(RelatedRepairHistoryPanel).
  */
 export async function findSameProductRepairHistory(
   identity: ProductIdentity
@@ -70,7 +74,7 @@ export async function findSameProductRepairHistory(
     );
 
   return candidates
-    .filter((candidate) => classifyProductRelation(identity, candidate) === "SAME_PRODUCT")
+    .filter((candidate) => isSameUnitForIntake(identity, candidate))
     .map((candidate) => ({
       id: candidate.id,
       intakeNumber: candidate.intakeNumber,

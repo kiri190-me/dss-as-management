@@ -36,19 +36,20 @@ const query = flat(read("src/lib/db/queries/repair-case-product-history.ts"));
 const action = flat(read("src/lib/server/actions/repair-history-by-product.ts"));
 const serialAction = flat(read("src/lib/server/actions/product-by-serial.ts"));
 
-describe("조회 — 「같은 장비인가」를 빌려 쓴다", () => {
-  test("🔴 기존 규칙 함수를 부른다", () => {
-    assert.match(query, /classifyProductRelation\(identity, candidate\) === "SAME_PRODUCT"/);
+describe("조회 — 「같은 장비인가」를 도메인에서 빌려 쓴다", () => {
+  test("🔴 판정 함수를 부른다 — 조회가 스스로 가르지 않는다", () => {
+    assert.match(query, /isSameUnitForIntake\(identity, candidate\)/);
+    assert.doesNotMatch(query, /classifyProductRelation\(/);
   });
 
-  test("🔴 SAME_MODEL_REFERENCE 를 안 돌려준다 — 남의 장비를 이 장비로 읽게 하면 안 된다", () => {
-    assert.doesNotMatch(query, /push|sameModelReference: \[/);
-    assert.equal(query.match(/SAME_MODEL_REFERENCE/g)?.length ?? 0, 1); // 주석의 한 번뿐
+  test("🔴 같은 모델의 남의 장비를 안 돌려준다 — 이 장비로 읽게 하면 안 된다", () => {
+    assert.doesNotMatch(query, /SAME_MODEL_REFERENCE/);
   });
 
-  test("🔴 S/N 가름을 SQL 에 두 벌째 적지 않는다 — 계단이 바뀌면 고칠 자리가 둘이 된다", () => {
-    assert.doesNotMatch(query, /sql`[^`]*serial_number/);
-    assert.doesNotMatch(query, /sql`[^`]*serialNumber/);
+  test("🔴 S/N · L/N 가름을 SQL 에 두 벌째 적지 않는다 — 규칙이 바뀌면 고칠 자리가 둘이 된다", () => {
+    for (const column of ["serial_number", "serialNumber", "lot_number", "lotNumber"]) {
+      assert.doesNotMatch(query, new RegExp("sql`[^`]*" + column), `SQL 이 ${column} 을 가른다`);
+    }
   });
 
   test("후보는 품명으로만 좁힌다 (그 함수의 첫 줄과 같은 눈금)", () => {
@@ -134,9 +135,10 @@ describe("상자 — 「없다」와 「못 물었다」가 다르게 생긴다"
     assert.match(panel, /출하 \{shipmentDateText\(row\.actualShipmentDate\)\}/);
   });
 
-  test("🔴 무엇으로 찾았는지 적는다 — L/N 까지 같은 물건으로 읽히면 안 된다", () => {
-    assert.match(panel, /품명 \+ S\/N/);
-    assert.match(panel, /L\/N 은 다를 수 있습니다/);
+  test("🔴 무엇으로 찾았는지 적는다 — 셋을 다 맞춰 찾았다는 사실", () => {
+    assert.match(panel, /품명 · S\/N · L\/N<\/b> 이 모두 같은 건입니다/);
+    // 🔴 옛 문구(L/N 은 다를 수 있다)가 남아 있으면 화면이 규칙과 반대로 말한다.
+    assert.doesNotMatch(panel, /다를 수 있습니다/);
   });
 
   test("간추리기를 화면이 다시 하지 않는다", () => {

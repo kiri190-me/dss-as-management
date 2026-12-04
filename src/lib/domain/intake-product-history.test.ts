@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   INTAKE_PRODUCT_HISTORY_VISIBLE_LIMIT,
+  isSameUnitForIntake,
   productHistoryKeyFor,
   productHistoryQuestionFor,
   shipmentDateText,
@@ -15,9 +16,13 @@ import { classifyProductRelation } from "./product-relation";
  * ============================================================================
  * 접수 화면의 「이 장비의 과거 이력」 — 언제 묻고 어떻게 간추리는가
  * ============================================================================
- * 2026-12-04 사용자 요청. 🔴 「같은 장비인가」 자체는 여기서 안 재고
- * product-relation.test.ts 가 잰다 — 아래 마지막 묶음은 **이 파일이 그 규칙과
- * 어긋나지 않는지**만 본다.
+ * 2026-12-04 사용자 요청. 접수 화면은 **품명 · S/N · L/N 셋이 다 같아야** 같은
+ * 장비로 본다(같은 날 사용자 결정 「L/N까지 같아야 해」).
+ *
+ * 🔴 그 판정은 기존 classifyProductRelation(product-relation.test.ts 가 값으로
+ * 잰다)을 **바탕에 두고 L/N 한 가지를 더 묻는 것**이다. 아래 마지막 묶음이
+ * **더 좁다는 성질**을 못 박는다 — 접수의 답은 늘 상세 화면 답의 부분집합이라
+ * 두 화면이 서로 어긋날 수 없다.
  * ============================================================================
  */
 
@@ -27,8 +32,8 @@ const row = (
   actualShipmentDate: string | null
 ): IntakeProductHistoryRow => ({ id: `id-${intakeNumber}`, intakeNumber, receivedAt, actualShipmentDate });
 
-describe("언제 묻는가 — 품명과 S/N 이 둘 다 차야 묻는다", () => {
-  test("둘 다 차 있으면 묻는다", () => {
+describe("언제 묻는가 — 세 칸이 다 차야 묻는다", () => {
+  test("셋 다 차 있으면 묻는다", () => {
     const identity = productHistoryQuestionFor({
       modelName: "CMK150M IC2",
       serialNumber: "210212",
@@ -49,22 +54,29 @@ describe("언제 묻는가 — 품명과 S/N 이 둘 다 차야 묻는다", () =
   });
 
   test("품명이 비어도 안 묻는다", () => {
-    assert.equal(productHistoryQuestionFor({ modelName: " ", serialNumber: "210212", lotNumber: "" }), null);
+    assert.equal(
+      productHistoryQuestionFor({ modelName: " ", serialNumber: "210212", lotNumber: "W02903" }),
+      null
+    );
   });
 
-  test("🔵 L/N 은 비어도 묻는다 — 판정에 안 쓰이는 칸이라 기다릴 까닭이 없다", () => {
-    const identity = productHistoryQuestionFor({
-      modelName: "CMK150M IC2",
-      serialNumber: "210212",
-      lotNumber: "",
-    });
-    assert.deepEqual(identity, { modelName: "CMK150M IC2", serialNumber: "210212", lotNumber: null });
+  test("🔴 L/N 이 비어도 안 묻는다 — 판정이 그 칸까지 본다(2026-12-04 사용자 결정)", () => {
+    // 물어 버리면 「처음 들어오는 장비입니다」가 뜨는데, 그것은 **아직 안 친 것**이지
+    // 없는 것이 아니다 — 이 구역에서 제일 위험한 거짓말이다.
+    assert.equal(
+      productHistoryQuestionFor({ modelName: "CMK150M IC2", serialNumber: "210212", lotNumber: "" }),
+      null
+    );
+    assert.equal(
+      productHistoryQuestionFor({ modelName: "CMK150M IC2", serialNumber: "210212", lotNumber: "  " }),
+      null
+    );
   });
 
   test("앞뒤 공백은 걷는다 — 칸에 공백만 친 것이 값이 되면 안 된다", () => {
     assert.deepEqual(
-      productHistoryQuestionFor({ modelName: "  A ", serialNumber: " 1 ", lotNumber: "  " }),
-      { modelName: "A", serialNumber: "1", lotNumber: null }
+      productHistoryQuestionFor({ modelName: "  A ", serialNumber: " 1 ", lotNumber: " L " }),
+      { modelName: "A", serialNumber: "1", lotNumber: "L" }
     );
   });
 });
@@ -160,31 +172,58 @@ describe("출하일 글자 — 「모름」과 「아직 안 나감」은 다르
   });
 });
 
-describe("🔴 기존 규칙과 어긋나지 않는다 — 묻는 값이 그 함수에 그대로 들어간다", () => {
-  test("물어도 되는 값은 같은 장비를 SAME_PRODUCT 로 가른다", () => {
-    const asked = productHistoryQuestionFor({
-      modelName: "CMK150M IC2",
-      serialNumber: "210212",
-      lotNumber: "W02903",
-    });
-    assert.ok(asked);
-    // L/N 이 달라도 같은 장비다 — product-relation.ts 가 L/N 을 안 보기 때문이다.
+describe("🔴🔴 같은 장비 — 품명 · S/N · L/N 셋이 다 같아야 한다 (2026-12-04 사용자 결정)", () => {
+  const asked = { modelName: "CMK150M IC2", serialNumber: "210212", lotNumber: "W02903" };
+
+  test("셋이 다 같으면 같은 장비다", () => {
+    assert.equal(isSameUnitForIntake(asked, { ...asked }), true);
+  });
+
+  test("대소문자와 앞뒤 공백은 무시한다 — 세 칸 다", () => {
     assert.equal(
-      classifyProductRelation(asked, { modelName: "cmk150m ic2", serialNumber: " 210212 ", lotNumber: "다름" }),
-      "SAME_PRODUCT"
+      isSameUnitForIntake(asked, { modelName: " cmk150m ic2 ", serialNumber: " 210212 ", lotNumber: " w02903 " }),
+      true
     );
   });
 
+  test("🔴 L/N 만 달라도 같은 장비가 아니다 — 이것이 이번에 바뀐 조건이다", () => {
+    const other = { ...asked, lotNumber: "WZ6243" };
+    assert.equal(isSameUnitForIntake(asked, other), false);
+    // 🔵 기존 규칙은 그것을 **같은 장비로 본다** — 접수 화면만 더 좁은 것이 맞다.
+    assert.equal(classifyProductRelation(asked, other), "SAME_PRODUCT");
+  });
+
+  test("🔴 상대의 L/N 이 비어 있으면 같은 장비가 아니다 — 「모름」을 「같음」으로 올리지 않는다", () => {
+    assert.equal(isSameUnitForIntake(asked, { ...asked, lotNumber: null }), false);
+    assert.equal(isSameUnitForIntake(asked, { ...asked, lotNumber: "  " }), false);
+  });
+
   test("S/N 이 다르면 같은 장비가 아니다", () => {
-    const asked = productHistoryQuestionFor({
-      modelName: "CMK150M IC2",
-      serialNumber: "210212",
-      lotNumber: "W02903",
-    });
-    assert.ok(asked);
-    assert.notEqual(
-      classifyProductRelation(asked, { modelName: "CMK150M IC2", serialNumber: "999999", lotNumber: "W02903" }),
-      "SAME_PRODUCT"
-    );
+    assert.equal(isSameUnitForIntake(asked, { ...asked, serialNumber: "999999" }), false);
+  });
+
+  test("품명이 다르면 같은 장비가 아니다", () => {
+    assert.equal(isSameUnitForIntake(asked, { ...asked, modelName: "CMK150M-IC2" }), false);
+  });
+
+  test("🔴🔴 **상세 화면의 답을 넘지 않는다** — 참이면 기존 규칙도 반드시 SAME_PRODUCT 다", () => {
+    // 이 성질이 깨지면 접수 화면과 상세 화면이 **서로 어긋난 답**을 내게 된다.
+    const candidates = [
+      { modelName: "CMK150M IC2", serialNumber: "210212", lotNumber: "W02903" },
+      { modelName: "cmk150m ic2", serialNumber: "210212", lotNumber: "w02903" },
+      { modelName: "CMK150M IC2", serialNumber: "210212", lotNumber: "다름" },
+      { modelName: "CMK150M IC2", serialNumber: "210212", lotNumber: null },
+      { modelName: "CMK150M IC2", serialNumber: "999999", lotNumber: "W02903" },
+      { modelName: "다른모델", serialNumber: "210212", lotNumber: "W02903" },
+    ];
+    for (const candidate of candidates) {
+      if (isSameUnitForIntake(asked, candidate)) {
+        assert.equal(
+          classifyProductRelation(asked, candidate),
+          "SAME_PRODUCT",
+          `접수는 같은 장비라는데 기존 규칙은 아니라고 한다: ${JSON.stringify(candidate)}`
+        );
+      }
+    }
   });
 });
