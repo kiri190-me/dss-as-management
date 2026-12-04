@@ -28,12 +28,24 @@ import {
  * 목록의 procedure-case-execution.integration.test.ts 가 잰다.
  */
 
-function nodesOf(counts: Partial<Record<ProcedureCaseExecutionNodeStatus, number>>): { status: ProcedureCaseExecutionNodeStatus }[] {
-  const out: { status: ProcedureCaseExecutionNodeStatus }[] = [];
+type CandidateNode = PastExecutionCandidate["nodes"][number];
+
+/**
+ * 🔵 2026-12-04 — 갈래는 **작업(TASK)으로** 만든다. 배지가 「길의 끝에 닿았는가」를
+ * 보게 되면서(완주 둘) 종료 노드가 섞이면 답이 달라지기 때문이다. 끝에 닿은
+ * 표본이 필요한 시험은 아래 endNode() 를 따로 섞는다.
+ */
+function nodesOf(counts: Partial<Record<ProcedureCaseExecutionNodeStatus, number>>): CandidateNode[] {
+  const out: CandidateNode[] = [];
   for (const [status, count] of Object.entries(counts) as [ProcedureCaseExecutionNodeStatus, number][]) {
-    for (let i = 0; i < count; i += 1) out.push({ status });
+    for (let i = 0; i < count; i += 1) out.push({ status, nodeType: "TASK" });
   }
   return out;
+}
+
+/** 끝낸 종료 노드 한 장 — 「길의 끝에 닿았다」는 표본을 만드는 가장 짧은 길. */
+function endNode(status: ProcedureCaseExecutionNodeStatus = "COMPLETED"): CandidateNode {
+  return { status, nodeType: "END" };
 }
 
 function candidate(overrides: Partial<PastExecutionCandidate> = {}): PastExecutionCandidate {
@@ -123,7 +135,7 @@ describe("🔵 먼저 — 무엇을 재는가", () => {
   });
 });
 
-describe("🔴 배지 넷이 각각 갈린다", () => {
+describe("🔴 배지가 각각 갈린다", () => {
   test("완주 — 마쳤고 남은 것이 0", () => {
     assert.deepEqual(classifyPastExecution(MEASURED_COMPLETED_ALL), {
       outcome: "COMPLETED_ALL",
@@ -164,6 +176,9 @@ describe("🔴 배지 넷이 각각 갈린다", () => {
     }
   });
 
+  // 🔵 2026-12-04 — **완주 둘은 예외다.** COMPLETED_TO_END 는 COMPLETED_ALL 과
+  //    같은 낱말·같은 tone 을 일부러 쓴다(사람에게 같은 말이고, 갈라 둔 까닭은
+  //    단추뿐이다). 그래서 이 시험은 종전 넷만 맞대어 본다.
   test("🔴 넷의 tone 이 서로 다르다 — 같으면 배지를 나눈 뜻이 없다", () => {
     const tones = [MEASURED_COMPLETED_ALL, MEASURED_FINISHED_WITH_REMAINING, MEASURED_ABANDONED, MEASURED_STILL_RUNNING].map(
       (sample) => classifyPastExecution(sample).tone
@@ -173,6 +188,84 @@ describe("🔴 배지 넷이 각각 갈린다", () => {
 
   test("한 장도 없는 실행을 마쳤으면 **완주**다 — 남은 것이 0 이라는 사실은 같다", () => {
     assert.equal(outcomeOf(candidate({ nodes: [] })), "COMPLETED_ALL");
+  });
+
+  /**
+   * 🔵 2026-12-04 — 완주가 둘로 갈렸다.
+   *
+   * 판단이 있는 절차는 **남은 노드가 0 이 될 수 없다** — 갈림길마다 한쪽만
+   * 밟으므로 안 간 가지가 반드시 남는다. 실측(D260887): 판단 열 개짜리 절차를
+   * 흠 없이 끝까지 밟아도 열 장이 남아 기록이 늘 「중단 마침」이었다.
+   */
+  describe("🔵 길의 끝에 닿았으면 — 가지가 남아도 완주다", () => {
+    const reachedEnd = candidate({
+      // 판단 절차의 실측 모양 그대로: 밟은 열하나 + 안 간 가지 열, 그리고 그
+      // 열하나의 마지막이 종료 노드다.
+      nodes: [...nodesOf({ COMPLETED: 10, PENDING: 10 }), endNode()],
+    });
+
+    test("배지 글자는 **완주**다 — 사람에게 둘은 같은 말이다", () => {
+      assert.deepEqual(classifyPastExecution(reachedEnd), {
+        outcome: "COMPLETED_TO_END",
+        label: "완주",
+        tone: "SUCCESS",
+      });
+    });
+
+    test("🔵 표본 확인 — 남은 것이 정말 있다. 옛 규칙이면 「중단 마침」이었을 줄이다", () => {
+      assert.equal(assessExecutionFinish(reachedEnd.nodes).remainingCount, 10);
+    });
+
+    test("🔴 종료 노드를 **건너뛴** 것은 닿은 것이 아니다 — 안 하기로 정한 것이다", () => {
+      const skippedEnd = candidate({ nodes: [...nodesOf({ COMPLETED: 10, PENDING: 10 }), endNode("SKIPPED")] });
+      assert.equal(outcomeOf(skippedEnd), "FINISHED_WITH_REMAINING");
+    });
+
+    test("🔴 종료에 안 닿고 끝낸 것은 그대로 「중단 마침」이다", () => {
+      assert.equal(outcomeOf(candidate({ nodes: nodesOf({ COMPLETED: 3, PENDING: 9 }) })), "FINISHED_WITH_REMAINING");
+    });
+
+    test("🔴 아직 도는 실행은 종료를 끝냈어도 「진행 중」이다 — 마침 여부가 먼저다", () => {
+      assert.equal(
+        outcomeOf(candidate({ completedAt: null, nodes: [...nodesOf({ PENDING: 5 }), endNode()] })),
+        "STILL_RUNNING"
+      );
+    });
+
+    test("🔴 그만둔 실행은 종료를 끝냈어도 「그만둠」이다", () => {
+      assert.equal(
+        outcomeOf(candidate({ isDeleted: true, nodes: [...nodesOf({ PENDING: 5 }), endNode()] })),
+        "ABANDONED"
+      );
+    });
+
+    /**
+     * 🔴 이 둘이 이 조각의 **핵심**이다. 완주 글자를 넓히면서 단추까지 따라가면,
+     * 길 끝에 닿은 실행에서 [절차 다시 잇기]가 사라진다 — 「역시 그 조치도 해
+     * 두자」를 할 길이 없어지고, 바로 앞 조각이 약속한 되돌리는 길도 막힌다.
+     */
+    test("🔴 [절차 다시 잇기]가 **붙는다** — 안 간 가지는 이어서 할 수 있어야 한다", () => {
+      assert.equal(resolveResumeBlockedReason(classifyPastExecution(reachedEnd)), null);
+    });
+
+    test("🔴 [실행 그만두기]도 **붙는다** — 잘못 불러온 절차였을 수 있다", () => {
+      assert.equal(resolveAbandonBlockedReason(classifyPastExecution(reachedEnd)), null);
+    });
+
+    test("🔴 남은 것이 0 인 완주는 종전대로 둘 다 **안 붙는다** — 이어서 할 것도 치울 까닭도 없다", () => {
+      const badge = classifyPastExecution(MEASURED_COMPLETED_ALL);
+      assert.equal(resolveResumeBlockedReason(badge), "COMPLETED_ALL");
+      assert.equal(resolveAbandonBlockedReason(badge), "COMPLETED_ALL");
+    });
+
+    test("🔴 딱지에 「완주」가 **두 번 안 뜬다** — 갈래는 둘이어도 사람이 읽는 낱말은 하나다", () => {
+      const panel = buildPastExecutionPanel([
+        MEASURED_COMPLETED_ALL,
+        candidate({ executionId: "exec-end", nodes: [...nodesOf({ COMPLETED: 2, PENDING: 3 }), endNode()] }),
+        MEASURED_FINISHED_WITH_REMAINING,
+      ]);
+      assert.equal(panel?.fold.note?.text, "완주 2 · 중단 마침 1");
+    });
   });
 
   test("🔴 거르는 답이 없다 — 어떤 실행이든 배지 하나를 받는다", () => {

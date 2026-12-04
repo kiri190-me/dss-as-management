@@ -31,10 +31,13 @@ function stripComments(source: string): string {
 
 const flat = (source: string) => source.replace(/\s+/g, " ");
 
-function nodesOf(counts: Partial<Record<ProcedureCaseExecutionNodeStatus, number>>): { status: ProcedureCaseExecutionNodeStatus }[] {
-  const out: { status: ProcedureCaseExecutionNodeStatus }[] = [];
+type CandidateNode = PastExecutionCandidate["nodes"][number];
+
+/** 🔵 2026-12-04 — 갈래는 작업(TASK)으로 만든다(까닭은 도메인 시험의 같은 함수). */
+function nodesOf(counts: Partial<Record<ProcedureCaseExecutionNodeStatus, number>>): CandidateNode[] {
+  const out: CandidateNode[] = [];
   for (const [status, count] of Object.entries(counts) as [ProcedureCaseExecutionNodeStatus, number][]) {
-    for (let i = 0; i < count; i += 1) out.push({ status });
+    for (let i = 0; i < count; i += 1) out.push({ status, nodeType: "TASK" });
   }
   return out;
 }

@@ -75,8 +75,30 @@ import { assessExecutionFinish } from "./procedure-execution-lifecycle";
 import { formatProcedureTemplateTitle } from "./procedure-template-title";
 import type { ExecutionFoldGroup, ExecutionFoldNote } from "./procedure-execution-list-fold";
 import type { ProcedureCaseExecutionNodeStatus } from "./procedure-case-execution-types";
+import type { ProcedureNodeType } from "./procedure-template-types";
 
-export type PastExecutionOutcome = "COMPLETED_ALL" | "FINISHED_WITH_REMAINING" | "ABANDONED" | "STILL_RUNNING";
+/**
+ * 🔵 2026-12-04 — **완주가 둘로 갈렸다.**
+ *
+ * 전에는 완주가 「남은 노드 0」 하나뿐이었다. 그런데 판단이 있는 절차는
+ * **남은 노드가 0 이 될 수 없다** — 한 번의 실행은 갈림길마다 한쪽만 밟으므로
+ * 안 간 가지가 반드시 남는다. 실측(2026-12-04, D260887): 판단 열 개짜리 절차를
+ * 처음부터 끝까지 흠 없이 밟아도 열 장이 남아, 기록이 늘 **「중단 마침」**이었다.
+ * 쓰는 사람 눈에는 매번 중간에 그만둔 것처럼 보인다.
+ *
+ * 그래서 「길의 끝에 닿았는가」를 따로 센다(COMPLETED_TO_END). 배지 글자는 둘 다
+ * **완주**이고 — 사람에게는 같은 말이 맞다 — 갈라 두는 까닭은 **단추**다.
+ * 안 간 가지가 남은 완주에는 [절차 다시 잇기]·[실행 그만두기]가 그대로 붙어야
+ * 한다(아래 두 resolve 함수의 머리말).
+ */
+export type PastExecutionOutcome =
+  /** 남은 것이 하나도 없다 — 글자 그대로 전부 끝냈다. */
+  | "COMPLETED_ALL"
+  /** 길의 끝(종료 노드)에 닿았다. 안 간 가지는 남아 있다. */
+  | "COMPLETED_TO_END"
+  | "FINISHED_WITH_REMAINING"
+  | "ABANDONED"
+  | "STILL_RUNNING";
 
 export type PastExecutionBadge = {
   outcome: PastExecutionOutcome;
@@ -106,7 +128,13 @@ export type PastExecutionCandidate = {
    * 실행 행이 생기지 않는다). getExecutionDetail 이 목록·번호·요약에 쓰는 것과
    * 같은 잣대라야 진행도의 분모가 화면의 「전체 N」과 같아진다.
    */
-  nodes: readonly { status: ProcedureCaseExecutionNodeStatus }[];
+  /**
+   * 🔵 2026-12-04 — `nodeType` 이 늘었다. 「길의 끝에 닿았는가」(완료된 종료
+   * 노드가 있는가)를 배지가 보기 때문이다. 조회는 이미 이 칸을 읽고 있었다 —
+   * START 를 거르는 데 쓰던 그 값이다. 이 건에서 더한 작업은 템플릿 노드가
+   * 없으므로 null 이고, 종료일 수 없으니 셈에 영향이 없다.
+   */
+  nodes: readonly { status: ProcedureCaseExecutionNodeStatus; nodeType: ProcedureNodeType | null }[];
   startedAt: string;
   startedByName: string | null;
   completedAt: string | null;
@@ -225,9 +253,32 @@ export function classifyPastExecution(
   }
   // 🔴 세는 자리는 조각 4·5 와 **같은 함수** 하나다. 대기 + 진행 중 + 차단됨.
   const { remainingCount } = assessExecutionFinish(candidate.nodes);
-  return remainingCount === 0
-    ? { outcome: "COMPLETED_ALL", label: "완주", tone: "SUCCESS" }
-    : { outcome: "FINISHED_WITH_REMAINING", label: "중단 마침", tone: "INFO" };
+  if (remainingCount === 0) {
+    return { outcome: "COMPLETED_ALL", label: "완주", tone: "SUCCESS" };
+  }
+  // 🔵 2026-12-04 — 남은 것이 있어도 **길의 끝에 닿았으면 완주**다(위 타입의
+  // 머리말). 안 간 가지는 「못 한 일」이 아니라 이번 판단이 고르지 않은 쪽이다.
+  if (reachedProcedureEnd(candidate.nodes)) {
+    return { outcome: "COMPLETED_TO_END", label: "완주", tone: "SUCCESS" };
+  }
+  return { outcome: "FINISHED_WITH_REMAINING", label: "중단 마침", tone: "INFO" };
+}
+
+/**
+ * 이 실행이 **길의 끝에 닿았는가** — 종료(END) 노드를 하나라도 끝냈는가.
+ *
+ * 🔴 「건너뜀」은 닿은 것으로 치지 않는다. 건너뛰기는 사람이 사유를 적어 **안
+ * 하기로 정한** 것이라, 끝을 지나간 것이 아니라 끝을 **안 밟은** 것이다.
+ *
+ * 🔵 간선까지 보지는 않는다. 끝낼지 말지를 정할 때(completingNodeEndsProcedure)는
+ * 나가는 간선이 없는지까지 보지만, 여기는 **이미 끝난 기록에 이름을 붙이는**
+ * 자리다. 끝난 실행에서 종료 노드를 끝냈다면 그 사람은 끝까지 간 것이고, 그
+ * 종료가 어딘가로 더 이어지는 모양이었더라도 「중단 마침」이라 부를 일은 아니다.
+ */
+function reachedProcedureEnd(
+  nodes: readonly { status: ProcedureCaseExecutionNodeStatus; nodeType: ProcedureNodeType | null }[]
+): boolean {
+  return nodes.some((n) => n.nodeType === "END" && n.status === "COMPLETED");
 }
 
 /**
@@ -265,7 +316,11 @@ export function classifyPastExecution(
 export function resolveAbandonBlockedReason(badge: PastExecutionBadge): PastExecutionAbandonBlockedReason | null {
   if (badge.outcome === "ABANDONED") return "ALREADY_ABANDONED";
   if (badge.outcome === "COMPLETED_ALL") return "COMPLETED_ALL";
-  // 남는 둘 — 중단 마침(FINISHED_WITH_REMAINING) · 진행 중(STILL_RUNNING).
+  // 🔵 2026-12-04 — **가지가 남은 완주(COMPLETED_TO_END)에는 붙는다.** 위 결정의
+  // 근거는 「끝까지 다 한 기록이라 치울 이유가 없다」인데, 그 말이 참인 것은
+  // 남은 것이 0 일 때뿐이다. 안 간 가지가 남은 줄은 잘못 불러온 절차였을 수도
+  // 있고, 그때 치울 길이 이 단추뿐이다.
+  // 남는 셋 — 가지 남은 완주 · 중단 마침 · 진행 중.
   return null;
 }
 
@@ -312,7 +367,14 @@ export function resolveResumeBlockedReason(badge: PastExecutionBadge): PastExecu
   if (badge.outcome === "ABANDONED") return "ALREADY_ABANDONED";
   if (badge.outcome === "COMPLETED_ALL") return "COMPLETED_ALL";
   if (badge.outcome === "STILL_RUNNING") return "ALREADY_RUNNING";
-  // 남는 하나 — 중단 마침(FINISHED_WITH_REMAINING).
+  // 🔵 2026-12-04 — **가지가 남은 완주(COMPLETED_TO_END)에는 붙는다.** 위에 적힌
+  // 「이어서 할 것이 한 장도 없다」는 남은 것이 0 일 때의 말이다. 길의 끝에
+  // 닿았어도 안 간 가지는 남아 있고, 「역시 그 조치도 해 두자」는 이 단추로만
+  // 할 수 있다 — 이 단추가 생긴 사용자 요구가 바로 그것이었다.
+  //
+  // 🔴 그래서 배지 글자(완주)만으로 가르지 않고 **갈래**로 가른다. 둘은 같은
+  // 글자를 쓰지만 단추가 다르다.
+  // 남는 둘 — 가지 남은 완주 · 중단 마침.
   return null;
 }
 
@@ -369,22 +431,39 @@ const NOTE_OUTCOME_ORDER: Record<PastExecutionOutcome, number> = {
   // 지금 손댈 수 있는 것이 맨 앞. 줄 차례(도는 것이 맨 위)와 같은 잣대다.
   STILL_RUNNING: 0,
   COMPLETED_ALL: 1,
+  // 🔵 완주 둘은 **같은 자리**다 — 딱지에 같은 낱말로 적히므로 한 덩이로 센다.
+  COMPLETED_TO_END: 1,
   FINISHED_WITH_REMAINING: 2,
   ABANDONED: 3,
 };
 
+/**
+ * 🔵 2026-12-04 — 세는 열쇠가 갈래에서 **낱말**로 바뀌었다. 완주가 갈래 둘로
+ * 갈렸는데(전부 끝냄 · 길의 끝에 닿음) 배지 글자는 둘 다 「완주」라서, 갈래로
+ * 세면 같은 낱말이 딱지에 두 번 뜬다 — 「완주 1 · 완주 2」. 사람에게 그 둘은
+ * 같은 말이므로 한 덩이로 센다.
+ *
+ * 차례는 그 낱말에 속한 갈래 가운데 **가장 앞선 것**을 따른다. 🔴 딱지 수의
+ * 합이 괄호 안 수와 같아야 한다는 규약은 그대로다 — 세는 자리가 여전히 rows
+ * 하나이고, 낱말로 묶어도 줄은 한 번씩만 세어진다.
+ */
 function buildOutcomeNote(rows: readonly PastExecutionRow[]): ExecutionFoldNote | null {
-  const countByOutcome = new Map<PastExecutionOutcome, { label: string; count: number }>();
+  const countByLabel = new Map<string, { order: number; count: number }>();
   for (const row of rows) {
-    const seen = countByOutcome.get(row.badge.outcome);
-    if (seen) seen.count += 1;
-    else countByOutcome.set(row.badge.outcome, { label: row.badge.label, count: 1 });
+    const order = NOTE_OUTCOME_ORDER[row.badge.outcome];
+    const seen = countByLabel.get(row.badge.label);
+    if (seen) {
+      seen.count += 1;
+      seen.order = Math.min(seen.order, order);
+    } else {
+      countByLabel.set(row.badge.label, { order, count: 1 });
+    }
   }
-  if (countByOutcome.size === 0) return null;
+  if (countByLabel.size === 0) return null;
 
-  const text = [...countByOutcome.entries()]
-    .sort(([a], [b]) => NOTE_OUTCOME_ORDER[a] - NOTE_OUTCOME_ORDER[b])
-    .map(([, { label, count }]) => `${label} ${count}`)
+  const text = [...countByLabel.entries()]
+    .sort(([, a], [, b]) => a.order - b.order)
+    .map(([label, { count }]) => `${label} ${count}`)
     .join(" · ");
   return { text, tone: "MUTED" };
 }

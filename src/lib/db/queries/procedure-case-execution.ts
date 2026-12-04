@@ -311,7 +311,13 @@ export async function getOtherExecutionsForCase(
       )
     );
 
-  const nodesByExecutionId = new Map<string, { status: ProcedureCaseExecutionNodeStatus }[]>();
+  // 🔵 2026-12-04 — `nodeType` 을 함께 싣는다. 배지가 「길의 끝에 닿았는가」를
+  //    보기 때문이다(classifyPastExecution). 이미 읽고 있던 칸이라 조회는 한
+  //    줄도 늘지 않았다 — 바로 아래 START 를 거르는 데 쓰는 그 값이다.
+  const nodesByExecutionId = new Map<
+    string,
+    { status: ProcedureCaseExecutionNodeStatus; nodeType: ProcedureNodeType | null }[]
+  >();
   for (const row of nodeRows) {
     // 🔴 START 를 뺀다 — getExecutionDetail 이 목록·번호·요약을 만들 때 쓰는 것과
     // **같은 잣대**(isSystemEntryNodeType). 안 빼면 지나간 줄의 분모만 1 이 더
@@ -319,7 +325,7 @@ export async function getOtherExecutionsForCase(
     // 추가 작업(템플릿 노드가 없는 행)은 사람이 할 일이므로 그대로 센다.
     if (row.nodeType && isSystemEntryNodeType(row.nodeType)) continue;
     const list = nodesByExecutionId.get(row.executionId) ?? [];
-    list.push({ status: row.status });
+    list.push({ status: row.status, nodeType: row.nodeType });
     nodesByExecutionId.set(row.executionId, list);
   }
 
