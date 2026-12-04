@@ -91,10 +91,21 @@ const cardBody = flat(stripComments(sliceBetween(activeList, "cards={", "{canDel
  */
 describe("표본 점검 — 자른 두 덩어리가 정말 표와 카드다", () => {
   test("표 본문에는 눌러 고치는 칸이 열넷, 카드 본문에는 칸 목록이 있다", () => {
+    // 🔴 2026-12-03 에 **열하나에서 아홉**이 되었다(일흔셋째 `23a9998a` — 「표에서
+    //    견적서 줄들을 그 자리에서 고친다」). 견적서 번호와 견적발행일 두 칸이
+    //    글자 칸에서 **전용 칸(DomesticOrderQuoteLinesCell)으로 옮겨 갔다.**
+    //    🔵 **합은 그대로 열넷이다** — 9 + 2 + 1 + 2. 그래서 이 묶음의 제목이 맞다.
     assert.equal(
       tableBody.split("<DomesticOrderTextCell").length - 1,
-      11,
-      "표 본문에 글자·날짜 칸 편집이 열하나가 아니다 — 자른 자리가 바뀌었다"
+      9,
+      "표 본문에 글자·날짜 칸 편집이 아홉이 아니다 — 자른 자리가 바뀌었다"
+    );
+    // 🔴 **옮겨 간 쪽도 센다.** 안 세면 그 둘이 통째로 사라져도 위 아홉이 그대로라
+    //    **표본 점검이 아무것도 안 잡는다** — 이 묶음이 있는 까닭이 그것이다.
+    assert.equal(
+      tableBody.split("<DomesticOrderQuoteLinesCell").length - 1,
+      2,
+      "표 본문에 견적서 줄 칸이 둘이 아니다 — 자른 자리가 바뀌었다"
     );
     assert.ok(tableBody.includes("<DomesticOrderDueDatesCell"), "표 본문에 납기요청일 칸이 없다");
     assert.equal(

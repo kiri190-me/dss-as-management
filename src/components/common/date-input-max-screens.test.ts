@@ -266,10 +266,16 @@ const COUNTS: Record<string, Partial<Record<DateInputKind, number>>> = {
   "src/components/domestic-orders/DomesticOrderDueDatesCell.tsx": { date: 1 },
   // 🔴 2026-11-08 에 생긴 칸 — 납기요청일 **행마다** 적는 납품일(회차별 납품 편집).
   "src/components/domestic-orders/DomesticOrderDeliveriesCell.tsx": { date: 1 },
+  // 🔴 2026-12-03 에 생긴 파일 — 기타건 표에서 **줄마다 그 자리에서** 고치는
+  //    견적서 칸 묶음(일흔셋째의 「견적서 복수」). 그 줄의 **견적발행일** 하나다.
+  "src/components/domestic-orders/DomesticOrderQuoteLinesCell.tsx": { date: 1 },
   // 🔴 2026-11-08 에 하나에서 **둘**이 되었다 — 납기요청일 묶음의 한 줄 안에
   //    납기일 칸과 납품일 칸이 나란히 선다(사용자 결정 1: 1번 줄 ↔ 1번 줄).
   //    🔵 그 대신 **따로 서 있던 납품일 칸이 없어졌다** — 그래서 둘이지 셋이 아니다.
-  "src/components/domestic-orders/DomesticOrderEditForm.tsx": { date: 2 },
+  // 🔴 2026-12-03 에 **셋**이 되었다 — 상세의 견적서 묶음에 줄마다 붙는
+  //    「추가 견적 발행일」(일흔셋째). 🔵 위 Cell 의 것과 **다른 자리**다:
+  //    저쪽은 목록 표의 줄, 이쪽은 상세 편집 폼의 줄이다.
+  "src/components/domestic-orders/DomesticOrderEditForm.tsx": { date: 3 },
   "src/components/domestic-orders/DomesticOrderTextCell.tsx": { date: 1 },
   "src/components/quotes/QuoteEditForm.tsx": { date: 1 },
   "src/components/repair-cases/detail/DomesticOrderDatesSection.tsx": { date: 2 },

@@ -423,7 +423,12 @@ describe("🔴 탭 틀 — 기본정보가 첫 화면이고, 아직 안 만든 �
     // ① 시스템 견적서가 있는 줄 → 수리 건 탭과 같은 공용 목록
     assert.ok(quotesPage.includes("<QuoteListSlots rows={rows}"), quotesPage);
     // ② 없는 줄 → 내자 정리에 적힌 번호로 공유폴더만(사용자 결정 2026-11-06)
-    assert.ok(quotesPage.includes("<DomesticOrderQuoteArchiveFolderSection domesticOrderId={row.id}"), quotesPage);
+    // 🔴 **칸 차례에 안 매인다**(2026-12-04 에 고쳤다). 2026-12-03 에 그 구역이
+    //    `.map()` 으로 바뀌면서(일흔셋째의 「견적서 복수」) 꼬리표 바로 뒤에
+    //    `key=` 가 붙었고, 「꼬리표 + 칸」을 글자로 이어 붙여 찾던 이 줄이 깨졌다.
+    //    🔵 지키려는 것은 **그 구역이 그 내자 줄을 가리키고 선다**는 것이지
+    //       칸을 어떤 차례로 적었는가가 아니다.
+    assert.match(quotesPage, /<DomesticOrderQuoteArchiveFolderSection[^>]*domesticOrderId=\{row\.id\}/, quotesPage);
     // 🔴 안내 상자는 그대로 쓴다 — 번호도 없는 줄에 **조용한 빈 화면**을 내밀지 않는다.
     assert.ok(quotesPage.includes("<DomesticOrderDetailNotice"), quotesPage);
   });
