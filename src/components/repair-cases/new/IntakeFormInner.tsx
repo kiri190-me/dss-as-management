@@ -34,10 +34,16 @@ import { createRepairCaseAction } from "@/lib/server/actions/create-repair-case"
 import { previewNextIntakeNumberAction } from "@/lib/server/actions/intake-number-preview";
 import { previewNextReportNumberAction } from "@/lib/server/actions/report-number-preview";
 import { findProductBySerialAction } from "@/lib/server/actions/product-by-serial";
+import { findRepairHistoryByProductAction } from "@/lib/server/actions/repair-history-by-product";
+import {
+  productHistoryKeyFor,
+  type IntakeProductHistoryRow,
+} from "@/lib/domain/intake-product-history";
 import type { CreateRepairCaseResultCode } from "@/lib/validation/repair-case-input";
 import type { IntakeReferenceData } from "@/lib/db/queries/repair-case-references";
 import type { NameplateFields } from "@/lib/qr/nameplate-code";
 import DerivedProductFields from "./DerivedProductFields";
+import ProductRepairHistoryPanel from "./ProductRepairHistoryPanel";
 import ClearDraftDialog from "./ClearDraftDialog";
 import DraftStatusLine from "./DraftStatusLine";
 import NameplateQrPicker from "./NameplateQrPicker";
@@ -377,6 +383,66 @@ export default function IntakeFormInner({ referenceData, canRegisterProductModel
       cancelled = true;
     };
   }, []);
+
+  /**
+   * "이 장비의 과거 이력" — 품명 · S/N 을 적으면 그 장비가 전에도 왔었는지
+   * 보여 준다 (2026-12-04 사용자 요청).
+   *
+   * 🔴 **인수번호 미리보기와 같은 꼴**이다 — 답에 「어느 물음이었는지」를 달아
+   * 두고 지금 칸과 맞댄다. 타이핑 중에는 먼저 보낸 물음의 답이 나중에 올 수
+   * 있어서, 그 대조가 없으면 품명을 고친 순간 **옛 장비의 이력이 새 장비의
+   * 것인 양** 화면에 남는다. 맞대는 규칙은 도메인이 가지고 있다.
+   *
+   * 🔵 세 칸을 다 담아 보내지만 판정에 쓰이는 것은 품명 · S/N 뿐이다
+   * (lib/domain/intake-product-history.ts 머리말). 그래서 L/N 만 고치면 답이
+   * 그대로다 — 그런데도 다시 묻는 까닭은, 「무엇으로 물었나」를 L/N 까지 포함해
+   * 적어 두어야 대조가 **한 벌**로 끝나기 때문이다.
+   *
+   * 🔴 한 글자마다 서버를 부르지 않는다 — 400ms 쉬고 묻는다. 쉬는 사이에 칸이
+   * 또 바뀌면 cleanup 이 그 예약을 지운다.
+   */
+  const [productHistory, setProductHistory] = useState<{
+    key: string;
+    rows: IntakeProductHistoryRow[] | null;
+  } | null>(null);
+
+  /** 🔴 **서버에는 칸의 글자를 그대로 보낸다** — 고르고 다듬는 일은 서버가 다시 한다. */
+  const productHistoryFields = {
+    modelName: draft.modelName,
+    serialNumber: draft.serialNumber,
+    lotNumber: draft.lotNumber,
+  };
+  const productHistoryKey = productHistoryKeyFor(productHistoryFields);
+
+  useEffect(() => {
+    // 🔵 칸이 비면 **아무것도 안 한다** — 옛 답을 지울 까닭이 없다. 그리는 쪽이
+    //    열쇠를 맞대 보므로(아래 productHistoryAnswered), 열쇠가 다른 답은
+    //    화면에 못 올라온다. 여기서 비우면 효과 안에서 상태를 바꾸는 꼴이 되고,
+    //    그것은 이 저장소가 린트로 막아 둔 자리다.
+    if (productHistoryKey === null) return;
+    const asked = productHistoryKey;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void findRepairHistoryByProductAction({
+        modelName: draft.modelName,
+        serialNumber: draft.serialNumber,
+        lotNumber: draft.lotNumber,
+      }).then((rows) => {
+        if (!cancelled) setProductHistory({ key: asked, rows });
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // 🔵 열쇠만 본다 — draft 의 세 칸은 그 열쇠가 다듬어 담고 있는 값이다.
+    //    draft 를 의존성에 넣으면 앞뒤 공백만 쳐도 400ms 가 다시 시작된다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productHistoryKey]);
+
+  /** 지금 칸에 대한 답일 때만 그린다 — 아니면 「묻는 중」으로 본다. */
+  const productHistoryAnswered =
+    productHistory !== null && productHistoryKey !== null && productHistory.key === productHistoryKey;
 
   function setField<K extends keyof IntakeDraftData>(key: K, value: IntakeDraftData[K]) {
     updateDraft({ [key]: value } as Partial<IntakeDraftData>);
@@ -1078,6 +1144,19 @@ export default function IntakeFormInner({ referenceData, canRegisterProductModel
             />
             {errors.serialNumber && <p id="serialNumber-error" className={errorClass}>{errors.serialNumber}</p>}
           </div>
+          {/* ── 이 장비의 과거 이력 (2026-12-04 사용자 요청) ──────────────────
+              🔴 **S/N 칸 바로 아래**다. 접수를 끝내고 나서가 아니라 물건을 적는
+              그 자리에서 보여야 「전에도 왔던 물건이네」가 접수에 반영된다.
+              🔵 물음이 안 될 때는(품명·S/N 중 하나가 비었다) 아무것도 안 그린다 —
+              구역 자체가 안 뜨므로 격자가 흔들리지 않는다. */}
+          {productHistoryKey !== null && (
+            <div className="sm:col-span-2">
+              <ProductRepairHistoryPanel
+                rows={productHistoryAnswered ? productHistory.rows : null}
+                loading={!productHistoryAnswered}
+              />
+            </div>
+          )}
           <div className="sm:col-span-2">
             <label htmlFor="accessoryList" className={labelClass}>동봉 액세서리</label>
             <input
