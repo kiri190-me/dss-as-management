@@ -18,6 +18,11 @@
  * 세션 쿠키가 **있는지만** 본다. 없으면 로그인 화면으로 보내되 가려던 주소를
  * 싣고, 있으면 그냥 통과시키되 가려던 주소를 **요청** 머리말에 실어 준다.
  *
+ * 🔴 2026-12-07 — 쿠키가 없을 때가 다시 둘로 갈린다. **화면을 여는 요청**만
+ * 로그인 화면으로 보내고, 이미 열린 화면 **안에서** 보낸 요청(fetch·XHR·
+ * `<img src>`)은 되돌리지 않고 401 과 JSON 으로 끝낸다. 가르는 법과 까닭은
+ * lib/auth/proxy-rules.ts 의 isScreenRequest 머리말에 적어 두었다.
+ *
  * 🔴 인증을 판정하지 않는다. 서명 검증도, 세션 해석도, DB 조회도 없다. 까닭은
  * lib/auth/proxy-rules.ts 머리말에 적어 두었다 — 요약하면 (1) 이 자리는 미리
  * 가져오는 요청까지 포함해 모든 요청마다 돈다 (2) **진짜 판정은 화면 틀의
@@ -33,6 +38,7 @@ import type { NextRequest } from "next/server";
 import {
   currentAddress,
   isGuardedPath,
+  isScreenRequest,
   loginTarget,
   RETURN_TO_HEADER,
   SESSION_COOKIE_NAME,
@@ -67,11 +73,41 @@ export function proxy(request: NextRequest) {
   // (adapter.js 361-364줄). 즉 손으로 상대 경로를 만들던 까닭이 여기서는 Next
   // 안쪽에서 이미 지켜지고 있다 — 폰이 못 따라가는 Location 은 나가지 않는다.
   if (!request.cookies.has(SESSION_COOKIE_NAME)) {
+    // 🔴 여기서 한 번 더 갈린다 — 이미 열린 화면 **안에서** 보낸 요청은
+    // 로그인 화면으로 되돌리지 않는다. 되돌리면 JSON 을 기다리던 코드가 로그인
+    // 화면이나 「받을 수 없는 방식(405)」을 받고, 그것은 사람에게도 나중에
+    // 로그를 보는 사람에게도 「로그인이 풀렸다」로 읽히지 않는다.
+    // 판정과 까닭은 lib/auth/proxy-rules.ts 의 isScreenRequest 머리말에 있다.
+    if (!isScreenRequest(request.headers)) {
+      return NextResponse.json(
+        // 🔴 모양을 새로 만들지 않는다 — 이 저장소에서 **세션이 없을 때** 401 을
+        // 돌려주는 라우트 서른 곳 남짓이 전부 쓰는 모양과 글자까지 같다(예:
+        // app/api/quotes/next-number/route.ts 의 `fail(401, "UNAUTHENTICATED",
+        // "로그인이 필요합니다.")` → `NextResponse.json({ error: message, code },
+        // { status })`). `error` 가 사람이 읽을 한국어, `code` 가 기계가 보는
+        // 값이다 — 화면 쪽(예: ServiceReportForm.tsx 의 FAILURE_MESSAGES)이 이미
+        // `code` 로 문구를 갈라 쓰고 있다.
+        { error: "로그인이 필요합니다.", code: "UNAUTHENTICATED" },
+        {
+          status: 401,
+          // 아래 303 과 같은 까닭 — 답이 쿠키·머리말에 따라 갈리는데 주소만
+          // 보면 같다. no-store 라 어디에도 남지 않으므로 vary 는 따로 붙이지
+          // 않는다.
+          headers: { "cache-control": "no-store" },
+        },
+      );
+    }
+
     return NextResponse.redirect(new URL(loginTarget(returnTo), request.nextUrl), {
       // 🔴 307(메서드 보존)이 아니라 303 이다. 307 이면 세션이 끊긴 채 보낸
       // POST(서버 액션)가 GET 만 받는 로그인 화면으로 그대로 POST 되어 405 가
       // 된다. 303 은 무엇으로 왔든 다음 요청을 GET 으로 만든다 — 이 저장소의
       // api/auth/login · logout · sso/callback 이 쓰는 것과 같은 값이다.
+      //
+      // 🔵 바로 위에 401 갈래가 생긴 뒤로, 이 자리에 POST 로 닿는 것은 **폼
+      // 제출**뿐이다(서버 액션의 fetch 는 Sec-Fetch-Mode 가 navigate 가 아니라
+      // 위에서 갈라진다). 자바스크립트가 아직 안 붙은 화면에서 `<form>` 이
+      // 그대로 POST 되는 일은 여전히 있으므로 303 은 그대로 필요하다.
       status: 303,
       // 이 응답은 쿠키가 있고 없고에 따라 갈리는데 주소만 보면 같다. 어딘가
       // 캐시되면 이미 로그인한 사람에게도 이 되돌기가 나간다.

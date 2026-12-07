@@ -3,14 +3,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { NextRequest } from "next/server";
+
 import {
   currentAddress,
   isGuardedPath,
+  isScreenRequest,
   loginTarget,
   LOGIN_PATH,
   RETURN_TO_HEADER,
   SESSION_COOKIE_NAME,
 } from "./proxy-rules";
+import { proxy } from "../../proxy";
 
 /**
  * ============================================================================
@@ -554,5 +558,143 @@ describe("SSO 왕복", () => {
       false,
       "모양 검사가 returnTo 를 요구한다 — 배포 순간 왕복 중이던 로그인이 전부 떨어진다",
     );
+  });
+});
+
+/* ── 9. 🔴 쿠키가 없을 때 — 화면을 여는 요청이냐, 화면 안에서 보낸 요청이냐 ──
+   ============================================================================
+   🔴 이 묶음만은 순수 함수가 아니라 **proxy 함수 자체를 돌린다.** 위 묶음들이
+   보는 것은 「무엇을 잡는가」이고, 여기서 보는 것은 「잡아서 무엇을 돌려주는가」
+   다 — 상태 코드와 본문은 소스 글자로 재면 「있는가」만 통과하고 **뒤집혀 있어도
+   모른다.**
+
+   여기서 틀리면 나는 사고가 특히 크다: 화면을 여는 요청까지 401 로 보내면
+   사이트가 통째로 흰 화면이 된다. 그래서 **양쪽을 같은 표로 함께** 센다.
+   ============================================================================ */
+
+const ORIGIN = "http://localhost:3000";
+
+/** 쿠키 없이 이 주소를 두드린다. 머리말은 브라우저가 붙이는 값을 흉내 낸다. */
+function withoutCookie(pathAndSearch: string, headers: Record<string, string>) {
+  return proxy(new NextRequest(`${ORIGIN}${pathAndSearch}`, { headers }));
+}
+
+/** 세션 쿠키를 들고 두드린다. 값은 보지 않으므로(있는지만 본다) 아무 글자나 된다. */
+function withCookie(pathAndSearch: string, headers: Record<string, string>) {
+  return proxy(
+    new NextRequest(`${ORIGIN}${pathAndSearch}`, {
+      headers: { ...headers, cookie: `${SESSION_COOKIE_NAME}=whatever` },
+    }),
+  );
+}
+
+/** 화면을 여는 요청 — 303 이어야 한다(오늘까지의 동작 그대로). */
+const SCREEN_HEADERS: [Record<string, string>, string][] = [
+  [{ "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }, "주소창에 치거나 링크를 누른 것"],
+  [{ "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" }, "<iframe> 안에서 문서를 여는 것 — 거기도 문서다"],
+  [{ "sec-fetch-mode": "navigate" }, "Mode 만 오는 쪽"],
+  [{ "sec-fetch-dest": "document" }, "Dest 만 오는 쪽"],
+  [{}, "🔴 머리말이 아예 없다 — 구형 브라우저·curl. 모르면 지금 동작(303)을 지킨다"],
+  [{ "SEC-FETCH-MODE": "NAVIGATE" }, "대소문자가 달라도 화면이다"],
+];
+
+/** 이미 열린 화면 **안에서** 보낸 요청 — 401 이어야 한다. */
+const IN_SCREEN_HEADERS: [Record<string, string>, string][] = [
+  [{ "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" }, "fetch() — 화면 안에서 보내는 요청"],
+  [{ "sec-fetch-mode": "same-origin", "sec-fetch-dest": "empty" }, "XMLHttpRequest · 같은 출처 fetch"],
+  [{ "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" }, "<img src> — 깨진 그림으로 보인다"],
+  [{ "sec-fetch-mode": "no-cors", "sec-fetch-dest": "script" }, "<script src>"],
+];
+
+/**
+ * 🔴 401 의 본문. **proxy.ts 를 보고 베끼지 않고 여기 따로 적는다** — 같은 곳을
+ * 두 번 읽으면 뒤집혀도 통과한다. 모양을 고치려면 두 파일을 함께 고쳐야 한다.
+ */
+const UNAUTHENTICATED_BODY = { error: "로그인이 필요합니다.", code: "UNAUTHENTICATED" };
+
+describe("쿠키가 없을 때 — 화면을 여는 요청이냐, 화면 안에서 보낸 요청이냐", () => {
+  test("🔴 화면을 여는 요청과 화면 안의 요청을 가른다 — isScreenRequest", () => {
+    // 표가 비어 있으면 아래 단언이 한 번도 안 돌고도 통과한다. 먼저 센다.
+    assert.ok(SCREEN_HEADERS.length >= 6 && IN_SCREEN_HEADERS.length >= 4);
+    for (const [headers, why] of SCREEN_HEADERS) {
+      assert.equal(isScreenRequest(new Headers(headers)), true, `${JSON.stringify(headers)} — ${why}`);
+    }
+    for (const [headers, why] of IN_SCREEN_HEADERS) {
+      assert.equal(isScreenRequest(new Headers(headers)), false, `${JSON.stringify(headers)} — ${why}`);
+    }
+  });
+
+  test("🔴 쿠키가 없고 화면을 여는 요청이면 303 — 가려던 주소를 싣고 로그인으로", () => {
+    // 🔴 이 단언이 깨지면 사이트에 아무도 못 들어온다. 새 갈래를 더하면서 가장
+    // 먼저 지켜야 하는 것이다.
+    const expected = new URL(
+      loginTarget(currentAddress("/repair-cases", "?status=OPEN")),
+      ORIGIN,
+    ).toString();
+
+    for (const [headers, why] of SCREEN_HEADERS) {
+      const response = withoutCookie("/repair-cases?status=OPEN", headers);
+      assert.equal(response.status, 303, `${JSON.stringify(headers)} — ${why}`);
+      assert.equal(response.headers.get("location"), expected, `${why} — 가려던 주소가 실리지 않았습니다`);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+    }
+  });
+
+  test("🔴 쿠키가 없고 화면 안에서 보낸 요청이면 401 — 되돌리지 않는다", async () => {
+    for (const [headers, why] of IN_SCREEN_HEADERS) {
+      const response = withoutCookie("/repair-cases?status=OPEN", headers);
+      assert.equal(response.status, 401, `${JSON.stringify(headers)} — ${why}`);
+      // 🔴 되돌리지 않는다. Location 이 남아 있으면 fetch 가 그대로 따라간다.
+      assert.equal(response.headers.get("location"), null, `${why} — 되돌림이 남아 있습니다`);
+      assert.match(response.headers.get("content-type") ?? "", /^application\/json/);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      // 🔴 본문이 JSON 이어야 한다 — 받는 쪽이 response.json() 으로 읽을 수 있게.
+      assert.deepEqual(await response.json(), UNAUTHENTICATED_BODY, `${why} — 본문 모양이 다릅니다`);
+    }
+  });
+
+  test("🔴 401 의 모양이 /api/quotes/next-number 의 그것과 같다 — 두 벌로 갈라지지 않는다", () => {
+    // 같은 상황(세션 쿠키 없음)에 proxy 와 라우트가 서로 다른 말을 하면, 쓰는
+    // 사람은 같은 실패를 두 가지 문장으로 보게 된다. 이 저장소에서 세션이
+    // 없을 때 401 을 돌려주는 라우트 서른 곳 남짓이 전부 쓰는 모양이다
+    // (`fail(401, "UNAUTHENTICATED", "로그인이 필요합니다.")` →
+    //  `NextResponse.json({ error: message, code }, { status })`).
+    const nextNumberRoute = stripComments(readSource("src/app/api/quotes/next-number/route.ts"));
+    assert.match(nextNumberRoute, /fail\(401, "UNAUTHENTICATED", "로그인이 필요합니다\."\)/);
+    assert.match(nextNumberRoute, /NextResponse\.json\(\{ error: message, code \}, \{ status \}\)/);
+  });
+
+  test("🔴 쿠키가 있으면 둘 다 그냥 통과하고 가려던 주소가 머리말에 실린다", () => {
+    // 쿠키가 있을 때는 갈래가 없다 — 화면이든 fetch 든 통과시키고 머리말만 싣는다.
+    // 🔵 재는 법: NextResponse.next({ request: { headers } }) 가 더한 **요청**
+    // 머리말은 Next 가 `x-middleware-request-…` 라는 이름으로 되돌려 준다(실측).
+    // 겉에서 그 값을 볼 수 있는 길이 이것뿐이다 — Next 가 이 방식을 바꾸면 여기서
+    // 먼저 깨지고, 그때는 깨지는 편이 맞다(머리말이 조용히 안 실리면 세션이 끊긴
+    // 사람이 또 주소를 잃는다).
+    for (const [headers, why] of [...SCREEN_HEADERS, ...IN_SCREEN_HEADERS]) {
+      const response = withCookie("/repair-cases?status=OPEN", headers);
+      assert.equal(response.status, 200, `${JSON.stringify(headers)} — ${why}`);
+      assert.equal(response.headers.get("x-middleware-next"), "1", `${why} — 통과시키지 않았습니다`);
+      assert.equal(response.headers.get("location"), null, `${why} — 되돌리고 있습니다`);
+      assert.equal(
+        response.headers.get(`x-middleware-request-${RETURN_TO_HEADER}`),
+        currentAddress("/repair-cases", "?status=OPEN"),
+        `${why} — 가려던 주소가 요청 머리말에 실리지 않았습니다`,
+      );
+    }
+  });
+
+  test("🔴 제외한 주소는 401 로도 가지 않는다 — 로그인·외부 API·통합 알림이 먼저다", () => {
+    // 새 갈래를 쿠키 검사보다 앞에 두면 /api/auth/… 가 401 이 되어 로그인이 통째로
+    // 막히고, /api/v1/… 이 401 이 되어 PO·재고관리의 조회가, /api/integration/… 이
+    // 401 이 되어 포털의 통합 알림·결재가 깨진다. 제외 판정(isGuardedPath)이
+    // 여전히 맨 앞인지 결과로 확인한다.
+    for (const [pathname, why] of UNGUARDED) {
+      for (const [headers] of [...SCREEN_HEADERS, ...IN_SCREEN_HEADERS]) {
+        const response = withoutCookie(pathname, headers);
+        assert.equal(response.status, 200, `${pathname} — ${why}`);
+        assert.equal(response.headers.get("x-middleware-next"), "1", `${pathname} — ${why}`);
+      }
+    }
   });
 });
