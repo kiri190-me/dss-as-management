@@ -7,6 +7,7 @@ import { getUiText } from "@/lib/server/ui-text";
 import { getAuthSource } from "@/lib/config/auth-source";
 import { isDemoLoginEnabled } from "@/lib/config/demo-login";
 import { getLoginMode } from "@/lib/config/login-mode";
+import { safeReturnTo } from "@/lib/auth/return-to";
 import { listUsersForLoginPicker } from "@/lib/db/queries/users";
 import { getLoginViewModel } from "./login-view-model";
 
@@ -48,10 +49,35 @@ const SSO_ERROR_MESSAGES: Record<string, string> = {
   account_disabled: "이 시스템에서 사용이 중지된 계정입니다. 관리자에게 문의하세요.",
 };
 
+/**
+ * 통합 로그인 왕복이 시작되는 자리.
+ *
+ * 이 화면에서 그리로 나가는 길은 **둘**(자동 이동 · 단추)이고 둘 다 아래
+ * ssoStartHref 를 거친다. 셋째 길인 데모 로그인 폼은 다른 통로
+ * (`/api/auth/login`)로 가며 돌아갈 주소를 나르지 않는다 — 까닭은 그 폼 위 주석.
+ */
+const SSO_START_PATH = "/api/auth/sso/start";
+
+/**
+ * 로그인을 마치고 돌아갈 곳을 통합 로그인 시작 통로까지 이어 나른다.
+ *
+ * 🔴 **이 화면에는 통합 로그인으로 나가는 길이 둘이고 둘 다 거쳐야 한다** —
+ * 오류 없이 들어왔을 때의 자동 이동과, 오류가 있어 화면이 그려졌을 때의 단추.
+ * 한쪽만 이으면 **그 길로 들어온 사람만** 주소를 잃는데, 잃는 쪽이 하필 오류를
+ * 한 번 겪고 다시 누른 사람이라 더 알아채기 어렵다.
+ *
+ * 못 믿을 값이면 아예 붙이지 않는다 — 거르는 일은 start 라우트가 다시 한다.
+ */
+function ssoStartHref(returnTo: string | undefined): string {
+  const target = safeReturnTo(returnTo);
+  if (target === "/") return SSO_START_PATH;
+  return `${SSO_START_PATH}?returnTo=${encodeURIComponent(target)}`;
+}
+
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; returnTo?: string }>;
 }) {
   const session = await readSession();
   if (session) {
@@ -69,7 +95,13 @@ export default async function LoginPage({
 
   const loginMode = getLoginMode();
   const ssoMode = loginMode === "sso";
-  const { error } = await searchParams;
+  // returnTo — 로그인 전에 열려던 이 사이트 안의 경로다. 둘 중 하나가 실어 보낸다:
+  //   · src/proxy.ts       — 세션 쿠키가 아예 없을 때
+  //   · (app)/layout.tsx   — 쿠키는 있는데 무효일 때(머리말로 받은 주소)
+  // 여기서는 그대로 받아 ssoStartHref 에 넘기기만 한다 — 거르는 일은 그 함수와
+  // start 라우트가 한다.
+  const { error, returnTo } = await searchParams;
+  const startHref = ssoStartHref(returnTo);
 
   // SSO 모드에서 이 화면이 할 수 있는 일은 버튼 하나뿐이다 — 그 버튼을
   // 사람이 누르게 하는 대신 곧바로 통합 로그인으로 보낸다. 포털에 이미
@@ -81,7 +113,7 @@ export default async function LoginPage({
   // 계정(not_provisioned)처럼 다시 시도해도 같은 결과인 오류가 대부분이라,
   // 자동 전송은 사람이 이유를 읽을 기회를 빼앗고 왕복만 반복시킨다.
   if (ssoMode && !error) {
-    redirect("/api/auth/sso/start");
+    redirect(startHref);
   }
 
   const demoLoginEnabled = isDemoLoginEnabled();
@@ -135,7 +167,9 @@ export default async function LoginPage({
         // 필요 없고, 폼이 없으면 CSRF 토큰도 필요 없다. 실제 방어는 왕복에
         // 실리는 state가 한다.
         <a
-          href="/api/auth/sso/start"
+          // 자동 이동과 **같은 주소**다(위 startHref). 한쪽만 returnTo 를 달면
+          // 오류를 한 번 겪고 이 단추를 누른 사람만 가려던 곳을 잃는다.
+          href={startHref}
           className="mt-6 flex items-center justify-center rounded-md bg-primary-900 px-4 py-3 text-sm font-medium text-zinc-50 dark:bg-primary-50 dark:text-zinc-900"
         >
           DSS 통합 로그인으로 계속
@@ -145,6 +179,14 @@ export default async function LoginPage({
           데모 로그인이 비활성화되어 있습니다. 관리자에게 문의하세요.
         </p>
       ) : (
+        // 🔴 **이 폼은 returnTo 를 나르지 않는다**(2026-12-07, 일부러).
+        // 받는 쪽(api/auth/login/route.ts)이 돌아갈 주소라는 것을 아예 모르고
+        // 언제나 /dashboard · /pending-approval 둘 중 하나로 보낸다 — 여기에만
+        // 숨은 칸을 달면 **아무도 읽지 않는 값**이 생겨, 나중에 보는 사람이
+        // 「이어져 있다」고 잘못 읽는다. 이 길은 데모 모드(LOGIN_MODE≠sso)
+        // 전용이고 운영은 통합 로그인만 쓰므로(config/demo-login.ts) 지금 잃는
+        // 것은 개발 중의 편의 하나뿐이다. 이으려면 그 라우트가 returnTo 를 읽어야
+        // 한다 — 이 조각의 범위 밖이라 손대지 않았다.
         <form
           method="post"
           action="/api/auth/login"

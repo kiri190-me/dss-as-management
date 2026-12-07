@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { isHttpsRequest } from "@/lib/auth/request-guards";
+import { safeReturnTo } from "@/lib/auth/return-to";
 import { signPayload } from "@/lib/auth/token";
 import { getLoginMode } from "@/lib/config/login-mode";
 import {
@@ -52,11 +53,26 @@ export async function GET(request: NextRequest) {
     .update(codeVerifier, "ascii")
     .digest("base64url");
 
+  /**
+   * 로그인 전에 열려던 곳. proxy → /login → 여기로 이어 날라져 온다.
+   *
+   * 🔴 **거른 값만 쿠키에 봉인한다.** 이 질의문자열은 주소창에 그대로 보여 누구나
+   * 고칠 수 있다 — 거르지 않으면 로그인을 마친 브라우저를 밖으로 내보내는 열린
+   * 리다이렉트가 된다(auth/return-to.ts). 못 믿을 값은 `"/"` 가 되고, 콜백이
+   * 그때 제 기본값(/dashboard)으로 간다.
+   *
+   * 🔵 콜백도 쓰기 직전에 같은 함수를 한 번 더 부른다. 두 번 거르는 것이 과한
+   * 것이 아니라, 여기서 서명돼 나간 쿠키가 **이 판을 배포하기 전에** 구워졌을
+   * 수도 있기 때문이다(그때는 이 칸 자체가 없다).
+   */
+  const returnTo = safeReturnTo(request.nextUrl.searchParams.get("returnTo"));
+
   const transaction: SsoTransaction = {
     state,
     nonce,
     codeVerifier,
     expiresAt: Math.floor(Date.now() / 1000) + SSO_TX_MAX_AGE_SECONDS,
+    returnTo,
   };
 
   const authorizeUrl = new URL(`${getSsoIssuer()}/api/oidc/authorize`);

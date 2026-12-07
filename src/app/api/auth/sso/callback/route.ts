@@ -10,6 +10,7 @@ import {
   createServiceMenuToken,
   SERVICE_MENU_COOKIE_NAME,
 } from "@/lib/auth/service-menu-cookie";
+import { safeReturnTo } from "@/lib/auth/return-to";
 import { resolveSsoLogin } from "@/lib/auth/sso-login";
 import { verifyToken } from "@/lib/auth/token";
 import { getLoginMode } from "@/lib/config/login-mode";
@@ -253,8 +254,29 @@ export async function GET(request: NextRequest) {
     return fail("sso");
   }
 
+  /**
+   * 로그인을 마치고 보낼 곳.
+   *
+   * ── 🔴 승인 대기는 돌아갈 주소를 **쓰지 않는다** ────────────────────────
+   * 승인 대기 중인 사람은 아직 그 화면을 볼 자격이 없다. 여기서 returnTo 를 쓰면
+   * 승인도 안 난 사람을 안쪽 화면으로 보내려다 (app)/layout.tsx 가 다시
+   * /pending-approval 로 튕기는 **왕복**이 생긴다 — 그리고 그 왕복은 주소창에
+   * 아무 흔적도 남기지 않아 「눌렀는데 아무 일도 안 일어난다」로만 보인다.
+   * 그래서 이 갈래만은 예전 그대로 한 곳으로 못 박아 둔다.
+   *
+   * ── 승인된 사람 ────────────────────────────────────────────────────────
+   * 왕복 쿠키에 봉인해 둔 주소로 보낸다. 없거나(이 판 이전에 구워진 쿠키) 못 믿을
+   * 값이면 safeReturnTo 가 `"/"` 로 떨어뜨리고, 그때는 예전과 똑같이 /dashboard 다
+   * — 루트(`/`)로 보내도 되지만 그 화면이 다시 /dashboard 로 보내므로 왕복이 한
+   * 번 늘 뿐이다.
+   */
+  const returnTo = safeReturnTo(decoded.returnTo);
   const destination =
-    result.user.approvalStatus === "APPROVED" ? "/dashboard" : "/pending-approval";
+    result.user.approvalStatus === "APPROVED"
+      ? returnTo === "/"
+        ? "/dashboard"
+        : returnTo
+      : "/pending-approval";
 
   const response = clearTransaction(redirectTo(destination), request);
   response.cookies.set(SESSION_COOKIE_NAME, createSessionToken(result.user), {

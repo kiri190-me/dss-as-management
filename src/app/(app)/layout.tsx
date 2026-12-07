@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 /*
   서비스 메뉴바의 생김새. @dss/ui 는 CSS 를 스스로 부르지 않는다 — 그러면
@@ -23,6 +24,7 @@ import BrowserNotifications from "@/components/layout/BrowserNotifications";
 import SavePopupHost from "@/components/common/SavePopup";
 import { BadgeVisibilityProvider } from "@/components/providers/BadgeVisibilityProvider";
 import { readSession } from "@/lib/auth/session";
+import { loginTarget, RETURN_TO_HEADER } from "@/lib/auth/proxy-rules";
 import { resolveActingUserForSession } from "@/lib/auth/acting-user";
 import { getBadgeVisibilitySettings } from "@/lib/server/badge-visibility";
 import { getUiText } from "@/lib/server/ui-text";
@@ -43,9 +45,27 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
+  /**
+   * 지금 열려던 주소. 로그인으로 되돌릴 때 함께 실어 보낸다.
+   *
+   * 🔴 **서버 레이아웃은 지금 주소를 알 방법이 없다.** 그래서 src/proxy.ts 가
+   * 요청 머리말에 실어 준 것을 읽는다 — 이 길이 없으면 「쿠키는 있는데 무효」인
+   * 사람(8시간 만료 · 공용 PC · 계정이 지워짐)은 아래 두 redirect 에서 가려던
+   * 곳을 그대로 잃는다. 쿠키가 아예 없는 사람은 proxy 가 먼저 돌려보내므로
+   * 여기까지 오지 않는다.
+   *
+   * 🔴 **머리말 값은 믿지 않는다.** proxy 가 잡지 않는 주소로 들어오면 브라우저가
+   * 보낸 같은 이름의 머리말이 그대로 닿을 수 있다 — loginTarget 안에서
+   * safeReturnTo 를 다시 거친다(auth/return-to.ts).
+   *
+   * headers() 를 읽는다고 이 화면이 새로 느려지지는 않는다. 바로 아래
+   * readSession 이 이미 cookies() 를 읽어 이 레이아웃은 늘 동적이었다.
+   */
+  const requestedAddress = (await headers()).get(RETURN_TO_HEADER);
+
   const session = await readSession();
   if (!session) {
-    redirect("/login");
+    redirect(loginTarget(requestedAddress ?? "/"));
   }
 
   // Resolve the live account before trusting anything else about this
@@ -57,13 +77,17 @@ export default async function AppLayout({
   // way to log out or switch accounts.
   const user = await resolveActingUserForSession(session);
   if (!user) {
-    redirect("/login");
+    redirect(loginTarget(requestedAddress ?? "/"));
   }
 
   // approvalStatus is read from the live resolved user, not the session
   // token's embedded (possibly stale) field — an account demoted from
   // APPROVED to PENDING after the token was issued must lose access
   // immediately, not just once the 8-hour token expires.
+  //
+  // 🔴 이 갈래만은 **돌아갈 주소를 싣지 않는다**(위 둘과 일부러 다르다). 승인
+  // 대기 중인 사람은 아직 그 화면을 볼 자격이 없어서, 주소를 실어 봐야 승인 뒤에
+  // 다시 여기로 와 또 튕긴다. 같은 판단을 api/auth/sso/callback 이 한다.
   if (user.approvalStatus !== "APPROVED") {
     redirect("/pending-approval");
   }
