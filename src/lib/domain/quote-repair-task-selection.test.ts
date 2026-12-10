@@ -28,15 +28,17 @@ import {
 const RATE = "100000";
 
 /**
- * 제너레이터의 작업비 근거 — 조사 21시간 + 통전 14시간 = **기본 350만원**
- * (2026-09-16 부터 기본 작업비는 세 공수시간의 합이다 — quote-labor-cost.ts).
- * 서류 공수시간은 아직 정해지지 않았다(NULL).
+ * 제너레이터의 작업비 근거 — 인수 10 + 출하 3 + 통전 14 + 서류 8 = **기본 350만원**
+ * (2026-09-16 부터 기본 작업비는 갈래 공수시간의 합이고, 2026-12-10 에 「조사」가
+ * 인수 검사 · 출하 검사로 갈라져 넷이 되었다 — quote-labor-cost.ts).
+ * 🔴 합이 **35시간 그대로**라 이 묶음의 금액은 한 푼도 달라지지 않는다.
  */
 const GENERATOR_LABOR: BaseLaborHours = {
   hourlyRate: RATE,
-  investigationHours: 21,
+  investigationHours: 10,
+  outgoingInspectionHours: 3,
   powerTestHours: 14,
-  documentHours: null,
+  documentHours: 8,
 };
 
 const CATALOG: RepairTaskCatalogEntry[] = [

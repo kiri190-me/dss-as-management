@@ -40,10 +40,10 @@ import { fillMatcherQuoteWorkbook, MATCHER_QUOTE_SHEET_NAME } from "@/lib/xlsx/m
  * ============================================================================
  * 작업비 = 기본 작업비 + Σ(공수시간 × 시간당 단가)
  * ============================================================================
- * 기본 작업비는 **(조사h + 통전h + 서류h) × 시간당 단가**다(2026-09-16 사용자
- * 결정). 실제 값으로 못 박는다 — 제너레이터는 조사 21h + 통전 14h = 350만원이고
- * `OH` 가 24시간이므로 O/H 한 건만 골랐을 때 **590만원**이 나와야 한다
- * (2026-08-31 사용자 자료).
+ * 기본 작업비는 **(인수h + 출하h + 통전h + 서류h) × 시간당 단가**다(2026-09-16 ·
+ * 2026-12-10 사용자 결정). 실제 값으로 못 박는다 — 제너레이터는
+ * 인수 10h + 출하 3h + 통전 14h + 서류 8h = 350만원이고 `OH` 가 24시간이므로
+ * O/H 한 건만 골랐을 때 **590만원**이 나와야 한다(2026-08-31 사용자 자료).
  * ============================================================================
  */
 
@@ -52,58 +52,113 @@ function task(patch: Partial<SelectedRepairTask> = {}): SelectedRepairTask {
 }
 
 /**
- * 🔴 **개발 DB 의 지금 값 그대로**(2026-09-16 이행 직후). 새 셈법이 옛 `base_cost`
- * 와 같은 금액을 내놓는지는 이 셋으로만 증명된다 — 하나라도 고치면 그 증명이 사라진다.
+ * 🔴 **개발 DB 의 지금 값 그대로**(2026-12-10 의 갈라내기 적용 뒤). 하나라도 고치면
+ * 「청구 금액이 그대로인가」를 증명할 근거가 사라진다.
  *
- * | 장비 | 시간당 단가 | 조사h | 통전h | 서류h | (옛) base_cost |
- * |---|---|---|---|---|---|
- * | GENERATOR        | 100000 | 21 | 14   | NULL | 3500000 |
- * | MATCHER          | 100000 | 21 | 14   | NULL | 3500000 |
- * | TOTAL_CONTROLLER | 100000 | 22 | NULL | NULL | 2200000 |
+ * | 장비 | 시간당 단가 | 인수h | 출하h | 통전h | 서류h | 기본 작업비 |
+ * |---|---|---|---|---|---|---|
+ * | GENERATOR        | 100000 | 10 | 3 | 14   | 8    | 3,500,000 |
+ * | MATCHER          | 100000 | 10 | 3 | 14   | 8    | 3,500,000 |
+ * | TOTAL_CONTROLLER | 100000 | 10 | 3 | NULL | NULL | 1,300,000 |
+ *
+ * 🔴 **갈라내기 직전의 값은 「조사」 한 칸이었다**(제너레이터 13 · 매쳐 13 · T/C 22).
+ * 제너레이터·매쳐는 13 = 10 + 3 이라 **한 푼도 안 바뀌고**, T/C 는 22 → 13 이라
+ * 220만원 → 130만원이 된다 — **의도한 변화**다(2026-12-10 사용자 결정).
+ *
+ * 🔴 서류 8시간은 **추측이 아니라 실측**이다(2026-12-10 개발 DB). 오래된 주석 여덟
+ * 곳이 「세 장비 모두 NULL」이라고 적고 있었는데 사실과 반대였다 — T/C 만 NULL 이다.
  */
 const GENERATOR: BaseLaborHours = {
   hourlyRate: "100000",
-  investigationHours: 21,
+  investigationHours: 10,
+  outgoingInspectionHours: 3,
   powerTestHours: 14,
-  documentHours: null,
+  documentHours: 8,
 };
 const MATCHER: BaseLaborHours = {
   hourlyRate: "100000",
-  investigationHours: 21,
+  investigationHours: 10,
+  outgoingInspectionHours: 3,
   powerTestHours: 14,
-  documentHours: null,
+  documentHours: 8,
 };
 const TOTAL_CONTROLLER: BaseLaborHours = {
   hourlyRate: "100000",
-  investigationHours: 22,
+  investigationHours: 10,
+  outgoingInspectionHours: 3,
   powerTestHours: null,
   documentHours: null,
 };
 
-/** 셋 다 정하지 않은 장비 — 기본 작업비가 `null` 이다. */
+/** 넷 다 정하지 않은 장비 — 기본 작업비가 `null` 이다. */
 const NOTHING_SET: BaseLaborHours = {
   hourlyRate: "100000",
   investigationHours: null,
+  outgoingInspectionHours: null,
   powerTestHours: null,
   documentHours: null,
 };
 
-describe("🔴 기본 작업비 = 세 공수시간의 합 × 시간당 단가", () => {
-  test("🔴 실제 값 — 개발 DB 의 공수시간으로 셈한 기본 작업비가 옛 base_cost 그대로다", () => {
-    // 이 셋이 어긋나면 새 구조로 갈아 끼우면서 **청구 금액이 바뀐 것**이다.
-    assert.equal(sumQuoteLaborCost([], GENERATOR).baseCost, 3500000, "제너레이터 (21+14)×10만");
-    assert.equal(sumQuoteLaborCost([], MATCHER).baseCost, 3500000, "매쳐 (21+14)×10만");
-    assert.equal(sumQuoteLaborCost([], TOTAL_CONTROLLER).baseCost, 2200000, "T/C 22×10만");
+describe("🔴 기본 작업비 = 네 공수시간의 합 × 시간당 단가", () => {
+  test("🔴 실제 값 — 인수 10 · 출하 3 으로 갈라도 제너레이터·매쳐는 ₩3,500,000 그대로다", () => {
+    // 🔴 갈라내기가 **청구 금액을 바꾸지 않았다**는 증명이다. 13 = 10 + 3 이라
+    // 네 몫의 합이 예전 세 몫의 합과 같은 35시간이다.
+    assert.equal(sumQuoteLaborCost([], GENERATOR).baseCost, 3_500_000, "제너레이터 (10+3+14+8)×10만");
+    assert.equal(sumQuoteLaborCost([], MATCHER).baseCost, 3_500_000, "매쳐 (10+3+14+8)×10만");
+    // 몫 하나하나도 값으로 못 박는다 — 합만 보면 10/3 이 7/6 으로 바뀌어도 통과한다.
+    const shares = sumQuoteLaborCost([], GENERATOR, {
+      investigation: true,
+      outgoingInspection: true,
+      powerTest: true,
+      document: true,
+    });
+    assert.equal(shares.investigationDeduction, 1_000_000, "인수 검사 10h");
+    assert.equal(shares.outgoingInspectionDeduction, 300_000, "출하 검사 3h");
+    assert.equal(shares.powerTestDeduction, 1_400_000, "통전 14h");
+    assert.equal(shares.documentDeduction, 800_000, "서류 8h");
+  });
+
+  test("🔴 실제 값 — 토탈컨트롤러는 ₩2,200,000 → ₩1,300,000 으로 **줄어든다**", () => {
+    // 🔴 **의도한 변화다**(2026-12-10 사용자 결정 — 조사 22h 를 인수 10 + 출하 3 으로
+    // 못 박았다). 안 바뀌는 쪽(제너레이터·매쳐)만 재면 이 90만원은 영영 안 드러난다.
+    assert.equal(sumQuoteLaborCost([], TOTAL_CONTROLLER).baseCost, 1_300_000, "T/C (10+3)×10만");
+    // 갈라지기 전 값(22h = 220만원)과 **다르다**는 것도 값으로 적어 둔다.
+    assert.notEqual(sumQuoteLaborCost([], TOTAL_CONTROLLER).baseCost, 2_200_000);
+    assert.equal(
+      sumQuoteLaborCost([], TOTAL_CONTROLLER).baseCost! - 2_200_000,
+      -900_000,
+      "작업비가 90만원 줄어든다"
+    );
+    // 통전·서류는 여전히 NULL 이라 더해지지 않았다 — 그 사실도 함께 못 박는다.
+    const shares = sumQuoteLaborCost([], TOTAL_CONTROLLER, {
+      powerTest: true,
+      document: true,
+    });
+    assert.equal(shares.powerTestDeduction, null);
+    assert.equal(shares.documentDeduction, null);
   });
 
   test("🔴 정하지 않은 몫(null)은 합계에 들어가지 않는다 — 0 으로 접지 않는다", () => {
     // T/C 는 통전·서류가 NULL 이다. 0 으로 접어도 금액은 같지만, 접는 순간 「정하지
     // 않았다」와 「0시간이다」가 한 값이 되어 화면이 그 둘을 가를 수 없다.
-    assert.equal(sumQuoteLaborCost([], { ...GENERATOR, powerTestHours: null }).baseCost, 2100000, "조사 21h 만");
-    assert.equal(sumQuoteLaborCost([], { ...GENERATOR, investigationHours: null }).baseCost, 1400000, "통전 14h 만");
+    assert.equal(
+      sumQuoteLaborCost([], { ...GENERATOR, powerTestHours: null }).baseCost,
+      2_100_000,
+      "인수 10 + 출하 3 + 서류 8"
+    );
+    assert.equal(
+      sumQuoteLaborCost([], { ...GENERATOR, investigationHours: null }).baseCost,
+      2_500_000,
+      "출하 3 + 통전 14 + 서류 8"
+    );
+    assert.equal(
+      sumQuoteLaborCost([], { ...GENERATOR, outgoingInspectionHours: null }).baseCost,
+      3_200_000,
+      "인수 10 + 통전 14 + 서류 8"
+    );
   });
 
-  test("🔴 셋 다 정하지 않았으면 기본 작업비는 null 이다 — 0 이 아니다", () => {
+  test("🔴 넷 다 정하지 않았으면 기본 작업비는 null 이다 — 0 이 아니다", () => {
     const result = sumQuoteLaborCost([task({ hours: 8 })], NOTHING_SET);
     assert.equal(result.baseCost, null, "더하지 않았다는 사실이 남아야 화면이 알린다");
     assert.equal(result.total, 800000);
@@ -116,7 +171,7 @@ describe("🔴 기본 작업비 = 세 공수시간의 합 × 시간당 단가", 
   });
 
   test("🔴 서류 0시간은 '정하지 않음'이 아니라 '더했는데 0원'이다", () => {
-    // 🔴 셋 중 서류만 0 을 받는다(schema/repair-labor.ts 의 그 CHECK) — 「서류작업이
+    // 🔴 넷 중 서류만 0 을 받는다(schema/repair-labor.ts 의 그 CHECK) — 「서류작업이
     // 없는 장비」는 사람이 확인해서 내린 답이고, 그 답이 있으면 기본 작업비는 null 이
     // 아니다.
     const zero = sumQuoteLaborCost([], { ...NOTHING_SET, documentHours: 0 });
@@ -134,7 +189,7 @@ describe("🔴 기본 작업비 = 세 공수시간의 합 × 시간당 단가", 
 });
 
 describe("고른 작업 — 기본 작업비에 더한다", () => {
-  test("🔴 실제 값 — 제너레이터에서 OH 하나를 고르면 350만 + 240만 = 590만원", () => {
+  test("🔴 실제 값 — 제너레이터에서 OH 하나를 고르면 350만 + 240만 = 590만원 (갈라낸 뒤에도 그대로)", () => {
     const result = sumQuoteLaborCost([task()], GENERATOR);
     assert.equal(result.tasksTotal, 2400000);
     assert.equal(result.baseCost, 3500000);
@@ -191,32 +246,69 @@ describe("고른 작업 — 기본 작업비에 더한다", () => {
 
 /**
  * ============================================================================
- * 세 가지 제외 — 조사 · 통전 · 서류
+ * 네 가지 제외 — 인수 검사 · 출하 검사 · 통전 · 서류
  * ============================================================================
  * 각 몫은 **자기 공수시간 × 시간당 단가**이고 서로를 보지 않는다. 실제 값
- * (제너레이터 조사 21h · 통전 14h · 10만원, 기본 350만원)으로:
- *   · 조사작업 제외만 → 조사 몫 210만원을 뺀다 → 고른 작업 + 140만원
- *   · 통전작업 제외만 → 통전 몫 140만원을 뺀다 → 고른 작업 + 210만원
- *   · 둘 다          → 두 몫을 다 뺀다 → 고른 작업만
- *   · 서류작업 제외  → 서류 시간이 NULL 이라 **뺄 금액을 몰라 못 뺀다**
+ * (제너레이터 인수 10h · 출하 3h · 통전 14h · 서류 8h · 10만원, 기본 350만원)으로:
+ *   · 조사작업 제외만  → 인수 검사 몫 100만원을 뺀다 → 고른 작업 + 250만원
+ *   · 출하 검사 제외만 → 출하 검사 몫  30만원을 뺀다 → 고른 작업 + 320만원
+ *   · 인수 + 출하      → 130만원을 뺀다 → 고른 작업 + 220만원
+ *                        (= 갈라지기 전 「조사 13h 제외」와 **같은 금액**)
+ *   · 통전작업 제외만  → 통전 몫 140만원을 뺀다 → 고른 작업 + 210만원
+ *   · 서류작업 제외만  → 서류 몫  80만원을 뺀다 → 고른 작업 + 270만원
+ *   · T/C 의 통전·서류 → 시간이 NULL 이라 **뺄 금액을 몰라 못 뺀다**
  *
  * 🔴 이 묶음이 지키는 것은 금액 하나가 아니라 **"못 뺐으면 못 뺐다고 말한다"** 이다.
- * 조용히 0 을 빼면 합계는 350만원인데 사람은 210만원이 나온 줄 안다.
+ * 조용히 0 을 빼면 합계는 350만원인데 사람은 뺀 줄 안다.
  * ============================================================================
  */
-describe("세 가지 제외", () => {
-  /** 서류 공수시간까지 정해진 장비 — 셋을 함께 켜는 갈래를 보려면 필요하다. */
-  const ALL_THREE: BaseLaborHours = { ...GENERATOR, documentHours: 5 };
-
-  test("🔴 실제 값 — 조사작업 제외만: 350만 − 조사 몫 210만 → 고른 작업 + 140만원", () => {
+describe("네 가지 제외", () => {
+  test("🔴 실제 값 — 조사작업 제외만: 350만 − 인수 검사 몫 100만 → 고른 작업 + 250만원", () => {
     assert.deepEqual(sumQuoteLaborCost([task()], GENERATOR, { investigation: true }), {
-      total: 3800000,
-      tasksTotal: 2400000,
-      baseCost: 3500000,
+      total: 4_900_000,
+      tasksTotal: 2_400_000,
+      baseCost: 3_500_000,
       unknown: [],
-      investigationDeduction: 2100000,
+      investigationDeduction: 1_000_000,
       investigationNotice: null,
     });
+  });
+
+  test("🔴 실제 값 — 출하 검사 제외만: 350만 − 출하 검사 몫 30만 → 고른 작업 + 320만원", () => {
+    // 🔴 넷째 몫이 **제 키로** 돌아온다. 키가 없으면 화면이 "왜 금액이 그대로인지"를
+    // 말할 자리를 잃는다(QuoteEditForm 의 outgoingInspectionNotice 안내).
+    assert.deepEqual(sumQuoteLaborCost([task()], GENERATOR, { outgoingInspection: true }), {
+      total: 5_600_000,
+      tasksTotal: 2_400_000,
+      baseCost: 3_500_000,
+      unknown: [],
+      outgoingInspectionDeduction: 300_000,
+      outgoingInspectionNotice: null,
+    });
+  });
+
+  test("🔴 **합 보존** — 인수 제외 + 출하 제외 = 갈라지기 전 「조사 13h 제외」와 같은 130만원", () => {
+    // 🔴 이 조각이 지켜야 하는 한 가지다. 갈라내기 전에는 조사 한 칸(13h)을 통째로
+    // 뺐고, 지금은 두 칸(10h + 3h)을 따로 뺀다 — **뺀 총액이 같아야** 이미 보낸
+    // 견적서의 금액이 바뀌지 않는다.
+    const split = sumQuoteLaborCost([task()], GENERATOR, {
+      investigation: true,
+      outgoingInspection: true,
+    });
+    assert.equal(
+      (split.investigationDeduction ?? 0) + (split.outgoingInspectionDeduction ?? 0),
+      1_300_000,
+      "인수 100만 + 출하 30만 = 갈라지기 전 조사 13h 의 130만원"
+    );
+    // 합계로도 확인한다 — 갈라지기 전 모양(조사 13h 한 칸)으로 셈한 값과 **같다**.
+    const beforeSplit = sumQuoteLaborCost(
+      [task()],
+      { ...GENERATOR, investigationHours: 13, outgoingInspectionHours: null },
+      { investigation: true }
+    );
+    assert.equal(beforeSplit.baseCost, 3_500_000, "갈라지기 전에도 기본 작업비는 350만원이었다");
+    assert.equal(split.total, beforeSplit.total, "🔴 청구 금액이 한 푼도 달라지면 안 된다");
+    assert.equal(split.total, 4_600_000, "240만 + (350만 − 130만)");
   });
 
   test("🔴 실제 값 — 통전작업 제외만: 350만 − 통전 몫 140만 → 고른 작업 + 210만원", () => {
@@ -230,48 +322,51 @@ describe("세 가지 제외", () => {
     });
   });
 
-  test("🔴 서류작업 제외만 — 서류 5시간이면 50만원이 빠진다", () => {
-    const result = sumQuoteLaborCost([], ALL_THREE, { document: true });
-    assert.equal(result.baseCost, 4000000, "(21+14+5)×10만");
-    assert.equal(result.documentDeduction, 500000);
+  test("🔴 서류작업 제외만 — 서류 8시간이면 80만원이 빠진다", () => {
+    const result = sumQuoteLaborCost([], GENERATOR, { document: true });
+    assert.equal(result.baseCost, 3_500_000, "(10+3+14+8)×10만");
+    assert.equal(result.documentDeduction, 800_000);
     assert.equal(result.documentNotice, null, "그대로 뺐으면 할 말이 없다");
-    assert.equal(result.total, 3500000);
+    assert.equal(result.total, 2_700_000);
   });
 
-  test("🔴 조사 + 통전 — 두 몫을 다 빼면 고른 작업만 남는다", () => {
+  test("🔴 조사 + 통전 — 두 몫을 빼면 출하·서류 몫 110만원만 남는다", () => {
     assert.deepEqual(sumQuoteLaborCost([task()], GENERATOR, { investigation: true, powerTest: true }), {
-      total: 2400000,
-      tasksTotal: 2400000,
-      baseCost: 3500000,
+      total: 3_500_000,
+      tasksTotal: 2_400_000,
+      baseCost: 3_500_000,
       unknown: [],
-      investigationDeduction: 2100000,
+      investigationDeduction: 1_000_000,
       investigationNotice: null,
-      powerTestDeduction: 1400000,
+      powerTestDeduction: 1_400_000,
       powerTestNotice: null,
     });
   });
 
-  test("🔴 셋 다 — 기본 작업비가 남김없이 빠져 고른 작업만 남는다", () => {
-    const result = sumQuoteLaborCost([task()], ALL_THREE, {
+  test("🔴 넷 다 — 기본 작업비가 남김없이 빠져 고른 작업만 남는다", () => {
+    const result = sumQuoteLaborCost([task()], GENERATOR, {
       investigation: true,
+      outgoingInspection: true,
       powerTest: true,
       document: true,
     });
-    assert.equal(result.baseCost, 4000000);
-    assert.equal(result.investigationDeduction, 2100000);
-    assert.equal(result.powerTestDeduction, 1400000);
-    assert.equal(result.documentDeduction, 500000);
-    assert.equal(result.total, 2400000, "고른 작업만");
+    assert.equal(result.baseCost, 3_500_000);
+    assert.equal(result.investigationDeduction, 1_000_000);
+    assert.equal(result.outgoingInspectionDeduction, 300_000);
+    assert.equal(result.powerTestDeduction, 1_400_000);
+    assert.equal(result.documentDeduction, 800_000);
+    assert.equal(result.total, 2_400_000, "고른 작업만");
   });
 
-  test("🔴 세 몫의 합이 곧 기본 작업비다 — 따로따로 뺀 금액을 더하면 400만원", () => {
+  test("🔴 네 몫의 합이 곧 기본 작업비다 — 따로따로 뺀 금액을 더하면 350만원", () => {
     const one = (exclusions: Parameters<typeof sumQuoteLaborCost>[2]) =>
-      sumQuoteLaborCost([], ALL_THREE, exclusions);
+      sumQuoteLaborCost([], GENERATOR, exclusions);
     const sum =
       (one({ investigation: true }).investigationDeduction ?? 0) +
+      (one({ outgoingInspection: true }).outgoingInspectionDeduction ?? 0) +
       (one({ powerTest: true }).powerTestDeduction ?? 0) +
       (one({ document: true }).documentDeduction ?? 0);
-    assert.equal(sum, 4000000);
+    assert.equal(sum, 3_500_000);
   });
 
   test("고른 작업은 차감에 걸리지 않는다 — 뺀 몫은 기본 작업비에서만 나간다", () => {
@@ -280,9 +375,10 @@ describe("세 가지 제외", () => {
     assert.equal(result.total, 4500000, "(350만 − 140만) + 240만");
   });
 
-  test("🔴 셋 다 켜고 작업을 하나도 안 고르면 0원 — 음수가 아니다", () => {
-    const result = sumQuoteLaborCost([], ALL_THREE, {
+  test("🔴 넷 다 켜고 작업을 하나도 안 고르면 0원 — 음수가 아니다", () => {
+    const result = sumQuoteLaborCost([], GENERATOR, {
       investigation: true,
+      outgoingInspection: true,
       powerTest: true,
       document: true,
     });
@@ -290,43 +386,64 @@ describe("세 가지 제외", () => {
   });
 
   test("체크를 켜지 않으면 시간이 있어도 빼지 않는다 — 사람의 결정이다", () => {
-    const result = sumQuoteLaborCost([], GENERATOR, { investigation: false, powerTest: false });
+    const result = sumQuoteLaborCost([], GENERATOR, {
+      investigation: false,
+      outgoingInspection: false,
+      powerTest: false,
+    });
     assert.equal(result.total, 3500000);
     assert.equal(result.powerTestDeduction, undefined, "부탁하지 않았으니 키도 없다");
     assert.equal(result.investigationDeduction, undefined);
+    assert.equal(result.outgoingInspectionDeduction, undefined);
   });
 
   describe("🔴 못 빼면 빼지 않고 까닭을 돌려준다", () => {
-    test("🔴 서류 — 지금 세 장비 모두 서류 시간이 NULL 이라 이 경로가 실제로 쓰인다", () => {
-      const result = sumQuoteLaborCost([task({ hours: 2 })], GENERATOR, { document: true });
+    test("🔴 서류 — T/C 는 서류 시간이 NULL 이라 이 경로가 실제로 쓰인다", () => {
+      // 🔴 예전에는 제너레이터로 이 길을 봤다 — 「세 장비 모두 서류가 NULL」이라는
+      // 전제였기 때문이다. 2026-12-10 실측에서 제너레이터·매쳐는 8시간이었다.
+      const result = sumQuoteLaborCost([task({ hours: 2 })], TOTAL_CONTROLLER, { document: true });
       assert.equal(result.documentDeduction, null, "0 을 빼지 않는다");
       assert.equal(result.documentNotice, "NO_HOURS");
-      assert.equal(result.total, 3700000, "합계는 뺀 적 없는 값 그대로다 — 350만 + 20만");
+      assert.equal(result.total, 1_500_000, "합계는 뺀 적 없는 값 그대로다 — 130만 + 20만");
     });
 
     test("🔴 통전 — T/C 는 통전 공수시간을 정하지 않았다", () => {
-      // 조용히 0 을 빼면 합계는 220만원 그대로인데 사람은 뺀 줄 안다.
+      // 조용히 0 을 빼면 합계는 130만원 그대로인데 사람은 뺀 줄 안다.
       const result = sumQuoteLaborCost([], TOTAL_CONTROLLER, { powerTest: true });
       assert.equal(result.powerTestDeduction, null, "0 을 빼지 않는다");
       assert.equal(result.powerTestNotice, "NO_HOURS");
-      assert.equal(result.total, 2200000, "합계는 뺀 적 없는 값 그대로다");
+      assert.equal(result.total, 1_300_000, "합계는 뺀 적 없는 값 그대로다");
     });
 
-    test("🔴 조사 — 조사 공수시간을 정하지 않은 장비", () => {
+    test("🔴 인수 검사 — 인수 검사 공수시간을 정하지 않은 장비", () => {
       const result = sumQuoteLaborCost([], { ...GENERATOR, investigationHours: null }, { investigation: true });
       assert.equal(result.investigationDeduction, null);
       assert.equal(result.investigationNotice, "NO_HOURS");
-      assert.equal(result.total, 1400000, "통전 몫 140만원은 그대로 남는다");
+      assert.equal(result.total, 2_500_000, "출하 3 + 통전 14 + 서류 8 몫은 그대로 남는다");
+    });
+
+    test("🔴 출하 검사 — 출하 검사 공수시간을 정하지 않은 장비", () => {
+      const result = sumQuoteLaborCost(
+        [],
+        { ...GENERATOR, outgoingInspectionHours: null },
+        { outgoingInspection: true }
+      );
+      assert.equal(result.outgoingInspectionDeduction, null, "0 을 빼지 않는다");
+      assert.equal(result.outgoingInspectionNotice, "NO_HOURS");
+      assert.equal(result.total, 3_200_000, "인수 10 + 통전 14 + 서류 8 몫은 그대로 남는다");
     });
 
     test("🔴 한 갈래를 못 빼도 다른 갈래는 그대로 뺀다 — 서로를 보지 않는다", () => {
-      const result = sumQuoteLaborCost([], GENERATOR, {
+      const result = sumQuoteLaborCost([], { ...GENERATOR, documentHours: null }, {
         investigation: true,
+        outgoingInspection: true,
         powerTest: true,
         document: true,
       });
-      assert.equal(result.investigationDeduction, 2100000, "조사는 뺐다");
-      assert.equal(result.powerTestDeduction, 1400000, "통전도 뺐다");
+      assert.equal(result.baseCost, 2_700_000, "서류를 뺀 세 몫의 합");
+      assert.equal(result.investigationDeduction, 1_000_000, "인수 검사는 뺐다");
+      assert.equal(result.outgoingInspectionDeduction, 300_000, "출하 검사도 뺐다");
+      assert.equal(result.powerTestDeduction, 1_400_000, "통전도 뺐다");
       assert.equal(result.documentDeduction, null, "서류만 못 뺐다");
       assert.equal(result.documentNotice, "NO_HOURS");
       assert.equal(result.total, 0);
@@ -335,67 +452,99 @@ describe("세 가지 제외", () => {
     test("🔴 장비 종류를 안 골랐으면(base 가 null) 어느 몫도 셀 수 없다", () => {
       const result = sumQuoteLaborCost([task({ hours: 8 })], null, {
         investigation: true,
+        outgoingInspection: true,
         powerTest: true,
         document: true,
       });
       assert.equal(result.baseCost, null, "null 을 0 으로 접지 않는다");
-      for (const notice of [result.investigationNotice, result.powerTestNotice, result.documentNotice]) {
+      for (const notice of [
+        result.investigationNotice,
+        result.outgoingInspectionNotice,
+        result.powerTestNotice,
+        result.documentNotice,
+      ]) {
         assert.equal(notice, "NO_HOURS");
       }
       assert.equal(result.total, 800000, "고른 작업의 합만");
     });
 
-    test("시간당 작업비를 숫자로 읽을 수 없으면 셋 다 못 뺀다", () => {
+    test("시간당 작업비를 숫자로 읽을 수 없으면 넷 다 못 뺀다", () => {
       for (const hourlyRate of ["abc", ""]) {
         const result = sumQuoteLaborCost([], { ...GENERATOR, hourlyRate }, {
           investigation: true,
+          outgoingInspection: true,
           powerTest: true,
           document: true,
         });
-        assert.equal(result.investigationDeduction, null, `"${hourlyRate}" 로 조사 몫을 뺐다`);
+        assert.equal(result.investigationDeduction, null, `"${hourlyRate}" 로 인수 검사 몫을 뺐다`);
         assert.equal(result.investigationNotice, "UNKNOWN_HOURLY_RATE");
+        assert.equal(result.outgoingInspectionDeduction, null, `"${hourlyRate}" 로 출하 검사 몫을 뺐다`);
+        assert.equal(result.outgoingInspectionNotice, "UNKNOWN_HOURLY_RATE");
         assert.equal(result.powerTestNotice, "UNKNOWN_HOURLY_RATE");
-        // 서류는 시간부터 모른다 — 단가를 보기 전에 답이 난다.
-        assert.equal(result.documentNotice, "NO_HOURS");
+        assert.equal(result.documentNotice, "UNKNOWN_HOURLY_RATE");
         assert.equal(result.total, 0, "기본 작업비도 셀 수 없으니 더한 것이 없다");
       }
+      // 🔴 시간부터 모르는 갈래는 **단가를 보기 전에** 답이 난다 — 두 까닭을 가르는
+      // 자리라 따로 재 둔다(T/C 의 통전·서류가 그렇다).
+      const tc = sumQuoteLaborCost([], { ...TOTAL_CONTROLLER, hourlyRate: "abc" }, {
+        powerTest: true,
+        document: true,
+      });
+      assert.equal(tc.powerTestNotice, "NO_HOURS");
+      assert.equal(tc.documentNotice, "NO_HOURS");
     });
   });
 
   test("🔴 어떤 값이 와도 합계는 고른 작업의 합 이상, 고른 작업 + 기본 작업비 이하다 — 음수 없음", () => {
     const taskSets: SelectedRepairTask[][] = [[], [task()], [task({ hours: 2 }), task({ taskName: "FAN", hours: 1 })]];
     const flags = [true, false];
-    for (const investigationHours of [21, 0, null]) {
-      for (const powerTestHours of [14, 0, null]) {
-        for (const documentHours of [5, 0, null]) {
-          for (const hourlyRate of ["100000", "abc"]) {
-            const base: BaseLaborHours = { hourlyRate, investigationHours, powerTestHours, documentHours };
-            for (const investigation of flags) {
-              for (const powerTest of flags) {
-                for (const documentOff of flags) {
-                  for (const tasks of taskSets) {
-                    const result = sumQuoteLaborCost(tasks, base, {
-                      investigation,
-                      powerTest,
-                      document: documentOff,
-                    });
-                    const label = `${JSON.stringify(base)} · 제외 ${investigation}/${powerTest}/${documentOff} · 작업 ${tasks.length}줄`;
-                    assert.ok(result.total >= result.tasksTotal, label);
-                    assert.ok(result.total <= result.tasksTotal + (result.baseCost ?? 0), label);
-                    // 켰으니 키가 있다 — 없으면 화면이 까닭을 못 말한다.
-                    if (investigation) assert.ok(result.investigationDeduction !== undefined, label);
-                    if (powerTest) assert.ok(result.powerTestDeduction !== undefined, label);
-                    if (documentOff) assert.ok(result.documentDeduction !== undefined, label);
-                    // 셋 다 켜고 셋 다 뺐으면 기본 작업비는 남김없이 빠진다.
-                    if (
-                      investigation &&
-                      powerTest &&
-                      documentOff &&
-                      result.investigationDeduction != null &&
-                      result.powerTestDeduction != null &&
-                      result.documentDeduction != null
-                    ) {
-                      assert.equal(result.total, result.tasksTotal, label);
+    for (const investigationHours of [10, 0, null]) {
+      for (const outgoingInspectionHours of [3, 0, null]) {
+        for (const powerTestHours of [14, 0, null]) {
+          for (const documentHours of [8, 0, null]) {
+            for (const hourlyRate of ["100000", "abc"]) {
+              const base: BaseLaborHours = {
+                hourlyRate,
+                investigationHours,
+                outgoingInspectionHours,
+                powerTestHours,
+                documentHours,
+              };
+              for (const investigation of flags) {
+                for (const outgoingInspection of flags) {
+                  for (const powerTest of flags) {
+                    for (const documentOff of flags) {
+                      for (const tasks of taskSets) {
+                        const result = sumQuoteLaborCost(tasks, base, {
+                          investigation,
+                          outgoingInspection,
+                          powerTest,
+                          document: documentOff,
+                        });
+                        const label = `${JSON.stringify(base)} · 제외 ${investigation}/${outgoingInspection}/${powerTest}/${documentOff} · 작업 ${tasks.length}줄`;
+                        assert.ok(result.total >= result.tasksTotal, label);
+                        assert.ok(result.total <= result.tasksTotal + (result.baseCost ?? 0), label);
+                        // 켰으니 키가 있다 — 없으면 화면이 까닭을 못 말한다.
+                        if (investigation) assert.ok(result.investigationDeduction !== undefined, label);
+                        if (outgoingInspection) {
+                          assert.ok(result.outgoingInspectionDeduction !== undefined, label);
+                        }
+                        if (powerTest) assert.ok(result.powerTestDeduction !== undefined, label);
+                        if (documentOff) assert.ok(result.documentDeduction !== undefined, label);
+                        // 넷 다 켜고 넷 다 뺐으면 기본 작업비는 남김없이 빠진다.
+                        if (
+                          investigation &&
+                          outgoingInspection &&
+                          powerTest &&
+                          documentOff &&
+                          result.investigationDeduction != null &&
+                          result.outgoingInspectionDeduction != null &&
+                          result.powerTestDeduction != null &&
+                          result.documentDeduction != null
+                        ) {
+                          assert.equal(result.total, result.tasksTotal, label);
+                        }
+                      }
                     }
                   }
                 }
@@ -413,15 +562,19 @@ describe("세 가지 제외", () => {
       GENERATOR,
       { investigation: true }
     );
-    assert.equal(result.total, 200000 + 1400000);
+    assert.equal(result.total, 200_000 + 2_500_000, "정상 2h + (350만 − 인수 검사 몫 100만)");
     assert.deepEqual(result.unknown, ["망가진 단가"]);
   });
 
-  test("🔴 세 몫을 셈하는 곳은 한 곳이다 — 갈래마다 같은 셈을 따로 적지 않는다", () => {
+  test("🔴 네 몫을 셈하는 곳은 한 곳이다 — 갈래마다 같은 셈을 따로 적지 않는다", () => {
     const source = readFileSync(new URL("./quote-labor-cost.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
     const count = (text: string) => source.split(text).length - 1;
     assert.equal(count("function resolveShare("), 1);
-    assert.equal(count("resolveShare("), 4, "정의 하나 + 조사 · 통전 · 서류 셋이 불러야 한다");
+    assert.equal(
+      count("resolveShare("),
+      5,
+      "정의 하나 + 인수 검사 · 출하 검사 · 통전 · 서류 넷이 불러야 한다"
+    );
   });
 
   test("🔴 조사 몫이 「나머지」이던 시절의 알림 종류는 값으로 남아 있지 않다", () => {
@@ -446,11 +599,18 @@ describe("세 가지 제외", () => {
       const before = sumQuoteLaborCost(tasks, base);
       const label = `기본 ${JSON.stringify(base)}`;
       assert.deepEqual(sumQuoteLaborCost(tasks, base, undefined), before, label);
-      const off = sumQuoteLaborCost(tasks, base, { investigation: false, powerTest: false, document: false });
+      const off = sumQuoteLaborCost(tasks, base, {
+        investigation: false,
+        outgoingInspection: false,
+        powerTest: false,
+        document: false,
+      });
       assert.deepEqual(off, before, label);
       for (const key of [
         "investigationDeduction",
         "investigationNotice",
+        "outgoingInspectionDeduction",
+        "outgoingInspectionNotice",
         "powerTestDeduction",
         "powerTestNotice",
         "documentDeduction",

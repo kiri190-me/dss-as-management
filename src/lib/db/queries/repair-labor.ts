@@ -19,10 +19,11 @@ import type { WorkflowKind } from "@/lib/domain/workflow-kind";
  * 있어야 사람이 거기 채워 넣을 수 있다 — 없는 것을 안 보여 주면 "어디에 넣지"가
  * 된다.
  *
- * ── 🔴 `power_test_tasks` 는 이제 세 갈래를 담는다 ──────────────────────
- * 표 이름은 통전으로 시작했지만 2026-09-16 부터 조사 · 통전 · 서류가 한 표에
- * 산다(schema/repair-labor.ts). **그래서 읽을 때 반드시 scope 로 갈라야 한다** —
- * 안 가르면 통전 탭에 조사·서류 건명이 섞여 나온다.
+ * ── 🔴 `power_test_tasks` 는 이제 네 갈래를 담는다 ──────────────────────
+ * 표 이름은 통전으로 시작했지만 2026-09-16 부터 조사 · 통전 · 서류가 한 표에 살고,
+ * 2026-12-10 에 「조사」가 **인수 검사 · 출하 검사**로 갈라져 넷이 되었다
+ * (schema/repair-labor.ts). **그래서 읽을 때 반드시 scope 로 갈라야 한다** —
+ * 안 가르면 통전 탭에 다른 갈래의 건명이 섞여 나온다.
  * ============================================================================
  */
 
@@ -39,7 +40,7 @@ export type RepairTaskRow = {
 };
 
 /**
- * 조사 · 통전 · 서류 목록의 한 줄. **공수시간이 없다** — 갈래의 금액은 목록이 아니라
+ * 인수 검사 · 출하 검사 · 통전 · 서류 목록의 한 줄. **공수시간이 없다** — 갈래의 금액은 목록이 아니라
  * 그 갈래의 공수시간 하나가 정한다(schema/repair-labor.ts 의 그 표 머리말).
  */
 export type LaborScopeTaskRow = {
@@ -62,28 +63,37 @@ export type RepairLaborKindRow = {
    */
   baseCost: string | null;
   /**
-   * 조사작업 공수시간. **null 이면 정하지 않은 것**이다.
+   * **인수 검사** 공수시간. **null 이면 정하지 않은 것**이다.
+   * 🔴 칸 이름은 `investigation*` 인데 사람이 보는 글자는 「인수 검사」다
+   * (validation/repair-task-input.ts 의 REPAIR_LABOR_SCOPES).
    * 예전에는 칸이 아니라 「기본 작업비 − 통전 몫」이라는 나머지였다 —
    * schema/repair-labor.ts 의 그 항목.
    */
   investigationHours: number | null;
   /**
+   * **출하 검사** 공수시간(2026-12-10). **null 이면 정하지 않은 것**이다 —
+   * 인수 검사·통전과 같은 잣대(`> 0`)다. 기본 작업비를 이루는 네 몫 중 하나다.
+   */
+  outgoingInspectionHours: number | null;
+  /**
    * 통전작업 공수시간. **null 이면 정하지 않은 것**이다(T/C 는 아직 모른다).
-   * 기본 작업비를 이루는 세 몫 중 하나다 — schema/repair-labor.ts 의 그 항목.
+   * 기본 작업비를 이루는 네 몫 중 하나다 — schema/repair-labor.ts 의 그 항목.
    */
   powerTestHours: number | null;
   /**
    * 서류작업 공수시간. **null 이면 정하지 않은 것**이고 `0` 은 「서류작업이 없는
-   * 장비」라는 실제 값이다(셋 중 여기만 0 을 받는다 — schema/repair-labor.ts).
-   * 지금 세 장비 모두 null 이다.
+   * 장비」라는 실제 값이다(넷 중 여기만 0 을 받는다 — schema/repair-labor.ts).
+   * 🔴 **T/C 만 null 이다**(2026-12-10 개발 DB 실측: 제너레이터 8 · 매쳐 8 ·
+   * T/C NULL). 「세 장비 모두 null」이라고 적혀 있던 주석이 사실과 반대였다.
    */
   documentHours: number | null;
   tasks: RepairTaskRow[];
   /**
-   * 갈래별 작업 건명 목록. **세 갈래가 언제나 다 있다** — 하나도 없는 갈래는
+   * 갈래별 작업 건명 목록. **네 갈래가 언제나 다 있다** — 하나도 없는 갈래는
    * **빈 배열**이고(`null` 이 아니다), 그건 "정하지 않음"이 아니라 그냥 빈 목록이다.
+   * 2026-12-10 에 생긴 출하 검사 목록이 실제로 빈 채로 시작했다.
    *
-   * 🔴 화면의 저장이 이 세 목록을 **한 벌로 함께 보낸다.** 한 갈래를 빠뜨리면 그
+   * 🔴 화면의 저장이 이 네 목록을 **한 벌로 함께 보낸다.** 한 갈래를 빠뜨리면 그
    * 목록이 통째로 소프트 삭제된다(mutations/repair-labor.ts 의 계약).
    */
   scopeTasks: Record<RepairLaborScope, LaborScopeTaskRow[]>;
@@ -97,7 +107,7 @@ export const REPAIR_LABOR_KINDS: readonly WorkflowKind[] = [
 ];
 
 /**
- * 장비 종류 셋 × (단가 설정 + 수리 작업 목록 + 갈래 목록 셋).
+ * 장비 종류 셋 × (단가 설정 + 수리 작업 목록 + 갈래 목록 넷).
  *
  * 질의 세 번으로 끝낸다 — 종류마다 읽으면 N+1 이고, 셋뿐이라 통째로 걷어 와
  * 메모리에서 가르는 편이 단순하다. 갈래도 같은 자리에서 가른다.
@@ -114,6 +124,7 @@ export async function listRepairLabor(): Promise<RepairLaborKindRow[]> {
         hourlyRate: repairLaborSettings.hourlyRate,
         baseCost: repairLaborSettings.baseCost,
         investigationHours: repairLaborSettings.investigationHours,
+        outgoingInspectionHours: repairLaborSettings.outgoingInspectionHours,
         powerTestHours: repairLaborSettings.powerTestHours,
         documentHours: repairLaborSettings.documentHours,
       })
@@ -134,7 +145,7 @@ export async function listRepairLabor(): Promise<RepairLaborKindRow[]> {
       .select({
         id: powerTestTasks.id,
         equipmentKind: powerTestTasks.equipmentKind,
-        // 🔴 갈래를 함께 읽는다 — 이 칸 없이 걷어 오면 세 목록이 한 덩어리로 섞인다.
+        // 🔴 갈래를 함께 읽는다 — 이 칸 없이 걷어 오면 네 목록이 한 덩어리로 섞인다.
         scope: powerTestTasks.scope,
         taskName: powerTestTasks.taskName,
         displayOrder: powerTestTasks.displayOrder,
@@ -146,7 +157,7 @@ export async function listRepairLabor(): Promise<RepairLaborKindRow[]> {
 
   return REPAIR_LABOR_KINDS.map((kind) => {
     const setting = settings.find((row) => row.equipmentKind === kind);
-    // 갈래 셋을 **언제나 셋 다** 만든다. 줄이 하나도 없는 갈래도 빈 배열로 자리가
+    // 갈래 넷을 **언제나 넷 다** 만든다. 줄이 하나도 없는 갈래도 빈 배열로 자리가
     // 있어야 화면에 탭이 서고, 저장이 그 갈래를 빠뜨리지 않는다.
     const scopeTasks = Object.fromEntries(
       REPAIR_LABOR_SCOPES.map((scope) => [
@@ -164,10 +175,11 @@ export async function listRepairLabor(): Promise<RepairLaborKindRow[]> {
       // 채워야 한다는 것이 드러나는 편이 낫다. 화면이 그 상태를 알린다.
       hourlyRate: setting?.hourlyRate ?? "0",
       baseCost: setting?.baseCost ?? null,
-      // 설정 줄이 없으면 세 공수시간도 **정하지 않은 것**이다. 0 으로 두면
+      // 설정 줄이 없으면 네 공수시간도 **정하지 않은 것**이다. 0 으로 두면
       // "그 작업이 0시간"이라는 실제 값처럼 보이고(서류는 실제로 그 값이 있다),
       // 기본 작업비가 0원으로 셈된다 — 정하지 않은 것은 더하지도 빼지도 않는다.
       investigationHours: setting?.investigationHours ?? null,
+      outgoingInspectionHours: setting?.outgoingInspectionHours ?? null,
       powerTestHours: setting?.powerTestHours ?? null,
       documentHours: setting?.documentHours ?? null,
       tasks: tasks

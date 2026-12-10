@@ -29,24 +29,25 @@ import {
  * 사진의 표 순서가 그대로 뜻을 갖는다(OH 가 맨 아래인 데는 이유가 있다).
  * 저장하는 쪽이 1부터 다시 매긴다 — oh_part_templates 의 replaceItems 와 같다.
  *
- * ── 갈래 목록 셋도 같은 방식으로 나란히 저장한다 ────────────────────────
+ * ── 갈래 목록 넷도 같은 방식으로 나란히 저장한다 ────────────────────────
  * 표는 다르지만(power_test_tasks) 다루는 법은 똑같다: 목록 통째로 받아 빠진 줄은
  * 소프트 삭제하고, 남은 줄은 차례를 1부터 다시 매긴다. **같은 트랜잭션 안이다** —
  * 수리 목록은 저장됐는데 갈래 목록은 안 된 반쪽 상태를 만들지 않는다.
  * 이 목록들에는 **공수시간이 없다**(schema/repair-labor.ts 의 그 표 머리말).
  *
  * ── 🔴 갈래마다 따로 돈다 — 한 갈래의 저장이 옆 갈래를 지우지 않는다 ────
- * 2026-09-16 부터 그 표는 조사 · 통전 · 서류 셋을 한 표에 담는다. 그래서 아래
+ * 2026-09-16 부터 그 표는 조사 · 통전 · 서류를 한 표에 담고, 2026-12-10 에 「조사」가
+ * **인수 검사 · 출하 검사**로 갈라져 넷이 되었다. 그래서 아래
  * (1)(2)(3) 이 **언제나 `scope` 까지 걸고** 돈다. 안 걸면 (1)의 소프트 삭제가
- * 「이 장비에서 이번에 안 보낸 줄 전부」를 지워, 조사 탭에서 저장하는 순간 통전·서류
+ * 「이 장비에서 이번에 안 보낸 줄 전부」를 지워, 한 탭에서 저장하는 순간 나머지 갈래의
  * 목록이 통째로 사라진다. **이 파일에서 가장 크게 다칠 수 있는 자리다.**
  *
- * 부르는 쪽은 세 목록을 **언제나 셋 다** 싣는다 — 타입이
+ * 부르는 쪽은 네 목록을 **언제나 넷 다** 싣는다 — 타입이
  * `Record<RepairLaborScope, …>` 라 하나를 빠뜨릴 수 없다
  * (validation/repair-task-input.ts 의 scopeTasks).
  *
  * ── 🔴 기본 작업비(base_cost) 칸은 **건드리지 않는다** ──────────────────
- * 2026-09-16 부터 기본 작업비는 세 공수시간의 합 × 시간당 단가이고, 그 칸은 넘어오기
+ * 2026-09-16 부터 기본 작업비는 네 공수시간의 합 × 시간당 단가이고, 그 칸은 넘어오기
  * 전의 금액을 되짚을 근거로만 남는다(schema/repair-labor.ts 의 그 주석). 그래서 아래
  * upsert 의 `values` 에도 `set` 에도 그 칸이 없다 — **안 보냈다고 NULL 로 덮이면
  * 이미 나간 견적서가 왜 그 금액이었는지 물어볼 곳이 사라진다.**
@@ -130,7 +131,7 @@ const NAME_CONFLICT_MESSAGES: Record<string, (scope: RepairLaborScope | null) =>
   // 0100 에서 색인이 (장비, scope, 건명) 으로 넓어지며 이름이 바뀌었다. 🔴 옛 이름을
   // 그대로 두면 열쇠가 어긋나 겹침이 "건명이 겹칩니다" 대신 **진짜 장애**로 올라간다.
   //
-  // 🔴 **문구가 어느 갈래인지 말한다.** 색인 이름 하나로 세 목록을 다 막으므로, 예전처럼
+  // 🔴 **문구가 어느 갈래인지 말한다.** 색인 이름 하나로 네 목록을 다 막으므로, 예전처럼
   // '통전'으로 굳혀 두면 조사 탭에서 겹친 사람이 통전 목록을 뒤지게 된다. 색인 이름만으로는
   // 갈래를 알 수 없어, **그때 쓰고 있던 갈래**를 함께 받는다(saveRepairLabor 의 writingScope).
   power_test_tasks_kind_scope_name_not_deleted_unique: (scope) =>
@@ -187,6 +188,7 @@ export async function saveRepairLabor(params: {
     equipmentKind,
     hourlyRate,
     investigationHours,
+    outgoingInspectionHours,
     powerTestHours,
     documentHours,
     tasks,
@@ -195,7 +197,7 @@ export async function saveRepairLabor(params: {
 
   /**
    * 🔴 색인 위반이 났을 때 **어느 갈래를 쓰고 있었는지**. 아래 catch 가 사람에게 할
-   * 말을 고를 때 쓴다(NAME_CONFLICT_MESSAGES 의 그 항목). 색인 이름 하나가 세 목록을
+   * 말을 고를 때 쓴다(NAME_CONFLICT_MESSAGES 의 그 항목). 색인 이름 하나가 네 목록을
    * 다 막으므로 이것 없이는 "통전"으로 굳은 말밖에 못 한다. 수리 작업 목록을 쓰는
    * 동안에는 null 이다.
    */
@@ -227,6 +229,7 @@ export async function saveRepairLabor(params: {
         equipmentKind,
         hourlyRate,
         investigationHours,
+        outgoingInspectionHours,
         powerTestHours,
         documentHours,
         updatedBy: params.actorUserId,
@@ -236,6 +239,7 @@ export async function saveRepairLabor(params: {
         set: {
           hourlyRate,
           investigationHours,
+          outgoingInspectionHours,
           powerTestHours,
           documentHours,
           updatedBy: params.actorUserId,
@@ -352,7 +356,7 @@ export async function saveRepairLabor(params: {
       });
     }
 
-    // ── 갈래 목록 셋 — 조사 · 통전 · 서류 ────────────────────────────────
+    // ── 갈래 목록 넷 — 인수 검사 · 출하 검사 · 통전 · 서류 ────────────────
     // 위 작업 목록과 **같은 차례**다((1)(2)(3)). 다른 점은 공수시간도 오버홀 표시도
     // 없다는 것과, 🔴 **모든 조건에 `scope` 가 함께 걸린다**는 것이다
     // (schema/repair-labor.ts 의 power_test_tasks 머리말 — 한 표가 셋을 담는다).
@@ -462,6 +466,7 @@ export async function saveRepairLabor(params: {
         // 그대로 싣는다 — 빼 버리면 감사만 보고는 "그때 그 칸이 비워졌나"를 알 수 없다.
         baseCost: previous.baseCost,
         investigationHours,
+        outgoingInspectionHours,
         powerTestHours,
         documentHours,
         taskCount: tasks.length,
@@ -475,6 +480,8 @@ export async function saveRepairLabor(params: {
         // 감당 못할 크기가 되지 않는다.
         investigationTaskCount: scopeTasks.INVESTIGATION.length,
         investigationTaskNames: scopeTasks.INVESTIGATION.map((task) => task.taskName),
+        outgoingInspectionTaskCount: scopeTasks.OUTGOING_INSPECTION.length,
+        outgoingInspectionTaskNames: scopeTasks.OUTGOING_INSPECTION.map((task) => task.taskName),
         powerTestTaskCount: scopeTasks.POWER_TEST.length,
         powerTestTaskNames: scopeTasks.POWER_TEST.map((task) => task.taskName),
         documentTaskCount: scopeTasks.DOCUMENT.length,
@@ -514,6 +521,7 @@ async function readKind(tx: Tx, equipmentKind: RepairLaborFields["equipmentKind"
       hourlyRate: repairLaborSettings.hourlyRate,
       baseCost: repairLaborSettings.baseCost,
       investigationHours: repairLaborSettings.investigationHours,
+      outgoingInspectionHours: repairLaborSettings.outgoingInspectionHours,
       powerTestHours: repairLaborSettings.powerTestHours,
       documentHours: repairLaborSettings.documentHours,
     })
@@ -532,7 +540,7 @@ async function readKind(tx: Tx, equipmentKind: RepairLaborFields["equipmentKind"
 
   // 바뀌기 전의 갈래 목록도 건명 그대로 남긴다 — newValue 와 짝이 맞아야
   // 감사 기록만 보고 "어느 줄의 문구가 어떻게 달라졌나"를 읽을 수 있다.
-  // 🔴 여기서도 scope 로 갈라 읽는다. 안 가르면 세 목록이 한 덩어리로 섞여 남아
+  // 🔴 여기서도 scope 로 갈라 읽는다. 안 가르면 네 목록이 한 덩어리로 섞여 남아
   // 나중에 "그때 통전 목록이 무엇이었나"에 답할 수 없다.
   const scopeRows = await tx
     .select({ scope: powerTestTasks.scope, taskName: powerTestTasks.taskName })
@@ -544,6 +552,7 @@ async function readKind(tx: Tx, equipmentKind: RepairLaborFields["equipmentKind"
   const namesOf = (scope: RepairLaborScope) =>
     scopeRows.filter((row) => row.scope === scope).map((row) => row.taskName);
   const investigationNames = namesOf("INVESTIGATION");
+  const outgoingInspectionNames = namesOf("OUTGOING_INSPECTION");
   const powerTestNames = namesOf("POWER_TEST");
   const documentNames = namesOf("DOCUMENT");
 
@@ -552,12 +561,15 @@ async function readKind(tx: Tx, equipmentKind: RepairLaborFields["equipmentKind"
     hourlyRate: setting?.hourlyRate ?? null,
     baseCost: setting?.baseCost ?? null,
     investigationHours: setting?.investigationHours ?? null,
+    outgoingInspectionHours: setting?.outgoingInspectionHours ?? null,
     powerTestHours: setting?.powerTestHours ?? null,
     documentHours: setting?.documentHours ?? null,
     taskCount: tasks.length,
     totalHours: tasks.reduce((sum, task) => sum + task.hours, 0),
     investigationTaskCount: investigationNames.length,
     investigationTaskNames: investigationNames,
+    outgoingInspectionTaskCount: outgoingInspectionNames.length,
+    outgoingInspectionTaskNames: outgoingInspectionNames,
     powerTestTaskCount: powerTestNames.length,
     powerTestTaskNames: powerTestNames,
     documentTaskCount: documentNames.length,

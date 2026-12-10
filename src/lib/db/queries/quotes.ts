@@ -505,6 +505,17 @@ export type QuoteEditData = {
    */
   investigationExcluded: boolean;
   /**
+   * 출하 검사를 빼고 청구한 장인가(2026-12-10 — schema/quotes.ts 의 그 항목).
+   *
+   * 수정 화면이 체크 상자로 켜고 끄며, 이 값으로 다시 편다(왕복). **뺀 금액을 담는 짝
+   * 칸은 없다** — 조사·서류와 같다(domain/quote-labor-cost.ts 머리말).
+   *
+   * 🔴 **문서는 이 칸을 읽지 않는다** — 견적서의 구역은 조사 · 수리 · 통전 셋뿐이라
+   * 출하 검사는 적히는 자리가 없다. 금액만 빠진다. 옛 견적서는 `false` 지만, 그 판의
+   * 마이그레이션이 `investigation_excluded = true` 인 장만 함께 켰다.
+   */
+  outgoingInspectionExcluded: boolean;
+  /**
    * 서류작업을 빼고 청구한 장인가(2026-09-16 — schema/quotes.ts 의 그 항목).
    *
    * 수정 화면이 체크 상자로 켜고 끄며, 이 값으로 다시 편다(왕복). **뺀 금액을 담는 짝
@@ -653,6 +664,7 @@ export async function getQuoteForEdit(id: string): Promise<QuoteEditData | null>
       powerTestExcluded: quotes.powerTestExcluded,
       laborPowerTestDeduction: quotes.laborPowerTestDeduction,
       investigationExcluded: quotes.investigationExcluded,
+      outgoingInspectionExcluded: quotes.outgoingInspectionExcluded,
       documentExcluded: quotes.documentExcluded,
       isExcelOnly: quotes.isExcelOnly,
       manualSupplyAmount: quotes.manualSupplyAmount,

@@ -236,6 +236,8 @@ function quoteFields(suffix: string): QuoteFields {
     laborEquipmentKind: null,
     laborBaseCost: null,
     investigationExcluded: false,
+    // 출하 검사 제외(2026-12-10). 기본은 "빼지 않음" — 옛 견적서와 같은 상태다.
+    outgoingInspectionExcluded: false,
     powerTestExcluded: false,
     laborPowerTestDeduction: null,
     documentExcluded: false,

@@ -222,22 +222,30 @@ describe("「조사작업 제외」 체크 상자 — 켜면 「1) 조사작업�
     );
   });
 
-  test("🔴 작업비 계산에 세 공수시간과 세 제외를 넘긴다 — 기본 작업비는 그 합이다", () => {
-    // 🔴 2026-09-16 — 기본 작업비 = (조사h + 통전h + 서류h) × 시간당 단가이고, 세 몫은
+  test("🔴 작업비 계산에 네 공수시간과 네 제외를 넘긴다 — 기본 작업비는 그 합이다", () => {
+    // 🔴 2026-09-16 — 기본 작업비 = 갈래 공수시간의 합 × 시간당 단가이고, 몫들은
     // 서로를 보지 않는다. 그래서 「통전 공수시간을 조사 몫 때문에 넘긴다」는 얽힘이 없다.
+    // 🔴 2026-12-10 — 「조사」가 **인수 검사 · 출하 검사**로 갈라져 넷이 되었다. 넷째를
+    // 안 넘기면 그 몫이 조용히 기본 작업비에서 빠진다(없는 것으로 셈된다).
     assert.ok(
       form.includes(
-        "activeLabor ? { hourlyRate: activeLabor.hourlyRate, investigationHours: activeLabor.investigationHours, powerTestHours: activeLabor.powerTestHours, documentHours: activeLabor.documentHours, } : null,"
+        "activeLabor ? { hourlyRate: activeLabor.hourlyRate, investigationHours: activeLabor.investigationHours, outgoingInspectionHours: activeLabor.outgoingInspectionHours, powerTestHours: activeLabor.powerTestHours, documentHours: activeLabor.documentHours, } : null,"
       ),
-      "세 공수시간 · 단가를 넘기는 모양이 달라졌다"
+      "네 공수시간 · 단가를 넘기는 모양이 달라졌다"
     );
     assert.ok(
       form.includes(
-        "activeLabor ? { investigation: investigationExcluded, powerTest: powerTestExcluded, document: documentExcluded, } : undefined ), [selectedTasks, activeLabor, powerTestExcluded, investigationExcluded, documentExcluded] );"
+        "activeLabor ? { investigation: investigationExcluded, outgoingInspection: outgoingInspectionExcluded, powerTest: powerTestExcluded, document: documentExcluded, } : undefined ), [ selectedTasks, activeLabor, powerTestExcluded, investigationExcluded, outgoingInspectionExcluded, documentExcluded, ] );"
       ),
-      "작업비 계산이 세 제외를 받지 않는다"
+      "작업비 계산이 네 제외를 받지 않거나, 의존 목록에서 한 갈래가 빠졌다"
     );
     assert.ok(form.includes("const investigationDeduction = laborSuggestion.investigationDeduction ?? null;"));
+    assert.ok(
+      form.includes(
+        "const outgoingInspectionDeduction = laborSuggestion.outgoingInspectionDeduction ?? null;"
+      ),
+      "출하 검사 몫을 꺼내지 않는다"
+    );
   });
 
   test("🔴 「서류작업 제외」도 상태다 — 저장된 결정으로 시작하고, 저장에 실린다(왕복)", () => {
@@ -275,6 +283,83 @@ describe("「조사작업 제외」 체크 상자 — 켜면 「1) 조사작업�
     assert.ok(!between.includes("<div") && !between.includes("</div>"), `체크 상자가 다른 칸에 있다: ${between}`);
   });
 
+  /**
+   * ──────────────────────────────────────────────────────────────────────
+   * 🔴 「출하 검사 제외」 (2026-12-10) — 서류작업 제외와 **같은 성격**
+   * ──────────────────────────────────────────────────────────────────────
+   * 「조사」 몫이 인수 검사 · 출하 검사로 갈라졌다. 출하 쪽은 **금액만** 빠지고
+   * 문서는 한 글자도 안 바뀐다 — 견적서 양식의 구역이 조사 · 수리 · 통전 셋뿐이기
+   * 때문이다. 여기서 못 박는 것은 그 「문서에 닿지 않는다」와, 체크 상자가 곁말로
+   * 그 사실을 말한다는 것이다.
+   */
+  test("🔴 「출하 검사 제외」도 상태다 — 저장된 결정으로 시작하고, 저장에 실린다(왕복)", () => {
+    assert.ok(
+      form.includes(
+        "const [outgoingInspectionExcluded, setOutgoingInspectionExcluded] = useState<boolean>( quote?.outgoingInspectionExcluded ?? false );"
+      ),
+      "출하 검사 제외가 상태가 아니다"
+    );
+    const collect = sliceBetween(form, "function collectFields(): QuoteComparableFields {", "async function handleSubmit(");
+    assert.ok(
+      collect.includes("outgoingInspectionExcluded: isCable ? false : outgoingInspectionExcluded,"),
+      "저장에 출하 검사 제외가 실리지 않거나, 케이블에서 비우지 않는다"
+    );
+    // 🔴 조사·서류와 같이 **뺀 금액을 보내지 않는다** — 담을 칸이 없다.
+    assert.ok(!collect.includes("laborOutgoingInspectionDeduction"), "출하용 차감 금액 칸이 생겼다");
+    // 상태를 바꾸는 곳은 체크 상자 하나다 — 출하에는 줄을 지워 저절로 켜질 칸이 없다.
+    assert.equal(
+      form.split("setOutgoingInspectionExcluded(").length - 1,
+      1,
+      "출하 검사 제외를 바꾸는 곳이 하나가 아니다"
+    );
+    // 🔴 「손댄 것으로 본다」 판정에도 들어가지 않는다 — 서류와 같은 까닭이다.
+    const touched = sliceBetween(form, "const [scopeTouched, setScopeTouched] = useState<", "const [isConflict,");
+    assert.ok(!touched.includes("outgoingInspectionExcluded"), "손댄 것으로 보는 판정이 출하 검사 제외를 본다");
+  });
+
+  test("🔴 체크 상자가 조사와 서류 사이에 같은 줄로 있다 — 곁말이 「금액만 빠진다」를 말한다", () => {
+    const outgoingBox = checkbox(
+      "outgoingInspectionExcluded",
+      "setOutgoingInspectionExcluded",
+      "출하 검사 제외"
+    ).replace(
+      "</label>",
+      '<span className="text-xs text-zinc-500 dark:text-zinc-400"> (견적서에는 출하 검사 항목이 없어 금액만 빠집니다) </span> </label>'
+    );
+    assert.equal(form.split(outgoingBox).length - 1, 1, "출하 검사 제외 체크 상자가 없거나 모양이 다르다");
+    const at = form.indexOf(investigationBox);
+    const next = form.indexOf(outgoingBox);
+    assert.ok(at < next, "출하 검사 제외가 조사작업 제외 뒤에 있지 않다");
+    // 통전 · 조사와 같은 줄(같은 flex 칸)이다.
+    const between = form.slice(at + investigationBox.length, next);
+    assert.ok(!between.includes("<div") && !between.includes("</div>"), `체크 상자가 다른 칸에 있다: ${between}`);
+  });
+
+  test("🔴 문서는 출하 검사 제외에 반응하지 않는다 — 미리보기에도 감춤 판정에도 없다", () => {
+    // 견적서의 구역은 조사 · 수리 · 통전 셋뿐이라 출하 검사는 적히는 자리가 없다
+    // (사용자 결정 2026-12-10). 넘기면 미리보기와 받아 본 문서가 갈라진다.
+    const preview = sliceBetween(form, "quote={{", "}} />");
+    assert.ok(!preview.includes("outgoingInspectionExcluded"), "미리보기에 출하 검사 제외를 넘긴다");
+    assert.ok(!sectionMap.includes("outgoingInspectionExcluded"), "작업 내역 칸이 출하 검사 제외를 본다");
+  });
+
+  test("🔴 내역이 뺀 출하 검사 몫과 못 뺀 까닭을 말한다 — 서류와 같은 모양이다", () => {
+    const breakdown = sliceBetween(form, '<p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300"> 기본 작업비{" "}', "</p>");
+    assert.ok(breakdown.includes("{outgoingInspectionDeduction !== null && ("), "뺀 출하 검사 몫을 그리지 않는다");
+    assert.ok(breakdown.includes("− 출하 검사 몫"), breakdown);
+    assert.ok(breakdown.includes("{formatAmount(outgoingInspectionDeduction)}"), breakdown);
+    assert.ok(breakdown.includes("(출하 검사 제외)"), breakdown);
+    // 🔴 못 뺀 까닭 둘 — 조사 · 통전 · 서류와 같은 모양이다.
+    const reasons: readonly (readonly [string, string])[] = [
+      ["NO_HOURS", "출하 검사 공수시간을 먼저 정해 주세요 — 정하기 전까지는 출하 검사 몫을 빼지 않습니다"],
+      ["UNKNOWN_HOURLY_RATE", "시간당 작업비를 읽지 못해 출하 검사 몫을 빼지 않았습니다"],
+    ];
+    for (const [notice, phrase] of reasons) {
+      const branch = sliceBetween(form, `{laborSuggestion.outgoingInspectionNotice === "${notice}" && (`, "</p>");
+      assert.ok(branch.includes(phrase), branch);
+    }
+  });
+
   test("🔴 문서는 서류작업 제외에 반응하지 않는다 — 미리보기에 넘기지 않는다", () => {
     // 견적서의 구역은 조사 · 수리 · 통전 셋뿐이라 서류작업은 적히는 자리가 없다
     // (사용자 결정 2026-09-16). 넘기면 미리보기와 받아 본 문서가 갈라진다.
@@ -284,7 +369,7 @@ describe("「조사작업 제외」 체크 상자 — 켜면 「1) 조사작업�
     assert.ok(!sectionMap.includes("documentExcluded"), "작업 내역 칸이 서류작업 제외를 본다");
   });
 
-  test("🔴 내역이 뺀 서류작업 몫과 못 뺀 까닭을 말한다 — 지금 세 장비 모두 서류 시간이 비어 있다", () => {
+  test("🔴 내역이 뺀 서류작업 몫과 못 뺀 까닭을 말한다 — T/C 만 서류 시간이 비어 있다", () => {
     assert.ok(form.includes("const documentDeduction = laborSuggestion.documentDeduction ?? null;"));
     const breakdown = sliceBetween(form, '<p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300"> 기본 작업비{" "}', "</p>");
     assert.ok(breakdown.includes("{documentDeduction !== null && ("), "뺀 서류 몫을 그리지 않는다");
@@ -302,10 +387,14 @@ describe("「조사작업 제외」 체크 상자 — 켜면 「1) 조사작업�
     }
   });
 
-  test("🔴 내역이 뺀 조사작업 몫과 까닭을 말한다 — 통전 차감 줄은 예전 그대로", () => {
+  test("🔴 내역이 뺀 인수 검사 몫과 까닭을 말한다 — 통전 차감 줄은 예전 그대로", () => {
     const breakdown = sliceBetween(form, '<p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300"> 기본 작업비{" "}', "</p>");
-    assert.ok(breakdown.includes("{investigationDeduction !== null && ("), "뺀 조사 몫을 그리지 않는다");
-    assert.ok(breakdown.includes("− 조사작업 몫"), breakdown);
+    assert.ok(breakdown.includes("{investigationDeduction !== null && ("), "뺀 인수 검사 몫을 그리지 않는다");
+    // 🔴 2026-12-10 — 글자가 「조사작업 몫」이 아니라 **「인수 검사 몫」**이다. 체크 상자
+    // 이름은 문서 구역 이름을 따라 「조사작업 제외」 그대로지만, 빠지는 금액은 인수 검사
+    // 몫 하나다(출하 검사는 옆 체크가 따로 뺀다).
+    assert.ok(breakdown.includes("− 인수 검사 몫"), breakdown);
+    assert.ok(!breakdown.includes("− 조사작업 몫"), "옛 글자가 남아 있으면 둘을 한 덩어리로 읽는다");
     assert.ok(breakdown.includes("{formatAmount(investigationDeduction)}"), breakdown);
     assert.ok(breakdown.includes("(조사작업 제외)"), breakdown);
     // 기본 작업비는 통째로 빠지지 않는다 — 지운 줄로 그리지 않고 예전 모양 그대로다.
@@ -320,8 +409,8 @@ describe("「조사작업 제외」 체크 상자 — 켜면 「1) 조사작업�
     );
     // 🔴 못 뺀 까닭 **둘**. 조사 몫이 제 공수시간으로 정해지므로 통전 쪽을 볼 일이 없다.
     const reasons: readonly (readonly [string, string])[] = [
-      ["NO_HOURS", "조사 공수시간을 먼저 정해 주세요 — 정하기 전까지는 조사작업 몫을 빼지 않습니다"],
-      ["UNKNOWN_HOURLY_RATE", "시간당 작업비를 읽지 못해 조사작업 몫을 빼지 않았습니다"],
+      ["NO_HOURS", "인수 검사 공수시간을 먼저 정해 주세요 — 정하기 전까지는 인수 검사 몫을 빼지 않습니다"],
+      ["UNKNOWN_HOURLY_RATE", "시간당 작업비를 읽지 못해 인수 검사 몫을 빼지 않았습니다"],
     ];
     for (const [notice, phrase] of reasons) {
       const branch = sliceBetween(form, `{laborSuggestion.investigationNotice === "${notice}" && (`, "</p>");
@@ -424,9 +513,17 @@ describe("감춘 칸", () => {
     const investigationNotice = sliceBetween(form, "const INVESTIGATION_EXCLUDED_NOTICE =", ";");
     assert.ok(investigationNotice.includes("조사작업 제외"), investigationNotice);
     assert.ok(investigationNotice.includes("견적서에 나가지 않"), investigationNotice);
+    // 🔴 2026-12-10 — 빠지는 금액은 **인수 검사 몫 하나**다. 「조사작업 몫」이라고 적어
+    // 두면 사람은 출하 검사까지 함께 빠진 줄 알고 금액을 다시 확인하지 않는다.
     assert.ok(
-      investigationNotice.includes("기본 작업비 중 조사작업 몫(조사 공수시간 × 시간당 작업비)이 빠집니다"),
+      investigationNotice.includes(
+        "기본 작업비 중 인수 검사 몫(인수 검사 공수시간 × 시간당 작업비)이 빠집니다"
+      ),
       investigationNotice
+    );
+    assert.ok(
+      investigationNotice.includes("출하 검사 몫은 「출하 검사 제외」로 따로 뺍니다"),
+      "출하 검사가 따로라는 것을 말하지 않는다"
     );
     assert.ok(!investigationNotice.includes("기본 작업비도"), "기본 작업비가 통째로 빠지는 것처럼 말한다");
     assert.ok(investigationNotice.includes("체크를 풀면 적어 둔 줄이 다시 보이고"), investigationNotice);

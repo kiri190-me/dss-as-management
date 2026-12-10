@@ -19,9 +19,10 @@
  * 지금 카탈로그의 단가로 다시 셈하면, 단가가 오른 뒤 옛 견적서를 열었을 때
  * 화면의 합계가 실제로 보낸 금액과 달라진다.
  *
- * ── 🔴 기본 작업비 = (조사h + 통전h + 서류h) × 시간당 단가 ───────────────
- * (2026-09-16 사용자 결정 — schema/repair-labor.ts 의 그 머리말.)
- * 사람이 기본 작업비를 손으로 적지 않는다. 세 공수시간을 적으면 금액이 따라
+ * ── 🔴 기본 작업비 = (인수h + 출하h + 통전h + 서류h) × 시간당 단가 ────────
+ * (2026-09-16 사용자 결정 — schema/repair-labor.ts 의 그 머리말. 2026-12-10 에
+ * 「조사」가 **인수 검사 · 출하 검사** 둘로 갈라져 셋이 넷이 되었다.)
+ * 사람이 기본 작업비를 손으로 적지 않는다. 네 공수시간을 적으면 금액이 따라
  * 나온다. `repair_labor_settings.base_cost` 칸은 **남아 있지만 이제 계산의 근거가
  * 아니다** — 넘어오기 전의 금액을 되짚을 자리로만 남는다(그 칸의 주석).
  *
@@ -30,43 +31,52 @@
  * 접으면 정하지 않았다는 사실이 사라지고 화면이 그것을 알릴 수 없다 — 이 저장소가
  * base_cost · power_test_hours 에서 지켜 온 규칙 그대로다.
  *
- * 🔴 **셋 다 NULL 이면 기본 작업비는 `null`** 이다. `0` 이 아니다. 예전에
+ * 🔴 **넷 다 NULL 이면 기본 작업비는 `null`** 이다. `0` 이 아니다. 예전에
  * base_cost 가 NULL 일 때 화면이 "정하지 않았습니다"라고 말하던 그 자리를 그대로
  * 잇는다.
  *
- * ── 세 가지 제외 — 조사 · 통전 · 서류 ───────────────────────────────────
- * 각 몫은 **자기 공수시간 × 시간당 단가**다. 세 셈은 **서로를 보지 않는다.**
- * 제너레이터(조사 21h · 통전 14h · 서류 NULL · 10만원, 기본 350만원)에서:
+ * ── 네 가지 제외 — 인수 검사 · 출하 검사 · 통전 · 서류 ───────────────────
+ * 각 몫은 **자기 공수시간 × 시간당 단가**다. 네 셈은 **서로를 보지 않는다.**
+ * 제너레이터(인수 10h · 출하 3h · 통전 14h · 서류 8h · 10만원, 기본 350만원)에서:
  *
- *   · 조사작업 제외만 — 조사 몫 210만원을 뺀다 → 고른 작업 + 140만원
- *   · 통전작업 제외만 — 통전 몫 140만원을 뺀다 → 고른 작업 + 210만원
- *   · 둘 다           — 두 몫을 다 뺀다       → 고른 작업만
- *   · 서류작업 제외   — 서류 시간이 NULL 이라 **뺄 금액을 몰라 못 뺀다**
+ *   · 조사작업 제외만   — 인수 검사 몫 100만원을 뺀다 → 고른 작업 + 250만원
+ *   · 출하 검사 제외만  — 출하 검사 몫  30만원을 뺀다 → 고른 작업 + 320만원
+ *   · 둘 다             — 130만원을 뺀다             → 고른 작업 + 220만원
+ *                         (= 갈라지기 전 「조사 13h」를 통째로 뺀 것과 같은 금액)
+ *   · 통전작업 제외만   — 통전 몫 140만원을 뺀다      → 고른 작업 + 210만원
+ *   · 서류작업 제외만   — 서류 몫  80만원을 뺀다      → 고른 작업 + 270만원
  *
  * 🔴 **뺄 수 없으면 조용히 0 을 빼지 않는다.** 그 갈래의 공수시간을 아직 정하지
- * 않았으면(지금 서류는 세 장비 모두, 통전은 T/C 가 그렇다) 0 을 빼는 대신 **왜 못
- * 뺐는지**를 함께 돌려주고 화면이 그것을 말한다. 조용히 0 을 빼면 합계는 350만원
- * 그대로인데 사람은 210만원이 나온 줄 안다.
+ * 않았으면(지금 T/C 의 통전·서류가 그렇다) 0 을 빼는 대신 **왜 못 뺐는지**를 함께
+ * 돌려주고 화면이 그것을 말한다. 조용히 0 을 빼면 합계는 220만원 그대로인데 사람은
+ * 뺀 줄 안다.
  *
  * ── 🔴 사라진 예외들 — 조사 몫이 더 이상 「나머지」가 아니다 ──────────────
  * 2026-09-04 ~ 2026-09-16 에는 조사 몫이 칸이 아니라 **「기본 작업비 − 통전 몫」이라는
  * 나머지**였다. 그래서 다음 세 가지가 이 파일에 있었고, 이제 **전부 없다**:
  *
  *  1. 조사 몫을 셈하려고 통전 몫을 먼저 구하던 얽힘(조사 쪽이 통전 인자를 받았다).
- *     → 이제 셋이 저마다 제 공수시간만 본다. 한 갈래를 고쳐도 다른 갈래가 흔들리지
- *       않고, 서류처럼 몫이 하나 더 생겨도 조사 몫이 그것을 말없이 삼키지 않는다.
+ *     → 이제 넷이 저마다 제 공수시간만 본다. 한 갈래를 고쳐도 다른 갈래가 흔들리지
+ *       않고, 서류·출하 검사처럼 몫이 하나 더 생겨도 인수 검사 몫이 그것을 말없이
+ *       삼키지 않는다. 🔴 2026-12-10 에 실제로 그 일이 있었고, **「나머지」로 돌아가지
+ *       않았기 때문에** 넷째 몫은 `resolveShare` 를 한 번 더 부르는 것으로 끝났다.
  *  2. `NO_BASE_COST`(기본 작업비를 모르면 조사 몫도 모른다).
  *     → 기본 작업비가 **몫들의 합**이므로, 제 공수시간과 단가를 아는 몫은 언제나
  *       뺄 수 있다. 그 둘을 모르면 아래 두 까닭이 이미 말한다.
  *  3. `CLAMPED_TO_ZERO`(뺄 몫이 기본 작업비보다 커서 0 에서 멈췄다).
  *     → 각 몫이 기본 작업비의 **부분**이라 합계를 넘을 수 없다. 공수시간은 DB 가
- *       `> 0`(조사·통전) · `>= 0`(서류)으로 막는다.
+ *       `> 0`(인수 검사·출하 검사·통전) · `>= 0`(서류)으로 막는다.
  *
  * ── 🔴 뺀 몫은 저장하지 않는다(통전만 빼고) ──────────────────────────────
- * 통전에는 `quotes.labor_power_test_deduction` 스냅숏이 있지만 조사·서류에는 담을
- * 칸이 없다. 나중에 설정(공수시간 · 시간당 단가)이 바뀌면 그 장에서 조사·서류 몫이
- * 얼마였는지 다시 셀 수 없다. 청구 금액은 사람이 적용한 `work_cost` 그대로 남고,
- * 뺀 사실은 `investigation_excluded` · `document_excluded` 가 말한다.
+ * 통전에는 `quotes.labor_power_test_deduction` 스냅숏이 있지만 인수 검사 · 출하 검사 ·
+ * 서류에는 담을 칸이 없다. 나중에 설정(공수시간 · 시간당 단가)이 바뀌면 그 장에서
+ * 그 몫들이 얼마였는지 다시 셀 수 없다. 청구 금액은 사람이 적용한 `work_cost` 그대로
+ * 남고, 뺀 사실은 `investigation_excluded` · `outgoing_inspection_excluded` ·
+ * `document_excluded` 가 말한다.
+ *
+ * ── 🔴 문서에 닿는 것은 「조사작업 제외」 하나뿐이다 ─────────────────────
+ * 견적서 양식의 구역은 `1) 조사 2) 수리 3) 통전` 셋뿐이다. 그래서 출하 검사 · 서류는
+ * **금액만** 빠지고 문서는 한 글자도 안 바뀐다(schema/quotes.ts 의 그 두 칸).
  * ============================================================================
  */
 
@@ -80,32 +90,39 @@ export type SelectedRepairTask = {
 };
 
 /**
- * 기본 작업비를 이루는 **세 몫의 공수시간**과 시간당 단가.
+ * 기본 작업비를 이루는 **네 몫의 공수시간**과 시간당 단가.
  *
- * 네 값 다 **그때 값**이다 — 화면이 이미 들고 있는 `RepairLaborKindRow` 에서
+ * 다섯 값 다 **그때 값**이다 — 화면이 이미 들고 있는 `RepairLaborKindRow` 에서
  * 그대로 온다(queries/repair-labor.ts). 이 함수가 설정 표를 다시 보지 않는다.
  *
- * 🔴 셋 다 **`null` 은 "아직 정하지 않았다"이고 0 이 아니다** — 합계에 들어가지
+ * 🔴 넷 다 **`null` 은 "아직 정하지 않았다"이고 0 이 아니다** — 합계에 들어가지
  * 않고, 그 갈래의 제외도 「뺄 금액을 몰라 못 뺐다」가 된다.
  */
 export type BaseLaborHours = {
   /** 그 장비의 시간당 작업비(원). numeric 이라 문자열로 오간다. */
   hourlyRate: string;
-  /** 조사작업 공수시간. */
+  /**
+   * **인수 검사** 공수시간. 🔴 칸 이름은 `investigation*` 인데 사람이 보는 글자는
+   * 「인수 검사」다(validation/repair-task-input.ts 의 REPAIR_LABOR_SCOPES).
+   */
   investigationHours: number | null;
+  /** **출하 검사** 공수시간(2026-12-10 에 인수 검사에서 갈라져 나온 넷째 몫). */
+  outgoingInspectionHours: number | null;
   /** 통전작업 공수시간. T/C 는 아직 모른다. */
   powerTestHours: number | null;
-  /** 서류작업 공수시간. 지금 세 장비 모두 NULL 이다. */
+  /** 서류작업 공수시간. 제너레이터·매쳐는 8시간이고 T/C 만 NULL 이다. */
   documentHours: number | null;
 };
 
 /**
- * 사람이 켠 세 가지 제외. **켠 갈래만 빠진다** — 주지 않거나 꺼 두면 그 갈래는
+ * 사람이 켠 네 가지 제외. **켠 갈래만 빠진다** — 주지 않거나 꺼 두면 그 갈래는
  * 결과에 키조차 만들지 않는다(아래 `QuoteLaborSuggestion` 의 그 항목).
  */
 export type LaborExclusions = {
-  /** 「조사작업 제외」 — 조사 몫을 뺀다. */
+  /** 「조사작업 제외」 — **인수 검사** 몫을 뺀다(문서에서는 「① 조사작업」도 빠진다). */
   investigation?: boolean;
+  /** 「출하 검사 제외」(2026-12-10) — 출하 검사 몫을 뺀다. **금액만** 빠진다. */
+  outgoingInspection?: boolean;
   /** 「통전작업 제외」 — 통전 몫을 뺀다. */
   powerTest?: boolean;
   /** 「서류작업 제외」 — 서류 몫을 뺀다. */
@@ -114,7 +131,7 @@ export type LaborExclusions = {
 
 /**
  * 제외를 켰는데 그 몫을 빼지 못한 까닭. 화면이 이것으로 문구를 고른다 — 이유 없이
- * 금액만 그대로면 사람은 뺀 줄 안다. **세 갈래가 같은 두 까닭을 쓴다** — 셋이 똑같은
+ * 금액만 그대로면 사람은 뺀 줄 안다. **네 갈래가 같은 두 까닭을 쓴다** — 넷이 똑같은
  * 모양의 셈(공수시간 × 단가)이라 못 하는 이유도 같다.
  *
  * · `NO_HOURS`            그 갈래의 공수시간을 아직 정하지 않았다. **0 을 빼지 않는다.**
@@ -128,22 +145,29 @@ export type QuoteLaborSuggestion = {
   /** 그중 고른 작업의 합만. 화면이 내역을 갈라 보여 줄 때 쓴다. */
   tasksTotal: number;
   /**
-   * 합계에 더해진 기본 작업비(원) = 정해진 몫들의 합. **셋 다 정하지 않았으면
+   * 합계에 더해진 기본 작업비(원) = 정해진 몫들의 합. **넷 다 정하지 않았으면
    * `null` 이고 더하지 않았다** — 화면이 "정하지 않았습니다"라고 말하는 자리다.
    */
   baseCost: number | null;
   /** 시간당 단가나 공수시간을 숫자로 읽지 못해 합계에서 빠진 작업들의 건명. */
   unknown: string[];
   /**
-   * 「조사작업 제외」로 **실제로 뺀 조사 몫**(원). `null` 이면 빼지 못했다.
+   * 「조사작업 제외」로 **실제로 뺀 인수 검사 몫**(원). `null` 이면 빼지 못했다.
    *
-   * 🔴 **부탁하지 않았거나 꺼져 있으면 이 키 자체가 없다**(아래 둘도 같다).
+   * 🔴 **부탁하지 않았거나 꺼져 있으면 이 키 자체가 없다**(아래 셋도 같다).
    * "제외를 주지 않으면 지금과 완전히 같은 값"이라는 약속을 글자 그대로 지킨다 —
    * 키를 만들어 `null` 을 담기만 해도 결과 객체를 통째로 비교하는 쪽이 깨진다.
    */
   investigationDeduction?: number | null;
-  /** 조사 몫을 못 뺀 까닭. 그대로 뺐으면 `null` 이다. */
+  /** 인수 검사 몫을 못 뺀 까닭. 그대로 뺐으면 `null` 이다. */
   investigationNotice?: LaborShareNotice | null;
+  /**
+   * 「출하 검사 제외」로 **실제로 뺀 출하 검사 몫**(원). `null` 이면 빼지 못했다.
+   * 위 셋과 같은 규칙으로 **부탁하지 않았거나 꺼져 있으면 키 자체가 없다.**
+   */
+  outgoingInspectionDeduction?: number | null;
+  /** 출하 검사 몫을 못 뺀 까닭. 그대로 뺐으면 `null` 이다. */
+  outgoingInspectionNotice?: LaborShareNotice | null;
   /**
    * 「통전작업 제외」로 **실제로 뺀 통전 몫**(원). `null` 이면 빼지 못했다.
    *
@@ -155,7 +179,9 @@ export type QuoteLaborSuggestion = {
   powerTestNotice?: LaborShareNotice | null;
   /**
    * 「서류작업 제외」로 **실제로 뺀 서류 몫**(원). `null` 이면 빼지 못했다 —
-   * 지금 세 장비 모두 서류 공수시간이 NULL 이라 이 자리가 실제로 쓰인다.
+   * 🔴 **T/C 만** 서류 공수시간이 NULL 이라 그 장비에서 이 자리가 실제로 쓰인다
+   * (2026-12-10 개발 DB 실측: 제너레이터 8 · 매쳐 8 · T/C NULL. 「세 장비 모두
+   * NULL」이라고 적혀 있던 주석이 사실과 반대였다 — 그 사이 사람이 화면에서 채웠다).
    */
   documentDeduction?: number | null;
   /** 서류 몫을 못 뺀 까닭. 그대로 뺐으면 `null` 이다. */
@@ -163,10 +189,10 @@ export type QuoteLaborSuggestion = {
 };
 
 /**
- * @param base 그 장비의 세 공수시간과 시간당 단가. **`null` 이면 장비 종류를 아직
+ * @param base 그 장비의 네 공수시간과 시간당 단가. **`null` 이면 장비 종류를 아직
  *   고르지 않은 것**이라 기본 작업비가 없고, 어떤 제외도 뺄 금액을 셀 수 없다.
- * @param exclusions 사람이 켠 세 가지 제외. **주지 않으면 기본 작업비를 그대로 더한
- *   결과**가 나오고, 세 쌍의 키는 만들어지지 않는다.
+ * @param exclusions 사람이 켠 네 가지 제외. **주지 않으면 기본 작업비를 그대로 더한
+ *   결과**가 나오고, 네 쌍의 키는 만들어지지 않는다.
  */
 export function sumQuoteLaborCost(
   tasks: readonly SelectedRepairTask[],
@@ -188,19 +214,27 @@ export function sumQuoteLaborCost(
     tasksTotal += task.hours * rate;
   }
 
-  // 세 몫을 **저마다 따로** 셈한다. 서로를 보지 않는다 — 이 파일 머리말의 「사라진
+  // 네 몫을 **저마다 따로** 셈한다. 서로를 보지 않는다 — 이 파일 머리말의 「사라진
   // 예외들」이 그 얽힘을 없앤 자리다.
-  // 장비 종류를 안 골랐으면(base 가 null) 시간당 단가도 없다 — 어차피 세 공수시간이
+  // 장비 종류를 안 골랐으면(base 가 null) 시간당 단가도 없다 — 어차피 네 공수시간이
   // 다 null 이라 단가를 보기 전에 답이 난다.
   const hourlyRate = base?.hourlyRate ?? "";
   const investigationShare = resolveShare(base?.investigationHours ?? null, hourlyRate);
+  // 🔴 넷째 몫(2026-12-10). `resolveShare` 는 갈래를 모르는 함수라 **더 부르면 끝**이다 —
+  // 「나머지」로 돌아가지 않는다(머리말의 「사라진 예외들」이 그 까닭이다).
+  const outgoingInspectionShare = resolveShare(base?.outgoingInspectionHours ?? null, hourlyRate);
   const powerTestShare = resolveShare(base?.powerTestHours ?? null, hourlyRate);
   const documentShare = resolveShare(base?.documentHours ?? null, hourlyRate);
 
   // 🔴 정해진 몫만 더한다. 하나도 없으면 `null` 이고 0 이 아니다 — 정하지 않았다는
   // 사실이 남아야 화면이 그것을 말한다.
   let addedBase: number | null = null;
-  for (const resolved of [investigationShare, powerTestShare, documentShare]) {
+  for (const resolved of [
+    investigationShare,
+    outgoingInspectionShare,
+    powerTestShare,
+    documentShare,
+  ]) {
     if (resolved.share !== null) addedBase = (addedBase ?? 0) + resolved.share;
   }
 
@@ -211,13 +245,18 @@ export function sumQuoteLaborCost(
     unknown,
   };
 
-  // 🔴 부탁하지 않은 차감은 키도 만들지 않는다(위 그 항목). 셋 다 아니면 여기서 끝난다.
-  if (!exclusions?.investigation && !exclusions?.powerTest && !exclusions?.document) {
+  // 🔴 부탁하지 않은 차감은 키도 만들지 않는다(위 그 항목). 넷 다 아니면 여기서 끝난다.
+  if (
+    !exclusions?.investigation &&
+    !exclusions?.outgoingInspection &&
+    !exclusions?.powerTest &&
+    !exclusions?.document
+  ) {
     return suggestion;
   }
 
   // 기본 작업비 중 남는 몫. 뺀 몫은 **기본 작업비에서만** 나간다 — 고른 작업의 합은 따로
-  // 청구하는 일이라 어느 차감에도 걸리지 않는다. 각 몫이 기본 작업비의 부분이므로 셋을
+  // 청구하는 일이라 어느 차감에도 걸리지 않는다. 각 몫이 기본 작업비의 부분이므로 넷을
   // 다 빼도 0 이 바닥이다(음수가 될 수 없다 — 머리말의 사라진 `CLAMPED_TO_ZERO`).
   let baseLeft = addedBase;
 
@@ -225,6 +264,14 @@ export function sumQuoteLaborCost(
     suggestion.investigationDeduction = investigationShare.share;
     suggestion.investigationNotice = investigationShare.notice;
     if (investigationShare.share !== null && baseLeft !== null) baseLeft -= investigationShare.share;
+  }
+
+  if (exclusions.outgoingInspection) {
+    suggestion.outgoingInspectionDeduction = outgoingInspectionShare.share;
+    suggestion.outgoingInspectionNotice = outgoingInspectionShare.notice;
+    if (outgoingInspectionShare.share !== null && baseLeft !== null) {
+      baseLeft -= outgoingInspectionShare.share;
+    }
   }
 
   if (exclusions.powerTest) {
@@ -246,9 +293,12 @@ export function sumQuoteLaborCost(
 /**
  * 한 갈래의 몫 — `그 갈래의 공수시간 × 시간당 작업비`.
  *
- * 🔴 **이 셈은 여기 한 곳이다** — 조사 · 통전 · 서류가 모두 이것을 부른다. 셋이 각자
- * 같은 셈을 적으면 한쪽만 고쳐지는 날 몫들의 합이 기본 작업비와 어긋난다(기본 작업비도
- * 이 함수의 답을 더해 만든다).
+ * 🔴 **이 셈은 여기 한 곳이다** — 인수 검사 · 출하 검사 · 통전 · 서류가 모두 이것을
+ * 부른다. 넷이 각자 같은 셈을 적으면 한쪽만 고쳐지는 날 몫들의 합이 기본 작업비와
+ * 어긋난다(기본 작업비도 이 함수의 답을 더해 만든다).
+ *
+ * 🔵 **갈래를 모르는 함수**라 갈래가 늘어도 여기는 한 글자도 안 바뀐다 — 2026-12-10 의
+ * 출하 검사가 그랬다.
  *
  * 둘 중 하나라도 모르면 몫 대신 까닭을 돌려준다 — **0 으로 접지 않는다.**
  */

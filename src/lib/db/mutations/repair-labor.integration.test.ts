@@ -110,10 +110,12 @@ function save(params: {
   kind: WorkflowKind;
   hourlyRate?: string;
   investigationHours?: number | null;
+  outgoingInspectionHours?: number | null;
   powerTestHours?: number | null;
   documentHours?: number | null;
   tasks: RepairTaskInput[];
   investigationTasks?: LaborScopeTaskInput[];
+  outgoingInspectionTasks?: LaborScopeTaskInput[];
   powerTestTasks: LaborScopeTaskInput[];
   documentTasks?: LaborScopeTaskInput[];
   actorUserId: string;
@@ -123,11 +125,13 @@ function save(params: {
       equipmentKind: params.kind,
       hourlyRate: params.hourlyRate ?? HOURLY_RATE,
       investigationHours: params.investigationHours ?? null,
+      outgoingInspectionHours: params.outgoingInspectionHours ?? null,
       powerTestHours: params.powerTestHours ?? null,
       documentHours: params.documentHours ?? null,
       tasks: params.tasks,
       scopeTasks: {
         INVESTIGATION: params.investigationTasks ?? [],
+        OUTGOING_INSPECTION: params.outgoingInspectionTasks ?? [],
         POWER_TEST: params.powerTestTasks,
         DOCUMENT: params.documentTasks ?? [],
       },
@@ -161,7 +165,7 @@ async function liveScopeNames(kind: WorkflowKind, scope: RepairLaborScope) {
   return (await liveScopeTasks(kind, scope)).map((row) => row.taskName);
 }
 
-/** 그 장비의 세 갈래를 한눈에 — 「옆 갈래가 멀쩡한가」를 보는 자리다. */
+/** 그 장비의 네 갈래를 한눈에 — 「옆 갈래가 멀쩡한가」를 보는 자리다. */
 async function liveScopeSnapshot(kind: WorkflowKind) {
   const snapshot = {} as Record<RepairLaborScope, string[]>;
   for (const scope of REPAIR_LABOR_SCOPES) snapshot[scope] = await liveScopeNames(kind, scope);
@@ -238,6 +242,7 @@ async function storedSetting(kind: WorkflowKind) {
       hourlyRate: repairLaborSettings.hourlyRate,
       baseCost: repairLaborSettings.baseCost,
       investigationHours: repairLaborSettings.investigationHours,
+      outgoingInspectionHours: repairLaborSettings.outgoingInspectionHours,
       powerTestHours: repairLaborSettings.powerTestHours,
       documentHours: repairLaborSettings.documentHours,
       updatedBy: repairLaborSettings.updatedBy,
@@ -308,7 +313,8 @@ describe("단가 설정", () => {
     const result = await save({
       kind: "TOTAL_CONTROLLER",
       hourlyRate: HOURLY_RATE,
-      investigationHours: 22,
+      investigationHours: 10,
+      outgoingInspectionHours: 3,
       powerTestHours: 8,
       documentHours: 0,
       tasks: [],
@@ -320,7 +326,10 @@ describe("단가 설정", () => {
     const setting = await storedSetting("TOTAL_CONTROLLER");
     assert.ok(setting, "onConflictDoUpdate 의 insert 쪽이 줄을 만들어야 한다");
     assert.equal(setting.hourlyRate, HOURLY_RATE_STORED);
-    assert.equal(setting.investigationHours, 22);
+    assert.equal(setting.investigationHours, 10);
+    // 🔴 넷째 몫이 **DB 까지 실제로 간다**(2026-12-10). 뮤테이션의 upsert 에서
+    // 빠뜨리면 화면에서 적은 값이 조용히 사라지고 기본 작업비가 그만큼 줄어든다.
+    assert.equal(setting.outgoingInspectionHours, 3);
     assert.equal(setting.powerTestHours, 8);
     // 🔴 서류만 0 이 실제 값이다(「서류작업이 없는 장비」) — null 로 접히면 안 된다.
     assert.equal(setting.documentHours, 0);
@@ -339,6 +348,7 @@ describe("단가 설정", () => {
       kind: "MATCHER",
       hourlyRate: "120000",
       investigationHours: 21,
+      outgoingInspectionHours: 5,
       powerTestHours: 3,
       documentHours: 2,
       tasks: [],
@@ -358,18 +368,20 @@ describe("단가 설정", () => {
     assert.equal(updated.id, created.id, "같은 줄이 갱신돼야 한다");
     assert.equal(updated.hourlyRate, "120000.00");
     assert.equal(updated.investigationHours, 21);
+    assert.equal(updated.outgoingInspectionHours, 5, "🔴 고치는 쪽(onConflictDoUpdate)에도 넷째 몫이 실린다");
     assert.equal(updated.powerTestHours, 3);
     assert.equal(updated.documentHours, 2);
     assert.equal(updated.updatedBy, secondActorId, "마지막에 고친 사람이 남는다");
   });
 
-  test("세 공수시간은 비울 수 있다 — null 은 '정하지 않음'이고 0 이 아니다", async () => {
+  test("네 공수시간은 비울 수 있다 — null 은 '정하지 않음'이고 0 이 아니다", async () => {
     await resetKind("MATCHER");
     await save({
       kind: "MATCHER",
-      investigationHours: 21,
+      investigationHours: 10,
+      outgoingInspectionHours: 3,
       powerTestHours: 14,
-      documentHours: 3,
+      documentHours: 8,
       tasks: [],
       powerTestTasks: [],
       actorUserId: superAdminId,
@@ -378,6 +390,7 @@ describe("단가 설정", () => {
     const result = await save({
       kind: "MATCHER",
       investigationHours: null,
+      outgoingInspectionHours: null,
       powerTestHours: null,
       documentHours: null,
       tasks: [],
@@ -389,8 +402,9 @@ describe("단가 설정", () => {
     const setting = await storedSetting("MATCHER");
     assert.ok(setting);
     assert.equal(setting.investigationHours, null, "0 으로 접히면 안 된다");
+    assert.equal(setting.outgoingInspectionHours, null, "넷째 몫도 비울 수 있어야 한다");
     assert.equal(setting.powerTestHours, null, "T/C 처럼 '아직 모른다'가 담겨야 한다");
-    assert.equal(setting.documentHours, null, "지금 세 장비가 실제로 이 상태다");
+    assert.equal(setting.documentHours, null, "T/C 가 실제로 이 상태다 — 제너레이터·매쳐는 8시간이다");
   });
 
   test("🔴 저장은 base_cost 를 건드리지 않는다 — 넘어오기 전 금액의 유일한 근거다", async () => {
@@ -825,6 +839,7 @@ describe("🔴 두 목록이 서로를 지우는가 — 이 함수의 가장 위
     assert.deepEqual(forQuote.tasks, [], "🔴 고를 수리 작업이 하나도 남지 않는다");
     assert.deepEqual(forQuote.scopeTasks, {
       INVESTIGATION: [],
+      OUTGOING_INSPECTION: [],
       POWER_TEST: [],
       DOCUMENT: [],
     });
@@ -834,9 +849,9 @@ describe("🔴 두 목록이 서로를 지우는가 — 이 함수의 가장 위
 
 /**
  * ============================================================================
- * 🔴 갈래 셋이 서로를 지우는가 — 이 조각에서 가장 크게 다칠 수 있는 자리
+ * 🔴 갈래 넷이 서로를 지우는가 — 이 조각에서 가장 크게 다칠 수 있는 자리
  * ============================================================================
- * 조사 · 통전 · 서류 목록은 **한 표(power_test_tasks)에 같이 산다.** 저장이 「이번에
+ * 인수 검사 · 출하 검사 · 통전 · 서류 목록은 **한 표(power_test_tasks)에 같이 산다.** 저장이 「이번에
  * 안 보낸 줄」을 소프트 삭제하므로, 지우는 조건에 `scope` 가 빠지는 순간 **조사 탭에서
  * 저장하는 것만으로 통전·서류 목록이 통째로 사라진다.** 오류도 안 나고, 다음 견적서가
  * 나가기 전까지 아무도 모른다.
@@ -845,8 +860,8 @@ describe("🔴 두 목록이 서로를 지우는가 — 이 함수의 가장 위
  * 한다. 화면이 한 벌 전부를 보내는 것과(RepairLaborScreen.tsx) 짝이 되는 자리다.
  * ============================================================================
  */
-describe("🔴 갈래 셋이 서로를 지우는가", () => {
-  /** 지금 살아 있는 세 갈래를 화면이 되보내는 모양(id 를 쥔 채)으로 걷어 온다. */
+describe("🔴 갈래 넷이 서로를 지우는가", () => {
+  /** 지금 살아 있는 네 갈래를 화면이 되보내는 모양(id 를 쥔 채)으로 걷어 온다. */
   async function scopePayload(kind: WorkflowKind) {
     const payload = {} as Record<RepairLaborScope, LaborScopeTaskInput[]>;
     for (const scope of REPAIR_LABOR_SCOPES) {
@@ -858,19 +873,21 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
     return payload;
   }
 
-  /** 세 갈래가 다 차 있는 자리에서 시작한다. */
-  async function seedThreeScopes(kind: WorkflowKind) {
+  /** 네 갈래가 다 차 있는 자리에서 시작한다. */
+  async function seedFourScopes(kind: WorkflowKind) {
     await resetKind(kind);
     const result = await save({
       kind,
-      investigationHours: 21,
+      investigationHours: 10,
+      outgoingInspectionHours: 3,
       powerTestHours: 14,
-      documentHours: 3,
+      documentHours: 8,
       tasks: [newTask("작업 A", 2)],
       investigationTasks: [
         { id: null, taskName: "조사 A" },
         { id: null, taskName: "조사 B" },
       ],
+      outgoingInspectionTasks: [{ id: null, taskName: "출하 A" }],
       powerTestTasks: [{ id: null, taskName: "통전 A" }],
       documentTasks: [{ id: null, taskName: "서류 A" }],
       actorUserId: superAdminId,
@@ -878,10 +895,11 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
     assert.equal(result.ok, true, JSON.stringify(result));
   }
 
-  test("세 갈래가 저마다 제 줄만 갖는다 — 한 표에 담겨도 섞이지 않는다", async () => {
-    await seedThreeScopes("GENERATOR");
+  test("네 갈래가 저마다 제 줄만 갖는다 — 한 표에 담겨도 섞이지 않는다", async () => {
+    await seedFourScopes("GENERATOR");
     assert.deepEqual(await liveScopeSnapshot("GENERATOR"), {
       INVESTIGATION: ["조사 A", "조사 B"],
+      OUTGOING_INSPECTION: ["출하 A"],
       POWER_TEST: ["통전 A"],
       DOCUMENT: ["서류 A"],
     });
@@ -892,14 +910,14 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
     );
   });
 
-  // 🔴 세 방향 모두. 한 갈래만 고쳐 저장하는 것이 화면에서 실제로 일어나는 일이다.
+  // 🔴 네 방향 모두. 한 갈래만 고쳐 저장하는 것이 화면에서 실제로 일어나는 일이다.
   for (const scope of REPAIR_LABOR_SCOPES) {
     const label = repairLaborScopeLabels[scope];
-    test(`🔴 ${label} 탭에서 저장해도 나머지 두 갈래의 목록이 그대로다`, async () => {
-      await seedThreeScopes("GENERATOR");
+    test(`🔴 ${label} 탭에서 저장해도 나머지 세 갈래의 목록이 그대로다`, async () => {
+      await seedFourScopes("GENERATOR");
       const before = await scopePayload("GENERATOR");
 
-      // 그 갈래에만 줄을 더한다. 나머지 둘은 **있는 그대로 되보낸다** — 화면이 어느
+      // 그 갈래에만 줄을 더한다. 나머지 셋은 **있는 그대로 되보낸다** — 화면이 어느
       // 탭에서 눌러도 한 벌 전부를 보내는 그 모양이다.
       const payload = {
         ...before,
@@ -908,11 +926,13 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
 
       const result = await save({
         kind: "GENERATOR",
-        investigationHours: 21,
+        investigationHours: 10,
+        outgoingInspectionHours: 3,
         powerTestHours: 14,
-        documentHours: 3,
+        documentHours: 8,
         tasks: [{ id: (await liveTasks("GENERATOR"))[0].id, taskName: "작업 A", hours: 2, isOverhaul: false }],
         investigationTasks: payload.INVESTIGATION,
+        outgoingInspectionTasks: payload.OUTGOING_INSPECTION,
         powerTestTasks: payload.POWER_TEST,
         documentTasks: payload.DOCUMENT,
         actorUserId: secondActorId,
@@ -947,14 +967,15 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
   }
 
   test("🔴 한 갈래를 빈 목록으로 보내면 **그 갈래만** 지워진다 — 옆 갈래는 멀쩡하다", async () => {
-    await seedThreeScopes("MATCHER");
+    await seedFourScopes("MATCHER");
     const before = await scopePayload("MATCHER");
 
     const result = await save({
       kind: "MATCHER",
       tasks: [],
-      // 통전만 비운다. 조사·서류는 그대로 되보낸다.
+      // 통전만 비운다. 인수·출하·서류는 그대로 되보낸다.
       investigationTasks: before.INVESTIGATION,
+      outgoingInspectionTasks: before.OUTGOING_INSPECTION,
       powerTestTasks: [],
       documentTasks: before.DOCUMENT,
       actorUserId: secondActorId,
@@ -963,6 +984,7 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
 
     assert.deepEqual(await liveScopeSnapshot("MATCHER"), {
       INVESTIGATION: ["조사 A", "조사 B"],
+      OUTGOING_INSPECTION: ["출하 A"],
       POWER_TEST: [],
       DOCUMENT: ["서류 A"],
     });
@@ -980,8 +1002,9 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
     const result = await save({
       kind: "TOTAL_CONTROLLER",
       tasks: [],
-      // 「외관 및 내부 검사」는 세 갈래에 다 있을 법한 이름이다. 막히면 안 된다.
+      // 「외관 및 내부 검사」는 네 갈래에 다 있을 법한 이름이다. 막히면 안 된다.
       investigationTasks: [{ id: null, taskName: "외관 및 내부 검사" }],
+      outgoingInspectionTasks: [{ id: null, taskName: "외관 및 내부 검사" }],
       powerTestTasks: [{ id: null, taskName: "외관 및 내부 검사" }],
       documentTasks: [{ id: null, taskName: "외관 및 내부 검사" }],
       actorUserId: superAdminId,
@@ -990,13 +1013,14 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
 
     assert.deepEqual(await liveScopeSnapshot("TOTAL_CONTROLLER"), {
       INVESTIGATION: ["외관 및 내부 검사"],
+      OUTGOING_INSPECTION: ["외관 및 내부 검사"],
       POWER_TEST: ["외관 및 내부 검사"],
       DOCUMENT: ["외관 및 내부 검사"],
     });
   });
 
   test("🔴 옆 갈래의 줄 id 를 보내면 NOT_FOUND — 줄이 남몰래 갈래를 건너가지 않는다", async () => {
-    await seedThreeScopes("MATCHER");
+    await seedFourScopes("MATCHER");
     const before = await scopePayload("MATCHER");
     const stolen = before.POWER_TEST[0];
 
@@ -1005,6 +1029,7 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
       tasks: [],
       // 통전 줄의 id 를 조사 목록에 넣는다.
       investigationTasks: [...before.INVESTIGATION, { id: stolen.id, taskName: "훔쳐 온 줄" }],
+      outgoingInspectionTasks: before.OUTGOING_INSPECTION,
       powerTestTasks: before.POWER_TEST,
       documentTasks: before.DOCUMENT,
       actorUserId: secondActorId,
@@ -1017,29 +1042,37 @@ describe("🔴 갈래 셋이 서로를 지우는가", () => {
       await liveScopeSnapshot("MATCHER"),
       {
         INVESTIGATION: ["조사 A", "조사 B"],
+        OUTGOING_INSPECTION: ["출하 A"],
         POWER_TEST: ["통전 A"],
         DOCUMENT: ["서류 A"],
       },
-      "🔴 거절이므로 세 목록이 통째로 되돌아가야 한다"
+      "🔴 거절이므로 네 목록이 통째로 되돌아가야 한다"
     );
   });
 
-  test("🔴 조회도 갈래로 갈라 준다 — 안 가르면 화면의 한 탭에 셋이 섞여 나온다", async () => {
-    await seedThreeScopes("GENERATOR");
+  test("🔴 조회도 갈래로 갈라 준다 — 안 가르면 화면의 한 탭에 넷이 섞여 나온다", async () => {
+    await seedFourScopes("GENERATOR");
 
     const forScreen = await getRepairLaborForKind("GENERATOR");
     assert.deepEqual(
       {
         INVESTIGATION: forScreen.scopeTasks.INVESTIGATION.map((row) => row.taskName),
+        OUTGOING_INSPECTION: forScreen.scopeTasks.OUTGOING_INSPECTION.map((row) => row.taskName),
         POWER_TEST: forScreen.scopeTasks.POWER_TEST.map((row) => row.taskName),
         DOCUMENT: forScreen.scopeTasks.DOCUMENT.map((row) => row.taskName),
       },
-      { INVESTIGATION: ["조사 A", "조사 B"], POWER_TEST: ["통전 A"], DOCUMENT: ["서류 A"] }
+      {
+        INVESTIGATION: ["조사 A", "조사 B"],
+        OUTGOING_INSPECTION: ["출하 A"],
+        POWER_TEST: ["통전 A"],
+        DOCUMENT: ["서류 A"],
+      }
     );
-    // 세 공수시간도 함께 온다 — 화면의 기본 작업비가 이 셋으로 셈된다.
-    assert.equal(forScreen.investigationHours, 21);
+    // 네 공수시간도 함께 온다 — 화면의 기본 작업비가 이 넷으로 셈된다.
+    assert.equal(forScreen.investigationHours, 10);
+    assert.equal(forScreen.outgoingInspectionHours, 3);
     assert.equal(forScreen.powerTestHours, 14);
-    assert.equal(forScreen.documentHours, 3);
+    assert.equal(forScreen.documentHours, 8);
   });
 });
 
@@ -1227,12 +1260,15 @@ describe("감사 기록", () => {
       hourlyRate: null,
       baseCost: null,
       investigationHours: null,
+      outgoingInspectionHours: null,
       powerTestHours: null,
       documentHours: null,
       taskCount: 0,
       totalHours: 0,
       investigationTaskCount: 0,
       investigationTaskNames: [],
+      outgoingInspectionTaskCount: 0,
+      outgoingInspectionTaskNames: [],
       powerTestTaskCount: 0,
       powerTestTaskNames: [],
       documentTaskCount: 0,
@@ -1262,12 +1298,15 @@ describe("감사 기록", () => {
         hourlyRate: HOURLY_RATE_STORED,
         baseCost: null,
         investigationHours: null,
+        outgoingInspectionHours: null,
         powerTestHours: null,
         documentHours: null,
         taskCount: 1,
         totalHours: 2,
         investigationTaskCount: 0,
         investigationTaskNames: [],
+        outgoingInspectionTaskCount: 0,
+        outgoingInspectionTaskNames: [],
         powerTestTaskCount: 1,
         powerTestTaskNames: ["통전 A"],
         documentTaskCount: 0,
@@ -1284,12 +1323,15 @@ describe("감사 기록", () => {
         // 🔴 저장이 이 칸을 건드리지 않으므로 **바뀌기 전 값 그대로** 남는다.
         baseCost: null,
         investigationHours: null,
+        outgoingInspectionHours: null,
         powerTestHours: null,
         documentHours: 0,
         taskCount: 1,
         totalHours: 8,
         investigationTaskCount: 1,
         investigationTaskNames: ["조사 A"],
+        outgoingInspectionTaskCount: 0,
+        outgoingInspectionTaskNames: [],
         powerTestTaskCount: 1,
         powerTestTaskNames: ["통전 B"],
         documentTaskCount: 0,
@@ -1299,12 +1341,13 @@ describe("감사 기록", () => {
     );
   });
 
-  test("🔴 갈래 목록 셋은 건명을 그대로 남긴다 — 견적서 문서에 적힐 글이라 문구가 답이 되어야 한다", async () => {
+  test("🔴 갈래 목록 넷은 건명을 그대로 남긴다 — 견적서 문서에 적힐 글이라 문구가 답이 되어야 한다", async () => {
     await resetKind("GENERATOR");
     await save({
       kind: "GENERATOR",
       tasks: [newTask("작업 A", 2), newTask("작업 B", 3)],
       investigationTasks: [{ id: null, taskName: "외관 및 내부 검사" }],
+      outgoingInspectionTasks: [{ id: null, taskName: "출하 전 최종 확인" }],
       powerTestTasks: [
         { id: null, taskName: "전원 인가 확인" },
         { id: null, taskName: "출력 파형 확인" },
@@ -1325,8 +1368,10 @@ describe("감사 기록", () => {
     // 🔴 갈래마다 제 자리에 남는다 — 한 덩어리로 섞이면 "그때 통전 목록이 무엇이었나"에
     // 답할 수 없다.
     assert.deepEqual(newValue.investigationTaskNames, ["외관 및 내부 검사"]);
+    assert.deepEqual(newValue.outgoingInspectionTaskNames, ["출하 전 최종 확인"]);
     assert.deepEqual(newValue.documentTaskNames, ["성적서 작성"]);
     assert.equal(newValue.investigationTaskCount, 1);
+    assert.equal(newValue.outgoingInspectionTaskCount, 1);
     assert.equal(newValue.documentTaskCount, 1);
     // 수리 작업 목록은 반대로 **건명을 남기지 않는다.** 줄마다 공수시간이 있어
     // 건수와 시간 합계로 크기를 가늠할 수 있기 때문이다(mutations 의 그 주석).
@@ -1692,12 +1737,15 @@ describe("🔴 이름 맞바꾸기와 이름 되쓰기 — 한 번의 저장으�
       hourlyRate: HOURLY_RATE_STORED,
       baseCost: null,
       investigationHours: null,
+      outgoingInspectionHours: null,
       powerTestHours: null,
       documentHours: null,
       taskCount: 2,
       totalHours: 5,
       investigationTaskCount: 0,
       investigationTaskNames: [],
+      outgoingInspectionTaskCount: 0,
+      outgoingInspectionTaskNames: [],
       powerTestTaskCount: 1,
       powerTestTaskNames: ["통전 A"],
       documentTaskCount: 0,
@@ -1708,12 +1756,15 @@ describe("🔴 이름 맞바꾸기와 이름 되쓰기 — 한 번의 저장으�
       hourlyRate: HOURLY_RATE,
       baseCost: null,
       investigationHours: null,
+      outgoingInspectionHours: null,
       powerTestHours: null,
       documentHours: null,
       taskCount: 2,
       totalHours: 12,
       investigationTaskCount: 0,
       investigationTaskNames: [],
+      outgoingInspectionTaskCount: 0,
+      outgoingInspectionTaskNames: [],
       powerTestTaskCount: 1,
       powerTestTaskNames: ["통전 A"],
       documentTaskCount: 0,

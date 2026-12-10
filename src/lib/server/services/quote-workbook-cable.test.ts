@@ -89,6 +89,8 @@ function cableQuote(over: Partial<QuoteEditData> = {}): QuoteEditData {
     powerTestExcluded: false,
     laborPowerTestDeduction: null,
     investigationExcluded: false,
+    // 출하 검사 제외(2026-12-10). 기본은 "빼지 않음" — 옛 견적서와 같은 상태다.
+    outgoingInspectionExcluded: false,
     documentExcluded: false,
     isExcelOnly: false,
     manualSupplyAmount: null,

@@ -272,20 +272,25 @@ const WORK_SCOPE_SUPPRESSED_NOTICE =
 const REPAIR_SCOPE_DROPPED_NOTICE =
   "수리 작업을 하나도 고르지 않아 이 구역은 견적서에 나가지 않습니다. 위 목록에서 작업을 고르면 다시 보입니다.";
 /**
- * 「조사작업 제외」를 켰을 때 「1) 조사작업」 칸 자리의 안내. 🔴 **기본 작업비 중 조사작업
- * 몫(조사 공수시간 × 시간당 작업비)이 작업비 계산에서 빠진다**는 것을 함께 말한다(2026-09-15
- * 사용자 결정 — domain/quote-labor-cost.ts). 문서에서 구역만 빠지는 줄 알고 켜면, 계산한
- * 작업비가 그만큼 줄어든 것을 모른 채 적용한다.
+ * 「조사작업 제외」를 켰을 때 「1) 조사작업」 칸 자리의 안내. 🔴 **기본 작업비 중 인수 검사
+ * 몫(인수 검사 공수시간 × 시간당 작업비)이 작업비 계산에서 빠진다**는 것을 함께 말한다
+ * (2026-09-15 사용자 결정 — domain/quote-labor-cost.ts). 문서에서 구역만 빠지는 줄 알고
+ * 켜면, 계산한 작업비가 그만큼 줄어든 것을 모른 채 적용한다.
  *
- * 🔴 2026-09-16 에 셈이 바뀌었다 — 조사 몫은 「기본 작업비 − 통전작업 몫」이라는 **나머지가
+ * 🔴 2026-09-16 에 셈이 바뀌었다 — 그 몫은 「기본 작업비 − 통전작업 몫」이라는 **나머지가
  * 아니라** 제 공수시간으로 정해지는 몫이다. 옛 문구를 남기면 사람이 통전 시간을 고쳤을 때
- * 조사 몫이 따라 움직이는 줄로 읽는다.
+ * 그 몫이 따라 움직이는 줄로 읽는다.
+ *
+ * 🔴 2026-12-10 에 「조사」가 **인수 검사 · 출하 검사** 둘로 갈라졌다. 체크 이름은 문서
+ * 구역 이름(「1) 조사작업」)을 따라 그대로지만, **빠지는 금액은 인수 검사 몫 하나**다 —
+ * 출하 검사는 옆의 「출하 검사 제외」가 따로 뺀다. 여기에 「조사작업 몫」이라고 적어 두면
+ * 사람은 둘이 함께 빠진 줄 알고 금액을 다시 확인하지 않는다.
  *
  * 예전에는 되돌리는 체크 상자가 없어 조사 칸을 감추지 않고 칸 안에 「줄을 모두 지워 빠진다」
  * 안내를 두었다. 이제 체크를 풀면 되돌아오므로 통전작업처럼 감춘다.
  */
 const INVESTIGATION_EXCLUDED_NOTICE =
-  "조사작업 제외 — 이 구역은 견적서에 나가지 않고, 기본 작업비 중 조사작업 몫(조사 공수시간 × 시간당 작업비)이 빠집니다. 체크를 풀면 적어 둔 줄이 다시 보이고, 줄이 없었으면 양식 기본 목록으로 채워집니다.";
+  "조사작업 제외 — 이 구역은 견적서에 나가지 않고, 기본 작업비 중 인수 검사 몫(인수 검사 공수시간 × 시간당 작업비)이 빠집니다. 출하 검사 몫은 「출하 검사 제외」로 따로 뺍니다. 체크를 풀면 적어 둔 줄이 다시 보이고, 줄이 없었으면 양식 기본 목록으로 채워집니다.";
 /** 감춘 칸마다의 안내. `Record` 라 묶음이 하나 더 생기면 컴파일러가 여기를 짚는다. */
 const SUPPRESSED_SCOPE_NOTICES: Record<QuoteWorkScopeSection, string> = {
   INVESTIGATION: INVESTIGATION_EXCLUDED_NOTICE,
@@ -1059,8 +1064,9 @@ export default function QuoteEditForm({
   );
   /**
    * 「조사작업 제외」(2026-09-15 사용자 결정). **사람의 결정**이고, 켜면 문서에서
-   * 「① 조사작업」 구역이 머리글까지 빠지고 🔴 **기본 작업비 중 조사작업 몫(조사 공수시간 ×
-   * 시간당 작업비)이 작업비 계산에서 빠진다**(domain/quote-labor-cost.ts). 작업비 칸은 [계산한
+   * 「① 조사작업」 구역이 머리글까지 빠지고 🔴 **기본 작업비 중 인수 검사 몫(인수 검사 공수시간 ×
+   * 시간당 작업비)이 작업비 계산에서 빠진다**(domain/quote-labor-cost.ts). 🔴 2026-12-10 부터
+   * 출하 검사 몫은 옆의 「출하 검사 제외」가 따로 뺀다. 작업비 칸은 [계산한
    * 작업비 적용]을 누르기 전까지 그대로다.
    *
    * 저장된 견적서는 그때 결정(quotes.investigation_excluded)을 그대로 편다. 조사 칸의 마지막
@@ -1072,6 +1078,24 @@ export default function QuoteEditForm({
    */
   const [investigationExcluded, setInvestigationExcluded] = useState<boolean>(
     quote?.investigationExcluded ?? false
+  );
+  /**
+   * 「출하 검사 제외」(2026-12-10 사용자 결정). 켜면 기본 작업비 중 출하 검사 몫(출하 검사
+   * 공수시간 × 시간당 작업비)이 빠진다 — 문서에는 출하 검사 구역이 없어 **금액만** 빠진다.
+   *
+   * 🔴 **성격이 아래 「서류작업 제외」와 똑같다.** 견적서의 구역은 조사 · 수리 · 통전
+   * 셋뿐이라 출하 검사는 적히는 자리가 없다 — 위 「조사작업 제외」가 문서에서 「① 조사작업」을
+   * 빼는 것과 다르다. 그래서 미리보기 · xlsx 로 넘기지 않는다(넘길 자리조차 만들지 않는다).
+   *
+   * 🔴 **`scopeTouched` 판정에도 들어가지 않는다** — 서류와 같은 까닭이다(감출 칸도
+   * 저장될 줄도 없다). 🔴 **뺀 금액도 저장하지 않는다**(담을 칸이 없다).
+   *
+   * 저장된 견적서는 그때 결정(quotes.outgoing_inspection_excluded)을 그대로 편다. 옛
+   * 견적서 중 **「조사작업 제외」를 켜 두었던 장은 이 칸도 켜진 채로 넘어왔다** — 갈라지기
+   * 전의 체크가 「조사 전부를 뺀다」는 뜻이었기 때문이다(0136 마이그레이션의 ②).
+   */
+  const [outgoingInspectionExcluded, setOutgoingInspectionExcluded] = useState<boolean>(
+    quote?.outgoingInspectionExcluded ?? false
   );
   /**
    * 「서류작업 제외」(2026-09-16). 켜면 기본 작업비 중 서류작업 몫(서류 공수시간 ×
@@ -1441,33 +1465,49 @@ export default function QuoteEditForm({
           ? {
               hourlyRate: activeLabor.hourlyRate,
               investigationHours: activeLabor.investigationHours,
+              outgoingInspectionHours: activeLabor.outgoingInspectionHours,
               powerTestHours: activeLabor.powerTestHours,
               documentHours: activeLabor.documentHours,
             }
           : null,
-        // 사람이 켠 세 가지 제외. 각 몫은 **제 공수시간 × 단가**이고 서로를 보지 않는다.
-        // 셋 다 체크 상자가 있고, 「서류작업 제외」만 문서에 닿지 않는다(금액만 빠진다).
+        // 사람이 켠 네 가지 제외. 각 몫은 **제 공수시간 × 단가**이고 서로를 보지 않는다.
+        // 넷 다 체크 상자가 있고, 「출하 검사 제외」·「서류작업 제외」 둘만 문서에 닿지
+        // 않는다(금액만 빠진다 — 견적서에 그 두 구역이 없다).
         activeLabor
           ? {
               investigation: investigationExcluded,
+              outgoingInspection: outgoingInspectionExcluded,
               powerTest: powerTestExcluded,
               document: documentExcluded,
             }
           : undefined
       ),
-    [selectedTasks, activeLabor, powerTestExcluded, investigationExcluded, documentExcluded]
+    [
+      selectedTasks,
+      activeLabor,
+      powerTestExcluded,
+      investigationExcluded,
+      outgoingInspectionExcluded,
+      documentExcluded,
+    ]
   );
   /** 실제로 뺀 금액(원). 켜지 않았거나 뺄 수 없었으면 null. */
   const powerTestDeduction = laborSuggestion.powerTestDeduction ?? null;
   /**
-   * 「조사작업 제외」로 실제로 뺀 조사 몫(원). 켜지 않았거나 셀 수 없었으면 null.
+   * 「조사작업 제외」로 실제로 뺀 **인수 검사** 몫(원). 켜지 않았거나 셀 수 없었으면 null.
    * 🔴 저장하지 않는다 — 담을 칸이 없다(domain/quote-labor-cost.ts 머리말).
    */
   const investigationDeduction = laborSuggestion.investigationDeduction ?? null;
   /**
+   * 「출하 검사 제외」로 실제로 뺀 출하 검사 몫(원)(2026-12-10). 켜지 않았거나 셀 수
+   * 없었으면 null. 위 조사와 같이 저장하지 않는다 — 담을 칸이 없다.
+   */
+  const outgoingInspectionDeduction = laborSuggestion.outgoingInspectionDeduction ?? null;
+  /**
    * 「서류작업 제외」로 실제로 뺀 서류 몫(원). 켜지 않았거나 셀 수 없었으면 null —
-   * 🔴 지금 세 장비 모두 서류 공수시간이 NULL 이라 **켜도 못 빼는 길이 실제로 쓰인다**
-   * (아래 documentNotice 안내). 조사와 같이 저장하지 않는다 — 담을 칸이 없다.
+   * 🔴 **T/C 만** 서류 공수시간이 NULL 이라 그 장비에서 **켜도 못 빼는 길이 실제로 쓰인다**
+   * (아래 documentNotice 안내 · 2026-12-10 개발 DB 실측: 제너레이터 8 · 매쳐 8 · T/C NULL).
+   * 조사와 같이 저장하지 않는다 — 담을 칸이 없다.
    */
   const documentDeduction = laborSuggestion.documentDeduction ?? null;
 
@@ -2379,8 +2419,8 @@ export default function QuoteEditForm({
        *
        *   workCost "0" · laborEquipmentKind null · laborBaseCost null ·
        *   powerTestExcluded false · laborPowerTestDeduction null ·
-       *   investigationExcluded false · documentExcluded false ·
-       *   repairTasks [] · workScopeLines []
+       *   investigationExcluded false · outgoingInspectionExcluded false ·
+       *   documentExcluded false · repairTasks [] · workScopeLines []
        *
        * 🔴 **화면의 상태는 지우지 않는다** — 종류를 되돌리면 적어 둔 작업 내역과
        * 고른 작업이 그대로 돌아온다(엑셀 전용 스위치가 줄을 넣어 두는 것과 같은 판단).
@@ -2425,6 +2465,13 @@ export default function QuoteEditForm({
        * 사람이 [계산한 작업비 적용]으로 넣은 workCost 그대로다.
        */
       investigationExcluded: isCable ? false : investigationExcluded,
+      /**
+       * 「출하 검사 제외」 체크(2026-12-10) — **금액에만 쓰이는 결정**이다. 문서는 이 칸을
+       * 읽지 않는다(견적서에 출하 검사 구역이 없다). 아래 서류와 같이 **뺀 금액은 보내지
+       * 않는다** — 담을 칸이 없고, 청구 금액은 사람이 [계산한 작업비 적용]으로 넣은
+       * workCost 그대로다.
+       */
+      outgoingInspectionExcluded: isCable ? false : outgoingInspectionExcluded,
       /**
        * 「서류작업 제외」 체크(2026-09-16) — **금액에만 쓰이는 결정**이다. 문서는 이 칸을
        * 읽지 않는다(견적서에 서류작업 구역이 없다). 조사와 같이 **뺀 금액은 보내지 않는다** —
@@ -4236,10 +4283,12 @@ export default function QuoteEditForm({
               <span className="text-zinc-800 dark:text-zinc-200">통전작업 제외</span>
             </label>
             {/* ── 조사작업 제외 (2026-09-15 사용자 결정) ──────────────────────
-                🔴 켜면 문서에서 「① 조사작업」 구역이 빠지고, 기본 작업비 중 **조사작업 몫(기본
-                작업비 − 통전작업 몫)**이 작업비 계산에서 빠진다. 기본 작업비 = 조사 몫 + 통전 몫
-                이라 둘을 함께 켜면 두 몫이 다 빠진다(domain/quote-labor-cost.ts). 조사 칸의 마지막
-                줄을 지우면 저절로 켜진다. */}
+                🔴 켜면 문서에서 「① 조사작업」 구역이 빠지고, 기본 작업비 중 **인수 검사 몫
+                (인수 검사 공수시간 × 시간당 작업비)**이 작업비 계산에서 빠진다. 기본 작업비는
+                네 몫의 합이라, 다른 체크를 함께 켜면 그 몫들도 함께 빠진다
+                (domain/quote-labor-cost.ts). 조사 칸의 마지막 줄을 지우면 저절로 켜진다.
+                🔴 2026-12-10 부터 이 체크가 빼는 금액은 **인수 검사 몫뿐**이다 — 출하 검사는
+                옆의 「출하 검사 제외」가 따로 맡는다. 문서 쪽 뜻은 한 글자도 안 바뀌었다. */}
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -4249,6 +4298,26 @@ export default function QuoteEditForm({
                 className="h-4 w-4"
               />
               <span className="text-zinc-800 dark:text-zinc-200">조사작업 제외</span>
+            </label>
+            {/* ── 출하 검사 제외 (2026-12-10 사용자 결정) ────────────────────
+                2026-12-10 에 「조사」 몫이 **인수 검사 · 출하 검사** 둘로 갈라졌다. 옆의
+                「조사작업 제외」가 인수 쪽을 맡고 이것이 출하 쪽을 맡는다.
+                🔴 **문서는 이것에 반응하지 않는다** — 아래 「서류작업 제외」와 똑같은
+                성격이다. 견적서의 구역은 조사 · 수리 · 통전 셋뿐이라 출하 검사는 적히는
+                자리가 없다. 그래서 **금액만** 빠진다는 것을 같은 모양의 곁말로 적는다:
+                이 한 줄이 없으면 옆의 「조사작업 제외」와 같은 일을 한다고 읽는다. */}
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={outgoingInspectionExcluded}
+                onChange={(e) => setOutgoingInspectionExcluded(e.target.checked)}
+                disabled={disabled}
+                className="h-4 w-4"
+              />
+              <span className="text-zinc-800 dark:text-zinc-200">출하 검사 제외</span>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                (견적서에는 출하 검사 항목이 없어 금액만 빠집니다)
+              </span>
             </label>
             {/* ── 서류작업 제외 (2026-09-16 사용자 결정) ──────────────────────
                 🔴 **문서는 이것에 반응하지 않는다.** 견적서의 구역은 조사 · 수리 · 통전
@@ -4385,11 +4454,22 @@ export default function QuoteEditForm({
                     기본 작업비에서 조사 몫만 빠진다(통전 몫은 남는다 — 통전 차감은 아래에 따로다). */}
                 {investigationDeduction !== null && (
                   <>
-                    <span className="text-zinc-500 dark:text-zinc-400">− 조사작업 몫</span>{" "}
+                    <span className="text-zinc-500 dark:text-zinc-400">− 인수 검사 몫</span>{" "}
                     <b className="tabular-nums text-amber-700 dark:text-amber-400">
                       {formatAmount(investigationDeduction)}
                     </b>
                     <span className="text-zinc-500 dark:text-zinc-400">(조사작업 제외)</span>{" "}
+                  </>
+                )}
+                {/* 출하 검사 몫도 기본 작업비의 한 조각이라 같은 자리에 같은 모양으로 적는다 —
+                    빠진 것은 금액뿐이고 문서는 그대로다(2026-12-10). */}
+                {outgoingInspectionDeduction !== null && (
+                  <>
+                    <span className="text-zinc-500 dark:text-zinc-400">− 출하 검사 몫</span>{" "}
+                    <b className="tabular-nums text-amber-700 dark:text-amber-400">
+                      {formatAmount(outgoingInspectionDeduction)}
+                    </b>
+                    <span className="text-zinc-500 dark:text-zinc-400">(출하 검사 제외)</span>{" "}
                   </>
                 )}
                 {/* 서류 몫도 기본 작업비의 한 조각이라 같은 자리에 같은 모양으로 적는다 —
@@ -4420,18 +4500,19 @@ export default function QuoteEditForm({
               </p>
               {laborSuggestion.baseCost === null && (
                 <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                  {workflowKindLabels[activeLabor.equipmentKind]}의 조사·통전·서류 공수시간을 하나도 정하지
-                  않아 기본 작업비가 합계에 더해지지 않았습니다 — [PO/내자] › 수리 작업 비용에서 적어
-                  주세요.
+                  {workflowKindLabels[activeLabor.equipmentKind]}의 인수 검사·출하 검사·통전·서류
+                  공수시간을 하나도 정하지 않아 기본 작업비가 합계에 더해지지 않았습니다 —
+                  [PO/내자] › 수리 작업 비용에서 적어 주세요.
                 </p>
               )}
               {/* 🔴 못 뺐으면 못 뺐다고 말한다. 조용히 두면 사람은 210만원이
                   나온 줄 알고 그대로 고객사에 보낸다. 세 갈래가 저마다 제 공수시간을
-                  보므로 까닭도 갈래마다 따로다(domain/quote-labor-cost.ts). */}
+                  보므로 까닭도 갈래마다 따로다(domain/quote-labor-cost.ts). 🔵 넷 중 문서까지
+                  건드리는 것은 「조사작업 제외」 하나뿐이다. */}
               {laborSuggestion.powerTestNotice === "NO_HOURS" && (
                 <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
                   {workflowKindLabels[activeLabor.equipmentKind]}의 통전 공수시간을 먼저 정해 주세요 —
-                  정하기 전까지는 통전작업 몫을 빼지 않습니다([PO/내자] › 작업 비용 › 통전 작업 비용).
+                  정하기 전까지는 통전작업 몫을 빼지 않습니다([PO/내자] › 작업 비용 › 통전).
                 </p>
               )}
               {laborSuggestion.powerTestNotice === "UNKNOWN_HOURLY_RATE" && (
@@ -4445,22 +4526,40 @@ export default function QuoteEditForm({
                   이제 조사 몫은 제 공수시간 하나로 정해진다. */}
               {laborSuggestion.investigationNotice === "NO_HOURS" && (
                 <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                  {workflowKindLabels[activeLabor.equipmentKind]}의 조사 공수시간을 먼저 정해 주세요 —
-                  정하기 전까지는 조사작업 몫을 빼지 않습니다([PO/내자] › 작업 비용 › 조사 작업 비용).
+                  {workflowKindLabels[activeLabor.equipmentKind]}의 인수 검사 공수시간을 먼저 정해
+                  주세요 — 정하기 전까지는 인수 검사 몫을 빼지 않습니다([PO/내자] › 작업 비용 ›
+                  인수 검사).
                 </p>
               )}
               {laborSuggestion.investigationNotice === "UNKNOWN_HOURLY_RATE" && (
                 <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                  시간당 작업비를 읽지 못해 조사작업 몫을 빼지 않았습니다 — [PO/내자] › 작업 비용에서
+                  시간당 작업비를 읽지 못해 인수 검사 몫을 빼지 않았습니다 — [PO/내자] › 작업 비용에서
                   확인해 주세요.
                 </p>
               )}
-              {/* 🔴 서류작업 몫도 같다. 지금 세 장비 모두 서류 공수시간이 비어 있어 **이 안내가
-                  실제로 뜨는 자리**다 — 켰는데 합계가 그대로인 까닭을 여기서만 말한다. */}
+              {/* 🔴 출하 검사 몫도 같다(2026-12-10). 갈라져 나온 직후라 **그 장비의 출하 검사
+                  공수시간을 아직 안 정한 길**이 실제로 생길 수 있다 — 켰는데 합계가 그대로인
+                  까닭을 여기서만 말한다. */}
+              {laborSuggestion.outgoingInspectionNotice === "NO_HOURS" && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                  {workflowKindLabels[activeLabor.equipmentKind]}의 출하 검사 공수시간을 먼저 정해
+                  주세요 — 정하기 전까지는 출하 검사 몫을 빼지 않습니다([PO/내자] › 작업 비용 ›
+                  출하 검사).
+                </p>
+              )}
+              {laborSuggestion.outgoingInspectionNotice === "UNKNOWN_HOURLY_RATE" && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                  시간당 작업비를 읽지 못해 출하 검사 몫을 빼지 않았습니다 — [PO/내자] › 작업 비용에서
+                  확인해 주세요.
+                </p>
+              )}
+              {/* 🔴 서류작업 몫도 같다. **T/C 만** 서류 공수시간이 비어 있어 그 장비에서 **이
+                  안내가 실제로 뜬다** — 켰는데 합계가 그대로인 까닭을 여기서만 말한다
+                  (2026-12-10 개발 DB 실측: 제너레이터 8 · 매쳐 8 · T/C NULL). */}
               {laborSuggestion.documentNotice === "NO_HOURS" && (
                 <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
                   {workflowKindLabels[activeLabor.equipmentKind]}의 서류 공수시간을 먼저 정해 주세요 —
-                  정하기 전까지는 서류작업 몫을 빼지 않습니다([PO/내자] › 작업 비용 › 서류 작업 비용).
+                  정하기 전까지는 서류작업 몫을 빼지 않습니다([PO/내자] › 작업 비용 › 서류).
                 </p>
               )}
               {laborSuggestion.documentNotice === "UNKNOWN_HOURLY_RATE" && (

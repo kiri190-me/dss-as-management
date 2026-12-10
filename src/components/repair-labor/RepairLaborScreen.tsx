@@ -31,17 +31,17 @@ import type { RepairLaborKindRow } from "@/lib/db/queries/repair-labor";
  * 붙고, 값은 `공수시간 × 시간당 단가`다(2026-08-31 사용자 정정).
  *
  * ── 탭이 두 겹이다 ──────────────────────────────────────────────────────
- * 바깥이 **무엇의 비용인가**(수리 작업 · 조사 · 통전 · 서류), 안쪽이 **어느 장비인가**다.
- * 네 탭이 같은 `KindEditor` 하나를 나눠 쓰고, 바깥 탭은 그 안에서 어느 몸통을
- * 그릴지만 고른다.
+ * 바깥이 **무엇의 비용인가**(수리 작업 · 인수 검사 · 출하 검사 · 통전 · 서류), 안쪽이
+ * **어느 장비인가**다. 다섯 탭이 같은 `KindEditor` 하나를 나눠 쓰고, 바깥 탭은 그 안에서
+ * 어느 몸통을 그릴지만 고른다.
  *
- * 🔴 조사 · 통전 · 서류 셋은 **같은 몸통 하나**(`scopeBody`)를 갈래만 달리해 그린다.
- * 같은 화면을 세 벌 복사하면 한 곳을 고칠 때 세 곳을 고쳐야 하고, 언젠가 한 벌만
- * 고쳐진다.
+ * 🔴 갈래 넷은 **같은 몸통 하나**(`scopeBody`)를 갈래만 달리해 그린다.
+ * 같은 화면을 네 벌 복사하면 한 곳을 고칠 때 네 곳을 고쳐야 하고, 언젠가 한 벌만
+ * 고쳐진다. 2026-12-10 에 출하 검사가 **한 줄도 안 베끼고** 늘어난 것이 그 덕이다.
  *
  * 🔴 그래서 **저장은 어느 탭에서 눌러도 그 장비 한 벌 전부**가 간다 — 시간당
- * 작업비·세 갈래 공수시간·수리 작업 목록·세 갈래 작업 목록이 한 상태에 함께 산다.
- * 조사 탭에서 조사 것만 보내면 나머지가 지워진다(mutations/repair-labor.ts 가 종류
+ * 작업비·네 갈래 공수시간·수리 작업 목록·네 갈래 작업 목록이 한 상태에 함께 산다.
+ * 한 탭에서 그 탭 것만 보내면 나머지가 지워진다(mutations/repair-labor.ts 가 종류
  * 하나를 갈래마다 통째로 바꾸기 때문이다).
  *
  * ── 장비 종류를 탭으로 가른다 ───────────────────────────────────────────
@@ -54,8 +54,8 @@ import type { RepairLaborKindRow } from "@/lib/db/queries/repair-labor";
  * 저장소가 내자 정리에서 한 번 겪고 규칙으로 굳힌 자리다.
  *
  * ── 🔴 기본 작업비는 **읽기 전용**이다 (2026-09-16) ─────────────────────
- * 예전에는 사람이 적는 칸이었다. 이제 `조사 몫 + 통전 몫 + 서류 몫` 이라 적을 것이
- * 없다 — 세 탭의 공수시간을 고치면 금액이 따라 나온다. 셈은 견적서와 **같은 한
+ * 예전에는 사람이 적는 칸이었다. 이제 `인수 검사 몫 + 출하 검사 몫 + 통전 몫 + 서류 몫`
+ * 이라 적을 것이 없다 — 네 탭의 공수시간을 고치면 금액이 따라 나온다. 셈은 견적서와 **같은 한
  * 곳**에서 온다(base-cost-display.ts → domain/quote-labor-cost.ts).
  *
  * 🔴 DB 의 `base_cost` 칸은 그대로 남아 있다. 화면에서 못 고칠 뿐이고, 저장도 그
@@ -66,29 +66,54 @@ import type { RepairLaborKindRow } from "@/lib/db/queries/repair-labor";
 
 const AMOUNT_FORMAT = new Intl.NumberFormat("ko-KR");
 
-/** 바깥 탭 — 무엇의 비용을 보고 있는가. 갈래 셋은 `repair_labor_scope` 그대로다. */
+/** 바깥 탭 — 무엇의 비용을 보고 있는가. 갈래 넷은 `repair_labor_scope` 그대로다. */
 type LaborSection = "tasks" | RepairLaborScope;
 
+/**
+ * 🔴 **탭 글자에서 「비용」을 뗐다** (2026-12-10).
+ *
+ * 2026-12-10 에 갈래가 넷이 되면서 탭도 다섯이 되었다. 옛 식
+ * (`${갈래} 작업 비용`)을 그대로 두면 다섯 탭의 글자 합이 41자라 한 줄에 안 들어간다.
+ * 「수리 작업 · 인수 검사 · 출하 검사 · 통전 · 서류」는 합 17자로 **예전(넷 · 21자)보다
+ * 오히려 짧다.**
+ *
+ * 🔴 **무엇의 비용인지는 머리글(h2)과 안내문이 온전히 적는다** — 탭만 보고 「인수
+ * 검사라는 작업 목록」으로 읽히면 안 되기 때문이다. 아래 `sectionHeading()` 이 그
+ * 자리이고, 둘이 갈리지 않도록 같은 식을 쓴다.
+ */
 const SECTION_TABS: readonly { key: LaborSection; label: string }[] = [
-  { key: "tasks", label: "수리 작업 비용" },
+  { key: "tasks", label: "수리 작업" },
   ...REPAIR_LABOR_SCOPES.map((scope) => ({
     key: scope as LaborSection,
-    label: `${repairLaborScopeLabels[scope]} 작업 비용`,
+    label: repairLaborScopeLabels[scope],
   })),
 ];
 
-/** 그 탭이 갈래 탭인가. `tasks` 와 갈래 셋을 가르는 자리는 여기 하나다. */
+/**
+ * 머리글(h2)과 안내문이 쓰는 **온전한 이름** — 「인수 검사 작업 비용」.
+ *
+ * 탭은 자리가 없어 「비용」을 뗐지만(위 SECTION_TABS), 머리글에는 적는다. 보고 있는
+ * 것이 **목록이 아니라 비용**이라는 사실이 어딘가에는 적혀 있어야 한다.
+ */
+function sectionHeading(section: LaborSection): string {
+  return section === "tasks"
+    ? "수리 작업 비용"
+    : `${repairLaborScopeLabels[section]} 작업 비용`;
+}
+
+/** 그 탭이 갈래 탭인가. `tasks` 와 갈래 넷을 가르는 자리는 여기 하나다. */
 function scopeOf(section: LaborSection): RepairLaborScope | null {
   return section === "tasks" ? null : section;
 }
 
 /**
- * 갈래 탭 머리말. 셋이 같은 모양이지만 **서류만 `0` 을 받는다**는 한 마디가 다르다
+ * 갈래 탭 머리말. 넷이 같은 모양이지만 **서류만 `0` 을 받는다**는 한 마디가 다르다
  * (schema/repair-labor.ts 의 document_hours — 「서류작업이 없는 장비」는 정하지 않은
  * 것이 아니라 정해진 답이다).
  */
 const SCOPE_INTRO: Record<RepairLaborScope, string> = {
   INVESTIGATION: "아직 모르는 장비는 비워 두세요 — 0시간과 다릅니다.",
+  OUTGOING_INSPECTION: "아직 모르는 장비는 비워 두세요 — 0시간과 다릅니다.",
   POWER_TEST: "아직 모르는 장비는 비워 두세요 — 0시간과 다릅니다.",
   DOCUMENT:
     "서류작업이 없는 장비는 0 을 적고, 아직 모르는 장비는 비워 두세요 — 0시간과 빈 칸은 다릅니다.",
@@ -164,8 +189,9 @@ export default function RepairLaborScreen({
       </div>
 
       <div>
+        {/* 🔴 탭이 아니라 **온전한 이름**을 적는다 — 탭에서 뗀 「비용」이 여기 있다. */}
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-          {SECTION_TABS.find((tab) => tab.key === activeSection)?.label}
+          {sectionHeading(activeSection)}
         </h2>
         {activeScope === null ? (
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
@@ -175,7 +201,9 @@ export default function RepairLaborScreen({
           </p>
         ) : (
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            <b>기본 작업비 안에 {repairLaborScopeLabels[activeScope]}작업이 이미 들어 있습니다.</b>{" "}
+            {/* 🔴 갈래 이름과 「작업」 사이에 **빈칸이 있다** — 2026-12-10 에 이름이 두
+                어절("인수 검사")로 늘어나, 붙여 쓰면 "인수 검사작업"이 된다. */}
+            <b>기본 작업비 안에 {repairLaborScopeLabels[activeScope]} 작업이 이미 들어 있습니다.</b>{" "}
             여기 적는 공수시간이 그 몫이고, 비용은 <b>공수시간 × 시간당 작업비</b>입니다.{" "}
             {SCOPE_INTRO[activeScope]} 아래 <b>{repairLaborScopeLabels[activeScope]} 작업 목록</b>은
             그 시간 안에서 무슨 일을 하는지 적는 곳이라 줄마다의 시간이 없습니다.
@@ -203,7 +231,7 @@ export default function RepairLaborScreen({
             {/* 보고 있는 탭의 목록 건수다. 예전에는 수리 탭에서만 보였다 — 통전
                 탭에는 셀 목록이 없어서, 수리 건수를 그대로 두면 그 숫자가
                 통전작업을 세는 것처럼 읽혔기 때문이다. 이제 탭마다 자기 목록이
-                있으니 각자의 건수를 센다. 🔴 갈래 셋도 **제 갈래의 목록**을 센다 —
+                있으니 각자의 건수를 센다. 🔴 갈래 넷도 **제 갈래의 목록**을 센다 —
                 한 표(power_test_tasks)에 셋이 같이 살아서 안 가르면 셋 다 같은
                 숫자가 뜬다. */}
             <span className="ml-1.5 text-xs font-normal text-zinc-400">
@@ -261,6 +289,8 @@ function KindEditor({
   // 눈으로도 값으로도 갈려야 한다(validation/repair-task-input.ts 의 그 잣대).
   const [scopeHours, setScopeHours] = useState<Record<RepairLaborScope, string>>({
     INVESTIGATION: kind.investigationHours === null ? "" : String(kind.investigationHours),
+    OUTGOING_INSPECTION:
+      kind.outgoingInspectionHours === null ? "" : String(kind.outgoingInspectionHours),
     POWER_TEST: kind.powerTestHours === null ? "" : String(kind.powerTestHours),
     DOCUMENT: kind.documentHours === null ? "" : String(kind.documentHours),
   });
@@ -273,7 +303,7 @@ function KindEditor({
       isOverhaul: task.isOverhaul,
     }))
   );
-  // 🔴 세 목록이 **한 상태에 함께** 산다. 저장이 셋을 함께 실어야 하므로, 보고 있지
+  // 🔴 네 목록이 **한 상태에 함께** 산다. 저장이 넷을 함께 실어야 하므로, 보고 있지
   // 않은 갈래의 목록도 언제나 손에 쥐고 있어야 한다(파일 머리말).
   const [scopeTasks, setScopeTasks] = useState<Record<RepairLaborScope, ScopeTaskRow[]>>(() => {
     const initial = {} as Record<RepairLaborScope, ScopeTaskRow[]>;
@@ -319,6 +349,7 @@ function KindEditor({
   const baseCost = describeBaseCost({
     hourlyRate: hourlyRate.replace(/,/g, ""),
     investigationHours: hoursValues.INVESTIGATION,
+    outgoingInspectionHours: hoursValues.OUTGOING_INSPECTION,
     powerTestHours: hoursValues.POWER_TEST,
     documentHours: hoursValues.DOCUMENT,
   });
@@ -383,14 +414,15 @@ function KindEditor({
     const result = await saveRepairLaborAction({
       fields: {
         // 🔴 어느 탭에서 눌렀든 **한 벌 전부**를 보낸다. 저장은 장비 종류 하나를
-        // 갈래마다 통째로 바꾸므로, 조사 탭에서 조사 것만 보내면 통전·서류 목록이
-        // 지워진다. 세 목록과 세 시간이 여기 다 있어야 한다.
+        // 갈래마다 통째로 바꾸므로, 한 탭에서 그 탭 것만 보내면 나머지 목록이
+        // 지워진다. 네 목록과 네 시간이 여기 다 있어야 한다.
         //
         // 🔴 `baseCost` 는 보내지 않는다 — 화면에서 고칠 수 없는 값이고, 저장도 그
         // 칸을 건드리지 않는다(파일 머리말 · mutations/repair-labor.ts).
         equipmentKind: kind.equipmentKind,
         hourlyRate,
         investigationHours: scopeHours.INVESTIGATION,
+        outgoingInspectionHours: scopeHours.OUTGOING_INSPECTION,
         powerTestHours: scopeHours.POWER_TEST,
         documentHours: scopeHours.DOCUMENT,
         tasks: tasks
@@ -403,6 +435,10 @@ function KindEditor({
           })),
         // 갈래 목록 셋도 한 벌에 함께 간다. 건명만 보낸다 — 이 목록들에는 시간이 없다.
         investigationTasks: filledScopeTasks("INVESTIGATION").map((task) => ({
+          id: task.id,
+          taskName: task.taskName,
+        })),
+        outgoingInspectionTasks: filledScopeTasks("OUTGOING_INSPECTION").map((task) => ({
           id: task.id,
           taskName: task.taskName,
         })),
@@ -433,7 +469,7 @@ function KindEditor({
     const savedMessage =
       scope === null
         ? `${workflowKindLabels[kind.equipmentKind]} 작업 ${result.changedCount}건을 저장했습니다.`
-        : `${workflowKindLabels[kind.equipmentKind]} ${repairLaborScopeLabels[scope]}작업 공수시간 ${
+        : `${workflowKindLabels[kind.equipmentKind]} ${repairLaborScopeLabels[scope]} 작업 공수시간 ${
             scopeHours[scope].trim() === "" ? "'정하지 않음'" : `${scopeHours[scope].trim()}시간`
           } · ${repairLaborScopeLabels[scope]} 작업 ${
             filledScopeTasks(scope).length
@@ -463,10 +499,10 @@ function KindEditor({
           <AmountInput value={hourlyRate} onValueChange={setHourlyRate} className={editInputClass} disabled={disabled} />
           {fieldErrors.hourlyRate && <p className={editErrorClass}>{fieldErrors.hourlyRate}</p>}
         </label>
-        {/* 🔴 **적는 칸이 아니다.** 세 갈래 공수시간의 합이라 적을 것이 없다 —
-            고치려면 조사 · 통전 · 서류 탭의 공수시간을 고친다(파일 머리말). */}
+        {/* 🔴 **적는 칸이 아니다.** 네 갈래 공수시간의 합이라 적을 것이 없다 —
+            고치려면 인수 검사 · 출하 검사 · 통전 · 서류 탭의 공수시간을 고친다(파일 머리말). */}
         <div className="flex flex-col gap-1">
-          <span className={editLabelClass}>기본 작업비 (조사 + 통전 + 서류)</span>
+          <span className={editLabelClass}>기본 작업비 (인수 검사 + 출하 검사 + 통전 + 서류)</span>
           <span className="pt-2 text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
             {baseCost.amountText}
           </span>
@@ -601,7 +637,7 @@ function KindEditor({
   );
 
   /**
-   * 조사 · 통전 · 서류 탭의 몸통. **금액 한 벌 + 작업 목록**이다. 갈래만 달리해
+   * 인수 검사 · 출하 검사 · 통전 · 서류 탭의 몸통. **금액 한 벌 + 작업 목록**이다. 갈래만 달리해
    * **셋이 이 하나를 나눠 쓴다** — 세 벌로 베끼면 한 곳을 고칠 때 세 곳을 고쳐야 한다.
    *
    * 시간당 작업비와 기본 작업비는 수리 작업 탭에서 본다 — 여기 한 번 더 두면 같은

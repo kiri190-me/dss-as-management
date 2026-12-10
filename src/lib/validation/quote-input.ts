@@ -257,6 +257,18 @@ export type QuoteFields = {
    */
   investigationExcluded: boolean;
   /**
+   * 출하 검사를 빼고 청구하는가(2026-12-10) — 위 조사·아래 서류와 **같은 성격의 사람의
+   * 결정**이다. 보내지 않으면 `false` 다(옛 요청이 그대로 동작하고, DB 기본값도 false).
+   *
+   * 🔴 **문서는 이 칸을 보지 않는다 — 금액만 빠진다.** 견적서 양식의 구역은 조사 ·
+   * 수리 · 통전 셋뿐이라 출하 검사가 적히는 자리가 없다(아래 documentExcluded 와 같다).
+   * 「조사작업 제외」가 문서에서 「① 조사작업」까지 빼는 것과 **다르다.**
+   *
+   * 🔴 **뺀 금액을 담는 칸이 없다** — 통전의 laborPowerTestDeduction 같은 짝이 조사에도
+   * 서류에도 출하 검사에도 없다(domain/quote-labor-cost.ts 머리말).
+   */
+  outgoingInspectionExcluded: boolean;
+  /**
    * 통전작업을 빼고 청구하는가 — **사람의 결정**이다. 보내지 않으면 `false` 다
    * (이 칸이 생기기 전에 만들어진 요청이 그대로 동작해야 하고, DB 기본값도
    * false 다).
@@ -461,6 +473,11 @@ export function validateQuoteFields(raw: Record<string, unknown>): ValidateQuote
    * 잘못 읽혀 켜지면 표준 조사 목록이 문서에서 소리 없이 사라진다.
    */
   const investigationExcluded = raw.investigationExcluded === true;
+  /**
+   * 출하 검사 제외(2026-12-10). 위 둘과 같은 규칙 — **켜졌다고 말한 것만 켜짐**이다.
+   * 잘못 읽혀 켜지면 기본 작업비에서 출하 검사 몫이 소리 없이 빠진 채 저장된다.
+   */
+  const outgoingInspectionExcluded = raw.outgoingInspectionExcluded === true;
   const laborPowerTestDeduction = normalizeAmount(
     "laborPowerTestDeduction",
     "통전작업 제외 금액",
@@ -525,6 +542,7 @@ export function validateQuoteFields(raw: Record<string, unknown>): ValidateQuote
       laborEquipmentKind,
       laborBaseCost,
       investigationExcluded,
+      outgoingInspectionExcluded,
       powerTestExcluded,
       laborPowerTestDeduction,
       documentExcluded,

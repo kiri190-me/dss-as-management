@@ -110,6 +110,8 @@ function fields(overrides: Partial<QuoteFields> = {}): QuoteFields {
     laborBaseCost: null,
     // 조사작업 뺌(2026-09-15). 기본은 "빼지 않음" — 옛 견적서와 같은 상태다.
     investigationExcluded: false,
+    // 출하 검사 제외(2026-12-10). 기본은 "빼지 않음" — 옛 견적서와 같은 상태다.
+    outgoingInspectionExcluded: false,
     // 통전작업 제외(2026-09-04). 기본은 "빼지 않음" — 이 기능이 생기기 전에 만든
     // 견적서와 같은 상태다.
     powerTestExcluded: false,

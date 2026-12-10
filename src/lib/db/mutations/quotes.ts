@@ -207,6 +207,14 @@ function toColumnValues(fields: QuoteFields) {
      */
     investigationExcluded: fields.investigationExcluded,
     /**
+     * 출하 검사 제외 — 기본 작업비에서 출하 검사 몫을 뺐는가(2026-12-10). 만들 때도
+     * 고칠 때도 이 한 곳을 지난다 — 빠지면 켜고 저장해도 다시 열었을 때 꺼져 있다.
+     *
+     * 🔴 **금액 짝이 없다**(아래 서류와 같다). 🔴 **문서는 이 칸을 읽지 않는다** —
+     * 견적서에 출하 검사 구역이 없어 금액만 빠진다(schema/quotes.ts 의 그 항목).
+     */
+    outgoingInspectionExcluded: fields.outgoingInspectionExcluded,
+    /**
      * 서류작업 제외 — 기본 작업비에서 서류 몫을 뺐는가(2026-09-16). 만들 때도 고칠 때도
      * 이 한 곳을 지난다 — 빠지면 켜고 저장해도 다시 열었을 때 꺼져 있다.
      *

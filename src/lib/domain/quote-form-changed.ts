@@ -107,6 +107,8 @@ export type QuoteComparableFields = {
   powerTestExcluded: boolean;
   laborPowerTestDeduction: string | null;
   investigationExcluded: boolean;
+  /** 「출하 검사 제외」(2026-12-10). 금액에만 쓰이는 결정이지만 **고침은 고침**이다. */
+  outgoingInspectionExcluded: boolean;
   documentExcluded: boolean;
   isExcelOnly: boolean;
   manualSupplyAmount: string | null;
@@ -147,6 +149,7 @@ const QUOTE_COMPARABLE_FIELD_KEYS: Record<keyof QuoteComparableFields, true> = {
   powerTestExcluded: true,
   laborPowerTestDeduction: true,
   investigationExcluded: true,
+  outgoingInspectionExcluded: true,
   documentExcluded: true,
   isExcelOnly: true,
   manualSupplyAmount: true,
