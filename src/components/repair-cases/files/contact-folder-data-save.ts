@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE,
-  type ContactFolderSaveTargetCategory,
-} from "@/lib/domain/contact-folder-save-targets";
+import { contactFolderPlaceToQuery } from "@/lib/domain/contact-folder-place";
 import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact-folder-copy-notice";
 
 /**
@@ -41,24 +38,28 @@ import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact
  */
 
 /**
- * 🔴 **어느 폴더에 · 어떤 이름으로** 넣을지 (2026-12-10 — [연락서에 저장]의 고르기 창).
+ * 🔴 **어느 자리에 · 어떤 이름으로** 넣을지 (2026-12-10 — [연락서에 저장]의 고르기 창).
  *
  * 🔴 이 값을 **아예 안 주면**(`undefined` · `null`) 주소에 칸이 하나도 안 붙고, 그러면
- * 통로가 2026-10-05 그대로 `DATA` 에 꽂는다. 여러 장을 고른 길이 그 길이다 — 그 창은 파일
- * 하나 전용이라 여러 장에 폴더 · 이름을 물을 자리가 없다(다음 조각 몫).
+ * 통로가 2026-10-05 그대로 `DATA` 에 꽂는다. 창을 거치지 않는 길이 그 길이다.
+ *
+ * 🔴 **2026-12-10 오후에 칸이 바뀌었다** — 창이 **탐색기 모양**이 되면서 고른 값이 분류
+ * 코드 하나(`category`)에서 **자리**(마디들)로 바뀌었다. 🔵 통로의 `?category=` 는
+ * **그대로 살아 있다**(걷어내지 않았다) — 다만 이 화면이 더는 그 칸을 보내지 않는다.
  */
 export type ContactFolderSavePlace = {
   /**
-   * 🔴 `null` 은 **`공통`** 이다 — 창의 기본 선택이고, 「안 골랐다」가 아니다. 그래서
-   * 주소에는 빈 칸이 아니라 또렷한 값(`COMMON`)이 실린다: 이 통로에서 **칸이 없다**는
-   * 것은 `DATA` 를 뜻하므로, 공통을 빈 칸으로 보내면 엉뚱한 폴더로 간다.
+   * 🔴 연락서 폴더 **안에서의** 자리(두 겹까지). **빈 배열은 연락서 폴더 바로 아래**이고,
+   * 「안 골랐다」가 아니다 — 그래서 주소에는 **빈 글자라도 칸이 붙는다**: 이 통로에서
+   * **칸이 없다**는 것은 `DATA` 를 뜻하므로, 맨 위를 빈 칸으로 보내면 엉뚱한 폴더로 간다.
    */
-  category: ContactFolderSaveTargetCategory | null;
+  path: readonly string[];
   /**
    * 🔴 `null` 이면 **서버가 지은 이름 그대로**다 — 창이 그렇게 가려 준다(손대지 않았거나
    * 비웠을 때. domain/contact-folder-save-file-name.ts 의 contactFolderSaveFileNameToSend).
    * 🔴 이 모듈은 **받은 값을 그대로 싼다** — 다듬지도 판정하지도 않는다. 쓸 수 있는
-   * 이름인지는 창이 한 번, **서버가 제 손으로** 한 번 더 본다.
+   * 이름인지는 창이 한 번, **서버가 제 손으로** 한 번 더 본다. 여러 장에 붙는 번호
+   * (` (1)` · ` (2)`)도 **부르는 쪽이** 이미 붙여 넘긴 값이다.
    */
   fileName: string | null;
 };
@@ -67,7 +68,7 @@ export type ContactFolderSavePlace = {
  * 통로 주소. `shrunk` 가 붙으면 본문이 **브라우저가 줄인 사진의 바이트**다.
  *
  * 🔴 `place` 를 안 주면 **2026-10-05 와 한 글자도 다르지 않은 주소**가 나온다 — 그래야
- * 「아무것도 안 고른 사람의 요청」이 달라지지 않았음을 값으로 잴 수 있다.
+ * 「창을 거치지 않은 요청」이 달라지지 않았음을 값으로 잴 수 있다.
  */
 export function contactFolderDataSaveUrl(
   attachmentId: string,
@@ -78,8 +79,8 @@ export function contactFolderDataSaveUrl(
   const params = new URLSearchParams();
   if (shrunkLabel !== undefined) params.set("shrunk", shrunkLabel);
   if (place !== undefined && place !== null) {
-    // 🔴 `공통` 도 또렷한 값으로 보낸다(위 `category` 주석) — 빈 칸은 `DATA` 라는 뜻이다.
-    params.set("category", place.category ?? CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE);
+    // 🔴 **빈 글자라도 칸을 붙인다**(위 `path` 주석) — 칸이 없는 것은 `DATA` 라는 뜻이다.
+    params.set("place", contactFolderPlaceToQuery(place.path));
     // 빈 글자도 「안 적었다」와 같은 뜻이다 — 칸을 붙여 봐야 통로가 똑같이 읽는다.
     if (place.fileName !== null && place.fileName !== "") params.set("name", place.fileName);
   }
@@ -97,7 +98,8 @@ export type DataSaveRequest = {
    */
   shrunk?: { label: string; body: Blob };
   /**
-   * 🔴 사람이 고른 자리(2026-12-10). **안 주면 `DATA`** — 2026-10-05 부터의 길 그대로다.
+   * 🔴 사람이 탐색기형 창에서 고른 **자리**(2026-12-10). **안 주면 `DATA`** — 2026-10-05
+   * 부터의 길 그대로다.
    * 🔴 파일 이름의 **줄기와 꼬리는 여전히 서버가 짓는다**(`shrunk` 의 이름표가 그 꼬리다).
    * 여기 실리는 이름은 그 위에 사람이 **창에서 직접 적은** 것이고, 확장자는 서버가 지은
    * 이름의 것으로 되돌아간다(통로 머리말).
@@ -154,6 +156,45 @@ export async function saveOneToDataFolder(
 }
 
 export type DataSaveProgress = { current: number; total: number };
+
+/**
+ * ============================================================================
+ * 🔴 **「저장 중」 알림의 글자** (2026-12-10 오후 쓰는 분)
+ * ============================================================================
+ * 쓰는 분이 13 장을 한 번에 저장해 보고 말했다 — 「여러건을 한번에 저장할 경우 이렇게
+ * 어정쩡한 화면이 지속되는데, 이러지 말고 **[저장 중] 팝업**을 띄우면 좋을 것 같아.」
+ *
+ * 🔴 **글자를 두 화면이 함께 쓴다.** 띄우는 자리가 둘이고(줄여받기 창 · 저장된 파일 목록)
+ * 두 자리가 서로 다른 말을 하면 같은 일이 두 가지로 보인다.
+ *
+ * 🔴 **단계가 둘**이다 — 브라우저가 사진을 줄이는 동안과, 서버가 공유폴더에 꽂는 동안.
+ * 13 장이면 둘 다 꽤 걸리므로 **지금 무엇을 하는 중인지**를 갈라 적는다. 사진이 아닌
+ * 묶음에는 줄이는 단계가 아예 없다(목록 쪽이 `put` 만 쓴다).
+ * ============================================================================
+ */
+export const CONTACT_FOLDER_SAVE_BUSY_TITLE = "저장 중";
+
+/** 지금 어느 단계인가 — 브라우저가 줄이는 중(`shrink`) · 서버가 꽂는 중(`put`). */
+export type ContactFolderSaveStage = "shrink" | "put";
+
+const SAVE_STAGE_TEXT: Record<ContactFolderSaveStage, string> = {
+  shrink: "사진을 줄이는 중…",
+  put: "연락서 폴더에 넣는 중…",
+};
+
+/**
+ * 「저장 중」 알림 안의 **한 줄**. 🔴 여러 장일 때만 몇 장째인지 붙인다 — 한 장짜리에
+ * 「1장 중 1장째」가 뜨면 읽을 거리만 늘어난다.
+ */
+export function contactFolderSaveBusyText(
+  stage: ContactFolderSaveStage,
+  progress: DataSaveProgress | null
+): string {
+  const text = SAVE_STAGE_TEXT[stage];
+  if (progress === null || progress.total <= 1) return text;
+  // 🔴 `current` 는 **시작한 장**이다(한 건을 보내기 **전에** 올라온다 — saveEachToDataFolder).
+  return `${text} ${progress.total}장 중 ${Math.min(progress.current, progress.total)}장째`;
+}
 
 /**
  * 고른 것들을 **한 건씩 차례로** 꽂는다. 결과는 **건마다** 같은 차례로 돌아온다.

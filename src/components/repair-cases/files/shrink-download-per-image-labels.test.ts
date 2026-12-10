@@ -348,10 +348,13 @@ describe("🔴 「원본 용량으로」는 **정말로 안 줄인다**", () => 
   });
 
   test("★ [DATA에 저장]도 올릴 바이트가 없다 — 서버가 저장된 원본을 꽂는다", () => {
+    /*
+      🔴 2026-12-10 오후에 **글자가 한 줄 늘었다** — 그 갈래에서 「저장 중」 알림의 단계를
+      곧바로 「넣는 중」으로 돌린다(줄일 것이 없으므로 「줄이는 중」을 안 지난다).
+      🔴 **재는 것은 한 글자도 안 바뀌었다**: 그 갈래가 `shrunk` 를 **안 싣는다**는 사실이다.
+    */
     assert.ok(
-      screen.includes(
-        'if (plan.kind === "as-is" || label === null) return { attachmentId: item.id };'
-      ),
+      screen.includes('if (plan.kind === "as-is" || label === null) { setSaveStage("put"); return { attachmentId: item.id }; }'),
       "🔴 원본을 받아서 그대로 되올리면 같은 바이트가 망을 두 번 오간다"
     );
   });

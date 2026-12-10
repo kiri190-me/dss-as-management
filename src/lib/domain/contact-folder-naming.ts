@@ -75,6 +75,32 @@ import {
 export const CONTACT_FOLDER_MAX_NAME_LENGTH = 72;
 
 /**
+ * 🔴 **엑셀이 열 수 있는 전체 경로의 한도**(UTF-16 글자 수). 바로 위 상한도 아래 파일 이름
+ * 상한들도 전부 이 한 숫자에서 나온다 — 2026-12-10 에 경로 예산을 다시 역산하면서 글 속에
+ * 흩어져 있던 숫자를 상수로 꺼냈다(아래 contactFolderFileMaxNameLengthAtDepth 가 쓴다).
+ * Windows 탐색기의 260 자 한도는 이보다 넉넉해 여기서 먼저 걸린다.
+ */
+export const CONTACT_FOLDER_MAX_PATH_LENGTH = 218;
+
+/**
+ * 🔴 연락서 공유폴더 **루트의 글자 수**:
+ * `\\192.168.0.222\2_AS센터\1. 수리 관련\3. 연락서(활용)\2. 연락서` = 49 자.
+ *
+ * 🔴 **값 자체를 적지 않고 길이만 적는다** — 이 파일은 순수 domain 이고 설정값(.env)을
+ * 읽지 않는다. 루트가 한 단계 깊어지는 날 여기 한 줄을 고치면 아래 예산이 전부 따라온다.
+ */
+export const CONTACT_FOLDER_ARCHIVE_ROOT_NAME_LENGTH = 49;
+
+/**
+ * 연락서 폴더 **바로 아래**에 꽂을 때 파일 이름에 남는 글자 수(= 겹 0). 95 다.
+ * 🔴 숫자를 적어 두지 않고 **한도와 루트 길이에서 뽑는다**(아래
+ * contactFolderFileMaxNameLengthAtDepth 머리말에 셈이 있다).
+ */
+export const CONTACT_FOLDER_PATH_BUDGET_FOR_FILE_NAME =
+  CONTACT_FOLDER_MAX_PATH_LENGTH -
+  (CONTACT_FOLDER_ARCHIVE_ROOT_NAME_LENGTH + 1 + CONTACT_FOLDER_MAX_NAME_LENGTH + 1);
+
+/**
  * 신고증상 조각 혼자 쓸 수 있는 글자 수 상한.
  *
  * 🔴 신고증상은 **자유 입력 4000 자**까지 들어온다(validation/repair-case-input.ts 의
@@ -250,17 +276,22 @@ export function contactFolderCategoryFolderName(category: AttachmentCategory): s
 }
 
 /**
- * 올릴 때 **사람이 적는 폴더 이름**의 글자 수 상한 (2026-11-26).
+ * **사람이 적는 폴더 이름**의 글자 수 상한 (2026-11-26).
  *
- * [파일관리]의 올리기 칸에 「폴더 이름 (선택)」이 생겼다 — 적으면 분류 폴더 **안에** 그
- * 이름의 폴더가 서고 파일이 그 안으로 들어간다. 그래서 경로가 **한 겹 더 길어지고**, 그
- * 길이는 아래 파일 이름 상한에서 그대로 빼야 한다(CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_
- * IN_UPLOAD_FOLDER 의 셈).
+ * 🔴 **2026-12-10 — 주인이 바뀌었다.** 이 상수가 생겼을 때의 주인은 [파일 올리기]의
+ * 「폴더 이름 (선택)」이었고, 그 칸은 2026-12-10 에 없어졌다(올린 파일의 자동 공유폴더
+ * 사본과 한 세트였다). 지금의 주인은 **[연락서에 저장]의 탐색기형 고르기 창**에서
+ * 사람이 [새 폴더]로 적는 이름이다 — 같은 물건이라 숫자를 두 벌로 만들지 않았다:
+ * 둘 다 「사람이 적어 공유폴더에 서는 폴더 이름 한 조각」이고, 둘 다 **경로 예산에서
+ * 그만큼을 빼야 한다.**
  *
  * 🔴 **20 자인 까닭은 경로 예산 하나뿐이다.** 한 겹이 길어질수록 파일 이름이 그만큼
  * 짧게 잘리므로, 「적고 싶은 만큼」과 「파일 이름이 안 잘리는 만큼」 사이에서 고른 값이다.
- * 20 자면 `2026-11-26 2차점검` 같은 실제로 적을 법한 이름이 들어가고, 파일 이름 쪽에는
- * 63 자가 남는다(연락서 폴더에 지금 들어 있는 이름들보다 넉넉하다).
+ * 20 자면 `2026-11-26 2차점검` 같은 실제로 적을 법한 이름이 들어간다.
+ *
+ * 🔴 **이 값을 올리면 아래 두 곳이 함께 움직인다** —
+ * CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER(한 겹) 과
+ * contactFolderFileMaxNameLengthAtDepth(두 겹). 식으로 묶어 두었으니 숫자를 따라 적지 말 것.
  */
 export const CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH = 20;
 
@@ -273,11 +304,14 @@ export const CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH = 20;
  * 이름을 짓고, 못 지으면 null」이고 부르는 쪽(storage/contact-folder-archive.ts)이 같은
  * 모양으로 다룬다.
  *
- * 🔴 **자른다 · 거절하지 않는다.** 거절은 사람이 적는 자리(화면 · 통로)에서 미리 한다
- * (domain/contact-folder-upload-folder-name.ts 의 checkContactFolderUploadFolderName —
- * 경로 글자 · 목록이 감추는 이름 · 길이). 여기까지 긴 이름이 내려오는 길은 그 두 겹이
- * 다 빠졌을 때뿐이고, 그때도 **경로 예산은 지켜져야 한다** — 그래서 마지막 자리인 여기는
- * 던지지도 거절하지도 않고 상한까지만 남긴다.
+ * 🔴 **자른다 · 거절하지 않는다.** 거절은 사람이 적는 자리(화면 · 통로)에서 미리 한다 —
+ * 🔵 **2026-12-10 현재 그 검사자는 domain/contact-folder-place.ts 의
+ * checkContactFolderNewFolderName 이다**(경로 글자 · 목록이 감추는 이름 · 길이). 그 전에는
+ * `contact-folder-upload-folder-name.ts` 라는 파일이 그 일을 했는데 [파일 올리기]의 「폴더
+ * 이름 (선택)」이 없어지면서 **파일째 사라졌다** — 없는 파일을 가리키던 이 줄을 그날
+ * 함께 고쳤다. 여기까지 긴 이름이 내려오는 길은 그 두 겹이 다 빠졌을 때뿐이고, 그때도
+ * **경로 예산은 지켜져야 한다** — 그래서 마지막 자리인 여기는 던지지도 거절하지도 않고
+ * 상한까지만 남긴다.
  *
  * 다듬기는 폴더 · 파일 이름과 **같은 한 벌**이다(truncateShareFolderNamePiece 가
  * sanitizeShareFolderNamePiece 를 지난다) — 금지 글자 · 제어문자가 공백이 되고 끝의 점이
@@ -353,6 +387,56 @@ export const CONTACT_FOLDER_FILE_MAX_NAME_LENGTH = 84;
  */
 export const CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER =
   CONTACT_FOLDER_FILE_MAX_NAME_LENGTH - (CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH + 1);
+
+/**
+ * ============================================================================
+ * 🔴 **경로 예산을 다시 역산한다** — 탐색기형 고르기 창 (2026-12-10)
+ * ============================================================================
+ * 위 두 상수(84 · 63)는 **첫 겹이 분류 폴더**라는 전제에서 나왔다 — 그 이름은 이름표 표에서
+ * 오므로 길이가 10 자 아래로 묶여 있다(CONTACT_FOLDER_CATEGORY_MAX_NAME_LENGTH).
+ *
+ * [연락서에 저장]의 고르기 창이 **탐색기 모양**이 되면서 그 전제가 깨졌다 — 이제 **두 겹
+ * 다 사람이 만든 폴더**일 수 있고, 그 이름 상한은 20 자다
+ * (CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH). 첫 겹이 10 에서 20 으로 늘었으므로
+ * 숫자를 **처음부터 다시 뽑는다**:
+ *
+ *   루트 `\\192.168.0.222\2_AS센터\1. 수리 관련\3. 연락서(활용)\2. 연락서` = **49 자**
+ *   경로 = 루트(49) + `\`(1) + 연락서 폴더 이름(최대 72 — CONTACT_FOLDER_MAX_NAME_LENGTH)
+ *          + 겹마다 [`\`(1) + 폴더 이름(최대 20)]
+ *          + `\`(1) + 파일 이름(F)
+ *
+ *   고정 자리 = 49 + 1 + 72 + 1 = **123**
+ *   **엑셀은 전체 경로 218 자를 넘는 파일을 열지 못한다**(위 두 상수와 같은 한도다).
+ *
+ *     겹 0 (연락서 폴더 바로 아래):  123 + F ≤ 218            →  **F ≤ 95**
+ *     겹 1:                          123 + 21 + F ≤ 218       →  **F ≤ 74**
+ *     겹 2:                          123 + 21 + 21 + F ≤ 218  →  **F ≤ 53**
+ *
+ *   = `95 - 겹 × 21` 이다(21 = 폴더 이름 20 + 구분자 1).
+ *
+ * 🔵 **같은 식이 옛 두 숫자도 낸다** — 첫 겹을 10 자(분류 폴더)로 두면 95 − 11 = 84 이고,
+ * 거기에 20 자 한 겹을 더하면 84 − 21 = 63 이다. 식을 바꾼 것이 아니라 **첫 겹에 넣는
+ * 상한이 달라진 것**뿐이다. 그래서 옛 두 상수를 그대로 둔다(분류 폴더로 꽂는 길 셋이
+ * 지금도 그 길이다 — 접수 때의 `공통` · 종류 서류 가져오기 · 올리기 사본).
+ *
+ * 🔴 **적은 글자 수가 아니라 상한(20)을 뺀다** — 위 CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_
+ * IN_UPLOAD_FOLDER 머리말이 적은 그 까닭 그대로다. 실제 길이로 빼면 같은 파일이 **어느
+ * 폴더에 넣느냐에 따라 다른 이름으로 잘리고**, 사람은 그 차이를 설명할 수 없다. 갈림길은
+ * **겹 수 셋**뿐이다.
+ *
+ * 🔴 **알고도 안 막은 것 하나** — 사람이 탐색기에서 **이미 만들어 둔** 폴더는 20 자보다
+ * 길 수 있고(앱이 만든 것이 아니다), 그런 폴더로 들어가 저장하면 실제 경로가 예산을 넘을
+ * 수 있다. 그때도 **저장은 된다** — 리눅스(NAS)의 한도는 경로 전체가 아니라 이름 한 조각
+ * 255 바이트이고(CONTACT_FOLDER_FILE_MAX_NAME_BYTES), 218 은 엑셀이 **열 때**의 한도다.
+ * 길이를 재서 더 깎는 쪽을 고르지 않은 까닭이 바로 윗줄이다.
+ */
+export function contactFolderFileMaxNameLengthAtDepth(depth: number): number {
+  const depths = Number.isFinite(depth) ? Math.max(0, Math.floor(depth)) : 0;
+  return (
+    CONTACT_FOLDER_PATH_BUDGET_FOR_FILE_NAME -
+    depths * (CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH + 1)
+  );
+}
 
 /**
  * 같은 이름의 **바이트 수 상한**(UTF-8).

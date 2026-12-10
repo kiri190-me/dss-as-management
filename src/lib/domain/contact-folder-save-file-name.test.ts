@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import {
   CONTACT_FOLDER_FILE_MAX_NAME_LENGTH,
   contactFolderCopyFileName,
+  numberedContactFolderFileName,
 } from "./contact-folder-naming";
 import {
   CONTACT_FOLDER_SAVE_FILE_NAME_HIDDEN_REASON,
@@ -12,6 +13,7 @@ import {
   checkContactFolderSaveFileName,
   contactFolderSaveFileName,
   contactFolderSaveFileNameDefault,
+  contactFolderSaveFileNameForIndex,
   contactFolderSaveFileNameToSend,
 } from "./contact-folder-save-file-name";
 import { isIgnoredShareFolderEntryName } from "./share-folder-naming";
@@ -205,5 +207,84 @@ describe("⑤ 🔴 손대지 않았거나 비우면 **칸을 안 보낸다**", (
   test("바꾸면 **걷어낸 글자**가 간다", () => {
     assert.equal(contactFolderSaveFileNameToSend("  점검표  ", SOURCE_PATH), "점검표");
     assert.equal(contactFolderSaveFileNameToSend("점검표.xlsx", SOURCE_PATH), "점검표.xlsx");
+  });
+});
+
+describe("⑥ 🔴 **한 이름을 여러 장에 나눠 준다** — 첫 장부터 ` (1)` (2026-12-10)", () => {
+  /*
+    쓰는 분이 처음 말한 것: 「여러파일을 선택한 상태에서 파일 이름을 적는다면 **(1), (2)처럼
+    붙도록** 해줘.」 그것을 「첫 장은 그대로, 둘째부터 (1)」로 지었다가, 쓰는 분이 띄워 보고
+    **말 그대로** 바로잡았다:
+
+      「파일이름을 [연습]이라고 하고 **4개**의 파일을 저장하면
+        [연습 (1)], [연습 (2)], [연습 (3)], [연습 (4)] 로 저장되야 해.」
+
+    🔴 **번호 없는 `연습` 은 한 장도 안 생긴다.** 아래 네 이름을 **하나씩** 값으로 센다 —
+    「번호가 붙는다」만 재면 둘째부터 붙어도 통과한다(그것이 바로 고치기 전의 모양이다).
+  */
+  test("🔴 「연습」 + 네 장 → `연습 (1)` · `(2)` · `(3)` · `(4)` — 하나씩 센다", () => {
+    const typed = "연습.jpg";
+    const names = [0, 1, 2, 3].map((index) => contactFolderSaveFileNameForIndex(typed, index, 4));
+    assert.deepEqual(names, ["연습 (1).jpg", "연습 (2).jpg", "연습 (3).jpg", "연습 (4).jpg"]);
+    // 🔴 **적은 이름 그대로인 파일이 하나도 없다** — 고치기 전에는 첫 장이 그것이었다.
+    assert.equal(names.includes(typed), false, names.join(","));
+  });
+
+  test("🔴 **한 장이면 한 글자도 안 붙는다** — 왜 (1)인지 알 수 없는 이름을 만들지 않는다", () => {
+    // 🔵 쓰는 분이 말한 조건이 「**여러파일을 선택한 상태에서**」다. 위 시험과 같은 줄에서
+    //    센다 — 한쪽만 재면 둘 다에서 번호가 사라지거나 둘 다에 붙어도 통과한다.
+    assert.equal(contactFolderSaveFileNameForIndex("연습.jpg", 0, 1), "연습.jpg");
+    // 🔴 장수가 하나인데 차례가 0 이 아닌 길은 없지만, 울타리를 둘 다 둔다.
+    assert.equal(contactFolderSaveFileNameForIndex("연습.jpg", 1, 1), "연습.jpg");
+  });
+
+  test("확장자가 **번호 뒤에** 그대로 붙는다 — `연습 (1).jpg`", () => {
+    for (const [name, first] of [
+      ["연습.jpg", "연습 (1).jpg"],
+      ["점검표.xlsx", "점검표 (1).xlsx"],
+      ["측정.CSV", "측정 (1).CSV"],
+    ] as const) {
+      assert.equal(contactFolderSaveFileNameForIndex(name, 0, 2), first, name);
+    }
+  });
+
+  test("🔴 **이름을 안 적었으면 번호도 없다** — 장마다 제 원본 이름으로 간다", () => {
+    for (const index of [0, 1, 7]) {
+      assert.equal(contactFolderSaveFileNameForIndex(null, index, 13), null, `차례 ${index}`);
+      assert.equal(contactFolderSaveFileNameForIndex("", index, 13), null, `차례 ${index}`);
+    }
+  });
+
+  test("확장자가 없으면 **끝에** 붙는다 · 맨 앞의 점은 확장자가 아니다", () => {
+    assert.equal(contactFolderSaveFileNameForIndex("점검표", 0, 2), "점검표 (1)");
+    assert.equal(contactFolderSaveFileNameForIndex(".gitignore", 0, 2), ".gitignore (1)");
+    // 점이 여럿이면 **마지막** 점 앞이다(원본 이름 규칙과 같다).
+    assert.equal(contactFolderSaveFileNameForIndex("2026.12.점검표.xlsx", 0, 2), "2026.12.점검표 (1).xlsx");
+  });
+
+  test("🔴 **기존 「비켜 가기」 번호와 뜻이 다르다** — 그 함수를 쓸 수도 고칠 수도 없다", () => {
+    /*
+      🔴 `numberedContactFolderFileName` 은 **디스크에서 빈 번호를 찾아 비켜 가는** 규칙이라
+      **1 이면 한 글자도 안 붙인다**(그 이름이 비어 있으면 그대로 쓴다는 뜻이다). 그래서
+      거기에 1 을 넘기면 첫 장이 `연습` 이 되어 쓰는 분이 바란 것과 어긋난다.
+      🔴 **그 함수를 고치지 않는다** — 공유폴더 세 곳이 그 뜻으로 쓰고 있다.
+    */
+    assert.equal(numberedContactFolderFileName("연습.jpg", 1), "연습.jpg");
+    assert.notEqual(numberedContactFolderFileName("연습.jpg", 1), contactFolderSaveFileNameForIndex("연습.jpg", 0, 4));
+  });
+
+  test("🔴 **번호를 붙인 뒤에도 겹칠 수 있다** — 그 위에서 비켜 가기가 한 번 더 돈다", () => {
+    /*
+      공유폴더에 이미 `연습 (1).jpg` 가 있으면? 🔴 디스크를 보는 것은 **꽂는 함수**이고,
+      그 함수가 이 이름 위에서 「비켜 가기」를 한 번 더 돌려 `연습 (1) (2).jpg` 를 쓴다.
+      보기 좋지는 않지만 **덮어쓰지 않는다**는 것이 이 모듈의 불변식이다(연락서 폴더에는
+      직원이 손으로 넣은 파일이 섞여 있다 — 같은 이름이면 그것은 남의 파일이다).
+      🔵 두 번호가 **끼우는 자리는 같다** — 한 벌을 함께 쓴다(insertShareFolderFileNameSuffix).
+    */
+    const first = contactFolderSaveFileNameForIndex("연습.jpg", 0, 4) ?? "";
+    assert.equal(first, "연습 (1).jpg");
+    assert.equal(numberedContactFolderFileName(first, 2), "연습 (1) (2).jpg");
+    // 🔵 **반대쪽** — 겹치지 않으면 한 글자도 안 더 붙는다(늘 두 번 붙는 것이 아니다).
+    assert.equal(numberedContactFolderFileName(first, 1), "연습 (1).jpg");
   });
 });

@@ -258,10 +258,24 @@ describe("[연락서에 저장] 통로 — 원본으로 지킨다", () => {
       이름**이 아니다 — 그쪽은 여전히 안 적는다(아래 응답 쪽 단언과 같은 규율).
       🔴 **고른 길에서만** 붙는다 — 안 고른 길의 기록 모양이 한 글자도 안 달라져야 한다.
     */
+    /*
+      🔴 **2026-12-10 오후에 자리가 「경로」가 됐다** — 창이 탐색기 모양이 되면서 두 겹까지
+      고를 수 있게 됐다. 그래서 적는 값이 하위 폴더 **이름 하나**에서 **디스크에 실제로 선
+      자리**(마디를 `/` 로 이은 것)로 늘었다. 🔴 **재는 뜻은 한 글자도 안 바뀌었다**:
+      ① 고른 길에만 칸이 붙고 ② 고객 정보가 섞인 연락서 폴더 이름은 여전히 안 적는다.
+    */
+    assert.ok(code.includes("savedFolderName: savedPlacePathOf(result)"), "🔴 고른 자리에 어디에 꽂혔는지를 안 남긴다");
+    // 🔴 분류로 고른 **옛 길**의 기록 모양이 그대로다(공백만 걷어 견준다).
+    const flat = code.replace(/\s+/g, " ");
     assert.ok(
-      code.includes("...(picked === null ? {} : { savedFolderName: result.categoryFolderName })"),
-      "🔴 어디에 꽂혔는지를 안 남기거나, 안 고른 길에도 칸이 붙는다"
+      flat.includes(": { savedFolderName: result.categoryFolderName })"),
+      "🔴 분류로 고른 옛 길의 기록 모양이 달라졌다"
     );
+    // 🔴 **안 고른 길에는 칸이 아예 안 붙는다** — 그 길의 기록 모양이 2026-10-05 그대로여야 한다.
+    assert.ok(flat.includes("picked === null ? {}"), "🔴 안 고른 길에도 칸이 붙는다");
+    // 🔴 적는 자리에 **연락서 폴더 이름**이 섞이지 않는다 — 그 이름에는 고객사 · 모델 · S/N 이 있다.
+    const placePath = code.slice(code.indexOf("function savedPlacePathOf("));
+    assert.equal(placePath.includes("folderName: result.folderName"), false, "🔴 연락서 폴더 이름을 자리에 실었다");
     assert.equal(code.includes("folderName: result.folderName"), false, "🔴 연락서 폴더 이름을 기록에 실었다");
 
     // 응답 · 로그에 경로 · 루트가 없다.

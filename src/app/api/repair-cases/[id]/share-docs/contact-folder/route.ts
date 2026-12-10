@@ -11,11 +11,13 @@ import {
   checkContactFolderSaveFileName,
   contactFolderSaveFileName,
 } from "@/lib/domain/contact-folder-save-file-name";
+import { readContactFolderPlace } from "@/lib/domain/contact-folder-place";
 import { readContactFolderSaveTarget } from "@/lib/domain/contact-folder-save-targets";
 import { checkQuoteFolderRelativePath } from "@/lib/domain/quote-folder-link";
 import {
   copyIntoContactFolder,
   copyIntoContactFolderCommonFolder,
+  copyIntoContactFolderPlace,
   resolveContactFolderArchiveRoot,
   type ContactFolderCopy,
 } from "@/lib/storage/contact-folder-archive";
@@ -46,6 +48,20 @@ import {
  * 덮어쓰지 않기 · 같은 내용이면 안 쓰기 · NFC/NFD · 번호 비켜 가기 · 하위 폴더는 없으면
  * 만들기 · 🔴 **연락서 폴더는 만들지 않기**가 전부 그 함수 한 벌(둘이 같은 몸통을 지난다)의
  * 규율이고, 여기서 한 글자도 다시 적지 않는다.
+ *
+ * ── 🔴 **창이 탐색기 모양이 되면서 칸이 하나 더** (2026-12-10) ───────────
+ * 쓰는 분이 「[분류 목록]중에서 선택하는 방식에서 [공유 폴더]모양으로 … 폴더를 만들기도
+ * 하고, 폴더 속에 폴더를 만들 수도 있도록」을 바랐다. 고른 자리가 **코드 하나**에서
+ * **경로**가 됐으므로 칸이 하나 늘었다:
+ *  · `?place=` — 연락서 폴더 **안에서의** 자리(`/` 로 이은 마디, **두 겹까지**).
+ *    🔴 **칸 이름이 `path` 가 아닌 까닭**은 이 통로에서 `?path=` 가 이미 **가리킨 원본**
+ *    자리를 뜻하기 때문이다 — 두 경로가 한 이름을 나눠 쓰면 주소만 보고 어느 쪽인지 알 수
+ *    없다.
+ *    🔴 **빈 글자는 연락서 폴더 바로 아래**이고 **칸이 아예 없는 것과 다르다**(없으면
+ *    여전히 `공통`). 읽는 규칙은 domain/contact-folder-place.ts 한 자리이고, `..` ·
+ *    절대 경로 · 구분자 · 세 겹째 · 목록이 감추는 이름이 **디스크를 보기 전에** 400 이 된다.
+ *  · 🔴 **`?category=` 와 함께 오면 400** — 같은 것을 두 가지로 말한 요청이라 서버가
+ *    고르면 틀렸을 때 조용히 틀린다. 옛 칸은 **걷어내지 않았다**.
  *
  * ── 🔴 **어떤 이름으로 꽂을지도 사람이 적는다** (2026-11-26) ─────────────
  * 2026-10-08 부터 이 통로는 **공유폴더에서 읽은 원본 이름**을 그대로 넘겼다. 이제 고르는
@@ -127,6 +143,8 @@ type FailureCode =
   | "INVALID_PATH"
   /** 🔴 고를 수 없는 폴더를 보냈다 — 화면에 없는 값이다(역시 디스크를 보기 전이다). */
   | "INVALID_CATEGORY"
+  /** 🔴 고를 수 없는 **자리**를 보냈다 — `..` · 세 겹째 · 감추는 이름(2026-12-10). */
+  | "INVALID_PLACE"
   /** 🔴 쓸 수 없는 파일 이름을 적었다 — 경로 글자 · 제어문자 · 목록이 감추는 이름이다. */
   | "INVALID_FILE_NAME"
   /** 그 자리에 아무것도 없다(바로가기도 여기로 모인다). */
@@ -143,8 +161,23 @@ type FailureCode =
  * 같은 읽개를 쓴다).
  */
 type ContactFolderCopyNote =
-  | { status: "copied"; fileName: string; categoryFolderBlockedByFile: boolean }
-  | { status: "unchanged"; fileName: string; categoryFolderBlockedByFile: boolean }
+  /**
+   * 🔴 `uploadFolderBlockedByFile` 은 **둘째 겹을 고른 길에서만** 붙는다(2026-12-10 —
+   * 탐색기형 창이 두 겹까지 고른다). 한 겹뿐인 길에는 칸이 아예 없고, 화면 읽개도
+   * 「참일 때만」 읽는다(components/…/contact-folder-copy-notice.ts).
+   */
+  | {
+      status: "copied";
+      fileName: string;
+      categoryFolderBlockedByFile: boolean;
+      uploadFolderBlockedByFile?: boolean;
+    }
+  | {
+      status: "unchanged";
+      fileName: string;
+      categoryFolderBlockedByFile: boolean;
+      uploadFolderBlockedByFile?: boolean;
+    }
   /** 🔴 연락서 폴더가 아직 없다 — 만들지 않았다. */
   | { status: "no-folder" }
   /** 맞는 폴더가 여럿이라 어디에 넣을지 앱이 고르지 않았다. */
@@ -221,9 +254,26 @@ export async function POST(
   // ── 8) 어느 폴더에 꽂을 것인가 — 🔴 통로가 **제 손으로** 목록을 본다 ────
   //    칸이 없으면 `공통` 이다(2026-10-08 부터의 동작 그대로). 목록 밖이면 400 —
   //    「모르면 공통」으로 삼키면 사람이 고른 적 없는 폴더에서 파일을 찾게 된다.
-  const target = readContactFolderSaveTarget(request.nextUrl.searchParams.get("category"));
+  const rawCategory = request.nextUrl.searchParams.get("category");
+  const target = readContactFolderSaveTarget(rawCategory);
   if (target === null) {
     return fail(400, "INVALID_CATEGORY", "고를 수 없는 폴더입니다.");
+  }
+
+  // ── 8-2) 🔴 **탐색기형 창이 고른 자리** — `?place=` (2026-12-10) ─────────
+  //    가리킨 **원본** 자리가 이미 `?path=` 를 쓰고 있으므로(위 7), 넣을 자리는 다른
+  //    이름을 쓴다 — 두 경로가 한 칸 이름을 나눠 쓰면 어느 쪽인지 주소만 보고 알 수 없다.
+  //
+  //    🔴 **빈 글자는 연락서 폴더 바로 아래**이고 **칸이 아예 없는 것과 다르다**(없으면
+  //    2026-10-08 부터의 `공통`). 그래서 `get()` 의 `null` 로 가른다.
+  //    🔴 `?category=` 와 **함께 오면 400** — 같은 것을 두 가지로 말한 요청이다.
+  const rawPlace = request.nextUrl.searchParams.get("place");
+  if (rawPlace !== null && rawCategory !== null) {
+    return fail(400, "INVALID_PLACE", "넣을 자리를 두 가지로 보냈습니다.");
+  }
+  const place = rawPlace === null ? null : readContactFolderPlace(rawPlace);
+  if (rawPlace !== null && place === null) {
+    return fail(400, "INVALID_PLACE", "고를 수 없는 자리입니다.");
   }
 
   // ── 9) 어떤 이름으로 꽂을 것인가 — 🔴 역시 디스크를 보기 전이다 ──────────
@@ -264,9 +314,12 @@ export async function POST(
     bytes: read.bytes,
   };
   const result: ContactFolderCopy =
-    target.kind === "category"
-      ? await copyIntoContactFolder({ ...copyInput, category: target.category })
-      : await copyIntoContactFolderCommonFolder(copyInput);
+    place !== null
+      ? // 🔴 탐색기형 창이 고른 자리 — 두 겹까지다. 울타리는 저장 모듈이 제 손으로 다시 본다.
+        await copyIntoContactFolderPlace({ ...copyInput, placeSegments: place })
+      : target.kind === "category"
+        ? await copyIntoContactFolder({ ...copyInput, category: target.category })
+        : await copyIntoContactFolderCommonFolder(copyInput);
 
   // ── 12) 감사 — 🔴 **이번에 새로 꽂았을 때만**(이웃 둘과 같은 규율) ──────
   if (result.status === "copied") {
@@ -302,6 +355,11 @@ function toNote(result: ContactFolderCopy): ContactFolderCopyNote {
       fileName: result.fileName,
       // 🔴 꽂으려던 하위 폴더 자리를 같은 이름의 **파일**이 막아 폴더 바로 아래로 비켜 갔는가.
       categoryFolderBlockedByFile: result.categoryFolderBlockedByFile,
+      // 🔴 **둘째 겹을 고른 길에서만** 칸이 붙는다(2026-12-10) — 한 겹짜리 길의 응답이
+      //    한 글자도 달라지지 않아야 한다.
+      ...(result.uploadFolderBlockedByFile === undefined
+        ? {}
+        : { uploadFolderBlockedByFile: result.uploadFolderBlockedByFile }),
     };
   }
   if (result.status === "no-folder") return { status: "no-folder" };

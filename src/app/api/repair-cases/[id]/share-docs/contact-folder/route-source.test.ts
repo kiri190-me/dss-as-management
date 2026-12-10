@@ -101,8 +101,21 @@ describe("[연락서 폴더에 저장] 통로 — 원본으로 지킨다", () =>
       "고른 분류 폴더에 꽂는 함수를 안 쓴다"
     );
     assert.equal(code.match(/\bcopyIntoContactFolder\(/g)?.length, 1, "분류 폴더에 꽂는 자리가 하나가 아니다");
-    // 🔴 꽂는 호출은 **그 둘이 전부**다 — 세 번째 자리가 생기면 여기서 걸린다.
-    assert.equal(code.match(/copyIntoContactFolder\w*\(/g)?.length, 2, "꽂는 자리가 둘이 아니다");
+    /*
+      🔴 **2026-12-10 오후에 길이 셋이 됐다.** 창이 탐색기 모양이 되면서 사람이 고른 것이
+      분류 코드 하나가 아니라 **자리**가 됐고, 그 자리로 꽂는 길
+      (`copyIntoContactFolderPlace`)이 하나 늘었다. 🔴 **그것도 이미 있던 몸통을 지난다** —
+      저장 모듈의 넷째 위임이고 꽂는 규율(덮어쓰지 않기 · NFC/NFD · 번호 비켜 가기 ·
+      연락서 폴더는 안 만들기)을 통로가 새로 쓰지 않았다.
+      🔴 **옛 두 길은 그대로 산다**(위 두 단언) — `?category=` 로 오는 요청이 한 글자도
+      달라지지 않아야 한다.
+    */
+    assert.ok(
+      code.includes("copyIntoContactFolderPlace({ ...copyInput, placeSegments: place })"),
+      "고른 자리에 꽂는 함수를 안 쓴다"
+    );
+    // 🔴 꽂는 호출은 **그 셋이 전부**다 — 네 번째 자리가 생기면 여기서 걸린다.
+    assert.equal(code.match(/copyIntoContactFolder\w*\(/g)?.length, 3, "꽂는 자리가 셋이 아니다");
     // 🔴 `DATA` 로 새는 길은 여전히 없다 — 사람이 측정 자료를 넣는 자리는 고를 거리가 아니다.
     for (const forbidden of ["copyIntoContactFolderDataFolder", "CONTACT_FOLDER_DATA_FOLDER_NAME"]) {
       assert.equal(code.includes(forbidden), false, `다른 자리로 가는 길이 섞였다: ${forbidden}`);
@@ -110,11 +123,22 @@ describe("[연락서 폴더에 저장] 통로 — 원본으로 지킨다", () =>
 
     // ② 🔴 **안 고르면 `공통`** — 가르는 일을 통로가 제 손으로 적지 않고 domain 하나를 부른다.
     assert.ok(postBody.includes("readContactFolderSaveTarget("), "고른 값을 가르는 함수를 안 쓴다");
-    assert.ok(
-      postBody.includes('readContactFolderSaveTarget(request.nextUrl.searchParams.get("category"))'),
-      "고른 값이 `?category=` 에서 오지 않는다"
-    );
+    // 🔴 2026-12-10 — 값을 **한 번 더 쓰게 되어**(`?place=` 와 함께 오면 400) 읽는 줄이
+    //    한 줄 위로 올라갔다. 🔴 **어디서 오는지는 그대로** `?category=` 다.
+    assert.ok(postBody.includes('request.nextUrl.searchParams.get("category")'), "고른 값이 `?category=` 에서 오지 않는다");
+    assert.ok(postBody.includes("readContactFolderSaveTarget(rawCategory)"), "고른 값을 그 칸에서 안 읽는다");
     assert.ok(postBody.includes('target.kind === "category"'), "고른 갈래로 가르지 않는다");
+    /*
+      🔴 **2026-12-10 — 자리를 두 가지로 말한 요청은 400 이다.** `?place=`(탐색기가 고른
+      자리)와 `?category=`(2026-11-18 의 분류 코드)가 함께 오면 어느 쪽을 따를지 서버가
+      고르게 되는데, 고르면 틀렸을 때 **조용히** 틀린다.
+    */
+    assert.ok(postBody.includes('request.nextUrl.searchParams.get("place")'), "자리 칸을 안 읽는다");
+    assert.ok(
+      postBody.includes("rawPlace !== null && rawCategory !== null"),
+      "🔴 두 칸이 함께 와도 거절하지 않는다"
+    );
+    assert.ok(postBody.includes("readContactFolderPlace(rawPlace)"), "자리를 가르는 domain 함수를 안 쓴다");
     // 🔴 이름표 · 폴더 이름 · 분류 목록을 통로가 **베껴 적지 않았다**.
     for (const forbidden of [
       "contactFolderCategoryFolderName",

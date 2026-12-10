@@ -3,11 +3,8 @@
 import { useState } from "react";
 
 import { isExecutableExtension, normalizeFileExtension } from "@/lib/domain/attachment-allowlist";
-import {
-  contactFolderSaveTargetLabel,
-  type ContactFolderSaveTargetCategory,
-} from "@/lib/domain/contact-folder-save-targets";
-import { contactFolderShareDocSaveNotice, type ContactFolderCopyNote } from "./contact-folder-copy-notice";
+import { contactFolderPlaceToQuery } from "@/lib/domain/contact-folder-place";
+import { contactFolderPickedSaveNotice, type ContactFolderCopyNote } from "./contact-folder-copy-notice";
 import ShareDocFolderPickerDialog from "./ShareDocFolderPickerDialog";
 import { saveShareDocToContactFolder } from "./share-doc-contact-folder-save";
 
@@ -19,15 +16,16 @@ import { saveShareDocToContactFolder } from "./share-doc-contact-folder-save";
  * 서류」 — 에서 **[열기] 옆**에 선다. 누르면 그 줄이 가리킨 「1. 수리 관련」 서류함의
  * 파일이 **이 건의 연락서 폴더**에 들어간다.
  *
- * ── 🔴 누르면 **먼저 고르는 창**이 뜬다 (2026-11-18) ────────────────────
- * 2026-10-08 에는 누르는 즉시 `공통` 에 꽂았다. 이제 창이 하나 서고
- * (ShareDocFolderPickerDialog — `공통` + 서류 분류 열셋. 2026-11-18 에는 열둘이었고
- * 2026-11-26 에 `DATA` 가 들어왔다), 거기서 [저장]을 눌러야 요청이
- * 나간다. 🔴 **아무것도 고르지 않으면 `공통`** 이라 늘 하던 일은 한 걸음도 길어지지 않고,
- * 🔴 **[취소]면 요청이 한 번도 나가지 않는다**(창을 닫을 뿐이다).
+ * ── 🔴 누르면 **먼저 고르는 창**이 뜬다 (2026-11-18 · 2026-12-10 탐색기로) ──
+ * 2026-10-08 에는 누르는 즉시 `공통` 에 꽂았다. 2026-11-18 에 창이 하나 섰고(분류 라디오
+ * 목록), 2026-12-10 에 쓰는 분 요청으로 그 창이 **탐색기 모양**이 됐다
+ * (ShareDocFolderPickerDialog — 그 건의 연락서 폴더 안을 걸어 다니며 [새 폴더]로 만들기도
+ * 한다). 거기서 **[이 위치에 저장]**을 눌러야 요청이 나간다.
+ * 🔴 **창이 열리면 `DATA` 에 서 있다**(쓰는 분이 정한 기본 자리) — 아무 데도 안 가고
+ * 누르면 거기 들어간다. 🔴 **[취소]면 저장 요청이 한 번도 나가지 않는다**(창을 닫을 뿐이다).
  *
- * 🔴 **고를 거리를 이 파일이 정하지 않는다** — 목록도 이름표도 창도 아니고
- * domain/contact-folder-save-targets.ts 한 자리에서 온다.
+ * 🔴 **고를 거리를 이 파일이 정하지 않는다** — 자리도 규칙도 창도 아니고
+ * domain/contact-folder-place.ts 와 **그 건의 공유폴더 실제 내용**에서 온다.
  *
  * 🔴 **2026-11-26 — 그 창에서 파일 이름도 적는다**(사용자 요청). 이 파일이 하는 일은
  * 창이 준 이름을 **그대로 실어 보내는 것**뿐이다 — 기본값도 검사도 「보낼까 말까」도
@@ -57,8 +55,8 @@ import { saveShareDocToContactFolder } from "./share-doc-contact-folder-save";
  * ── 🔴 결과를 그 줄 옆에서 말한다 ───────────────────────────────────────
  * 넣었다 / 같은 내용이 이미 있다 / 연락서 폴더가 없다(만드는 길을 가리킨다) / 맞는
  * 폴더가 여럿이다 — 문장은 **[DATA에 저장]과 같은 몸통**에서 나온다
- * (contact-folder-copy-notice.ts 의 contactFolderShareDocSaveNotice). 🔴 **넣은 폴더
- * 이름을 그 문장에 함께 넘긴다** — 고른 자리가 열넷이라, 말이 `공통` 에 박혀 있으면
+ * (contact-folder-copy-notice.ts 의 contactFolderPickedSaveNotice). 🔴 **넣은 자리를
+ * 그 문장에 함께 넘긴다** — 고를 자리가 그 폴더 안 전부라, 말이 `공통` 에 박혀 있으면
  * `견적서` 에 넣고도 화면은 `공통` 을 가리켜 사람이 빈 폴더를 열어 본다. 🔴 저장 팝업에
  * 싣지 않는다: 그 팝업은 0.5 초 뒤 저절로 닫히는 성공 전용이라 읽어야 하는 문장을 담을
  * 자리가 아니다.
@@ -131,24 +129,26 @@ export default function ShareDocContactFolderButton({
   /** 창이 떠 있는가. 🔴 처음에는 닫혀 있다 — 단추를 누르기 전에는 아무것도 안 그려진다. */
   const [picking, setPicking] = useState(false);
   /**
-   * **이번에 넣은 폴더의 이름.** 결과 한 줄이 어느 폴더를 가리킬지가 여기서 정해진다 —
-   * 🔴 결과와 함께 남아야 하므로 고른 값(picked)이 아니라 **말할 이름**을 담아 둔다.
+   * **이번에 넣은 자리.** 결과 한 줄이 어느 폴더를 가리킬지가 여기서 정해진다 —
+   * 🔴 결과와 함께 남아야 하므로 고른 값이 아니라 **말할 글자**를 담아 둔다.
+   * 🔵 빈 글자는 **연락서 폴더 바로 아래**이고, 그때는 말이 갈라진다
+   * (contactFolderPickedSaveNotice).
    */
-  const [savedFolderName, setSavedFolderName] = useState(contactFolderSaveTargetLabel(null));
+  const [savedPlaceLabel, setSavedPlaceLabel] = useState("");
 
   /**
    * 🔴 `fileName` 이 `null` 이면 **원본 이름 그대로**다(창이 그렇게 가려 준다) — 그때
    * 나가는 주소는 2026-11-18 과 한 글자도 다르지 않다. 이름을 여기서 다듬지도 가리지도
    * 않는다: 판정은 창과 통로가 **같은 domain 함수**로 한다.
    */
-  async function handleSave(category: ContactFolderSaveTargetCategory | null, fileName: string | null) {
+  async function handleSave(place: readonly string[], fileName: string | null) {
     if (busy) return;
     setBusy(true);
     setNote(null);
-    setSavedFolderName(contactFolderSaveTargetLabel(category));
+    setSavedPlaceLabel(contactFolderPlaceToQuery(place));
     try {
       // 🔴 던지지 않는다 — 무슨 일이 나도 note 하나로 끝난다(그 모듈의 약속).
-      setNote(await saveShareDocToContactFolder({ repairCaseId, relativePath, category, fileName }));
+      setNote(await saveShareDocToContactFolder({ repairCaseId, relativePath, place, fileName }));
     } finally {
       setBusy(false);
       // 🔴 끝나면 **무조건** 알린다 — 넣었든 못 넣었든. [DATA에 저장]이 하는 그대로다
@@ -163,7 +163,7 @@ export default function ShareDocContactFolderButton({
   }
 
   // 한 줄짜리 결과지만 문장은 **여러 건을 모으는 그 함수**에서 나온다 — 말이 갈라지지 않게.
-  const notice = note === null ? null : contactFolderShareDocSaveNotice([note], savedFolderName);
+  const notice = note === null ? null : contactFolderPickedSaveNotice([note], savedPlaceLabel);
 
   return (
     <span className="print:hidden flex min-w-0 flex-col items-end gap-0.5 text-right">
@@ -187,12 +187,14 @@ export default function ShareDocContactFolderButton({
       )}
       {picking && (
         <ShareDocFolderPickerDialog
-          relativePath={relativePath}
-          /* 🔴 [취소]는 닫기만 한다 — 요청이 한 번도 나가지 않는다. */
+          repairCaseId={repairCaseId}
+          /* 🔴 한 줄짜리 길이라 가리킴 하나다 — 창이 이름 칸의 기본값을 여기서 뽑는다. */
+          subjects={[relativePath]}
+          /* 🔴 [취소]는 닫기만 한다 — 저장 요청이 한 번도 나가지 않는다. */
           onCancel={() => setPicking(false)}
-          onSave={(category, fileName) => {
+          onSave={(place, fileName) => {
             setPicking(false);
-            void handleSave(category, fileName);
+            void handleSave(place, fileName);
           }}
         />
       )}

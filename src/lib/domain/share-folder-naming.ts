@@ -141,6 +141,26 @@ export function matchesShareFolderPrefix(
 }
 
 /**
+ * 파일 이름의 **확장자 앞에** 꼬리를 끼운다.
+ *
+ *   `사진.jpg` + ` (2)` → `사진 (2).jpg`
+ *   `이름`     + ` (2)` → `이름 (2)`       (확장자가 없으면 끝에 붙인다)
+ *   `.gitignore` + ` (2)` → `.gitignore (2)` (맨 앞의 점은 확장자 구분자가 아니다)
+ *
+ * 🔴 **끼우는 자리를 세는 규칙을 한 벌로 둔다**(2026-12-10). 이 규칙을 쓰는 번호가 둘이
+ * 되었기 때문이다 — ① 같은 이름이 이미 있어 **비켜 가는** 번호(바로 아래
+ * numberedShareFolderFileName), ② 한 이름을 **여러 장에 나눠 주는** 번호
+ * (domain/contact-folder-save-file-name.ts). 둘은 뜻도 세는 법도 다르지만 **끼우는 자리는
+ * 같아야 한다** — 두 벌로 적으면 한쪽만 고쳐져 같은 폴더 안에서 `사진 (1).jpg` 와
+ * `사진.jpg (1)` 이 섞인다.
+ */
+export function insertShareFolderFileNameSuffix(name: string, suffix: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return `${name}${suffix}`;
+  return `${name.slice(0, dot)}${suffix}${name.slice(dot)}`;
+}
+
+/**
  * 같은 이름이 이미 있을 때의 후보 이름: `n = 1` 이면 그대로, 2 이상이면 **확장자 앞에**
  * ` (n)` 을 넣는다.
  *
@@ -154,9 +174,7 @@ export function matchesShareFolderPrefix(
  */
 export function numberedShareFolderFileName(name: string, n: number): string {
   if (n === 1) return name;
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return `${name} (${n})`;
-  return `${name.slice(0, dot)} (${n})${name.slice(dot)}`;
+  return insertShareFolderFileNameSuffix(name, ` (${n})`);
 }
 
 /** 바이트 수를 세는 자(바로 아래 shareFolderNameByteLength). 한 벌만 만들어 둔다. */

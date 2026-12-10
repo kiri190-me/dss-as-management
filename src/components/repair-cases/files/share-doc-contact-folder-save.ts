@@ -1,6 +1,6 @@
 "use client";
 
-import type { ContactFolderSaveTargetCategory } from "@/lib/domain/contact-folder-save-targets";
+import { contactFolderPlaceToQuery } from "@/lib/domain/contact-folder-place";
 import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact-folder-copy-notice";
 
 /**
@@ -21,11 +21,13 @@ import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact
  * 🔴 **다른 것은 보내는 값 하나**다 — 첨부 id 가 아니라 **공유폴더 루트 기준 상대 경로**다.
  * 그 값은 서버가 다시 검사한다(통로 머리말 — 화면이 보낸 경로를 믿지 않는다).
  *
- * ── 🔴 **어느 폴더에 넣을지** 함께 보낸다 (2026-11-18) ───────────────────
- * 고르는 창이 생기면서 값이 하나 늘었다 — `?category=`. 🔴 **`공통` 이면 붙이지 않는다**:
- * 아무것도 고르지 않은 사람의 요청이 2026-10-08 과 **한 글자도 달라지지 않게** 하려는
- * 것이고, 통로의 기본값도 그래서 `공통` 이다. 고른 값이 쓸 수 있는 것인지는 **서버가 제
- * 손으로** 다시 본다(domain/contact-folder-save-targets.ts).
+ * ── 🔴 **어느 자리에 넣을지** 함께 보낸다 (2026-11-18 · 2026-12-10) ──────
+ * 2026-11-18 에 고르는 창이 생기면서 값이 하나 늘었다(`?category=` — 분류 코드 하나).
+ * 2026-12-10 에 그 창이 **탐색기 모양**이 되면서 고른 값이 **자리**가 됐고, 칸 이름도
+ * `&place=` 로 바뀌었다. 🔴 **안 고르면 칸을 붙이지 않는다**: 요청이 2026-10-08 과 **한
+ * 글자도 달라지지 않게** 하려는 것이고, 통로의 기본값도 그래서 `공통` 이다. 보낸 값이 쓸
+ * 수 있는 자리인지는 **서버가 제 손으로** 다시 본다(domain/contact-folder-place.ts).
+ * 🔵 통로의 `?category=` 는 걷어내지 않았다 — 이 화면이 더는 그 칸을 안 보낼 뿐이다.
  *
  * ── 🔴 **어떤 이름으로 넣을지**도 함께 보낸다 (2026-11-26) ───────────────
  * 고르는 창에 파일 이름 칸이 붙으면서 값이 하나 더 늘었다 — `?name=`. 🔴 **`category` 와
@@ -35,7 +37,7 @@ import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact
  * 모듈은 **받은 값을 그대로 싼다**(여기서 다듬거나 판정하지 않는다). 쓸 수 있는 이름인지는
  * 창이 한 번, **서버가 제 손으로** 한 번 더 본다.
  *
- * 🔴 `&category=` **뒤**에 붙인다 — 칸 차례가 바뀌면 주소가 달라져, 「안 고르고 안 적으면
+ * 🔴 `&place=` **뒤**에 붙인다 — 칸 차례가 바뀌면 주소가 달라져, 「안 고르고 안 적으면
  * 예전 주소 그대로」를 재는 시험이 가려내지 못하는 변화가 생긴다.
  *
  * fetch 를 바꿔 끼울 수 있다 — 네트워크 없이 값으로 시험한다.
@@ -43,30 +45,38 @@ import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact
  */
 
 /**
- * 통로 주소. 가리킨 자리는 `?path=` 로 간다(목록 통로 둘과 같은 모양).
- * 🔴 고른 분류는 `&category=`, 적은 이름은 `&name=` 으로 붙고, **둘 다 `null` 이면 칸
- * 자체가 없다**(머리말).
+ * 통로 주소. 가리킨 **원본** 자리는 `?path=` 로 간다(목록 통로 둘과 같은 모양).
+ *
+ * 🔴 **넣을 자리는 `&place=`** 다(2026-12-10) — `?path=` 가 이미 원본 자리를 뜻하므로 한
+ * 이름을 나눠 쓸 수 없다. 🔴 **안 주면(`null`) 칸 자체가 없고**, 그때는 통로가 2026-10-08
+ * 부터의 `공통` 에 꽂는다. 🔴 **빈 배열은 칸이 붙는다**(빈 글자) — 그것은 「연락서 폴더
+ * 바로 아래」라는 또렷한 자리이고 「안 골랐다」가 아니다.
+ *
+ * 적은 이름은 `&name=` 으로 붙고, 비었으면 칸 자체가 없다.
  */
 export function shareDocContactFolderSaveUrl(
   repairCaseId: string,
   relativePath: string,
-  category: ContactFolderSaveTargetCategory | null = null,
+  place: readonly string[] | null = null,
   fileName: string | null = null
 ): string {
   const url = `/api/repair-cases/${encodeURIComponent(repairCaseId)}/share-docs/contact-folder?path=${encodeURIComponent(
     relativePath
   )}`;
-  const withCategory = category === null ? url : `${url}&category=${encodeURIComponent(category)}`;
+  const withPlace = place === null ? url : `${url}&place=${encodeURIComponent(contactFolderPlaceToQuery(place))}`;
   // 빈 글자도 「안 적었다」와 같은 뜻이다 — 칸을 붙여 봐야 통로가 똑같이 원본 이름으로 읽는다.
-  return fileName === null || fileName === "" ? withCategory : `${withCategory}&name=${encodeURIComponent(fileName)}`;
+  return fileName === null || fileName === "" ? withPlace : `${withPlace}&name=${encodeURIComponent(fileName)}`;
 }
 
 export type ShareDocSaveRequest = {
   repairCaseId: string;
   /** 🔴 공유폴더 루트 **기준 상대 경로**. 가리킴 한 줄이 들고 있는 값 그대로다. */
   relativePath: string;
-  /** 🔴 사람이 고른 폴더. **`null`(또는 안 줌)이면 `공통`** — 지금까지와 같다. */
-  category?: ContactFolderSaveTargetCategory | null;
+  /**
+   * 🔴 사람이 탐색기형 창에서 고른 **자리**(연락서 폴더 안에서의 마디, 두 겹까지).
+   * **`null`(또는 안 줌)이면 `공통`** — 2026-10-08 부터의 길 그대로다.
+   */
+  place?: readonly string[] | null;
   /** 🔴 사람이 적은 파일 이름. **`null`(또는 안 줌)이면 원본 이름 그대로** — 지금까지와 같다. */
   fileName?: string | null;
 };
@@ -108,7 +118,7 @@ export async function saveShareDocToContactFolder(
       shareDocContactFolderSaveUrl(
         request.repairCaseId,
         request.relativePath,
-        request.category ?? null,
+        request.place ?? null,
         request.fileName ?? null
       ),
       { method: "POST" }

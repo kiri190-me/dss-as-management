@@ -55,22 +55,36 @@ describe("① 통로 주소 — 가리킨 자리는 `?path=` 로 가고 싸인�
     assert.equal(decodeURIComponent(url.split("?path=")[1]), SOURCE);
   });
 
-  test("🔴 **안 고르면 `category` 칸이 아예 없다** — 2026-10-08 의 주소 그대로다", () => {
-    // 주지 않았을 때와 `공통`(null)을 똑똑히 준 때가 같은 주소다.
+  test("🔴 **안 고르면 자리 칸이 아예 없다** — 2026-10-08 의 주소 그대로다", () => {
+    /*
+      🔴 **2026-12-10 오후에 칸 이름이 바뀐 자리다**(`&category=` → `&place=`). 창이 탐색기
+      모양이 되면서 고른 값이 분류 코드 하나에서 **자리**가 됐기 때문이다. 🔴 **지키는
+      규율은 한 글자도 안 바뀌었다**: 「안 고르면 칸이 없다 = 2026-10-08 의 주소 그대로」.
+      🔵 통로의 `?category=` 는 걷어내지 않았다 — 이 화면이 더는 그 칸을 안 보낼 뿐이다.
+    */
+    // 주지 않았을 때와 `null` 을 똑똑히 준 때가 같은 주소다.
     assert.equal(shareDocContactFolderSaveUrl(CASE_ID, SOURCE, null), shareDocContactFolderSaveUrl(CASE_ID, SOURCE));
+    assert.equal(shareDocContactFolderSaveUrl(CASE_ID, SOURCE).includes("place="), false);
+    // 🔴 옛 칸 이름도 안 붙는다 — 둘이 함께 오면 통로가 400 이다.
     assert.equal(shareDocContactFolderSaveUrl(CASE_ID, SOURCE).includes("category"), false);
   });
 
-  test("🔴 고른 폴더는 `&category=` 로 간다 — 경로 칸을 건드리지 않는다", () => {
-    // 🔴 여기 적혀 있던 `"QUOTE"` 는 2026-12-10 에 고를 거리에서 나갔다(수리 건에서 거둔
-    //    다섯 중 하나 — domain/contact-folder-save-targets.ts). 이제 **타입이 받지
-    //    않으므로** 남아 있는 분류로 바꿔 적는다. 재는 것(고른 값이 `&category=` 로
-    //    실리는가)은 한 글자도 달라지지 않았다.
-    const url = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "INSPECTION_REPORT");
-    assert.ok(url.endsWith("&category=INSPECTION_REPORT"), url);
-    // 앞의 `?path=` 는 한 글자도 달라지지 않는다.
+  test("🔴 고른 자리는 `&place=` 로 간다 — 경로 칸을 건드리지 않는다", () => {
+    const url = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["검사 보고서"]);
+    assert.ok(url.endsWith(`&place=${encodeURIComponent("검사 보고서")}`), url);
+    // 앞의 `?path=` 는 한 글자도 달라지지 않는다 — 🔴 **원본 자리와 넣을 자리는 다른 칸**이다.
     assert.ok(url.startsWith(shareDocContactFolderSaveUrl(CASE_ID, SOURCE)), url);
-    assert.equal(decodeURIComponent(url.split("?path=")[1].split("&category=")[0]), SOURCE);
+    assert.equal(decodeURIComponent(url.split("?path=")[1].split("&place=")[0]), SOURCE);
+
+    // 🔴 **두 겹은 `/` 로 이어 간다** — 통로가 같은 구분자로 다시 쪼갠다.
+    const deep = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["DATA", "1차 측정"]);
+    assert.equal(decodeURIComponent(deep.split("&place=")[1]), "DATA/1차 측정");
+
+    // 🔴 **빈 배열에는 칸이 붙는다**(빈 값) — 「연락서 폴더 바로 아래」는 또렷한 자리이지
+    //    「안 골랐다」가 아니다. 둘이 섞이면 통로가 `공통` 으로 읽어 엉뚱한 폴더로 간다.
+    const top = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, []);
+    assert.ok(top.endsWith("&place="), top);
+    assert.notEqual(top, shareDocContactFolderSaveUrl(CASE_ID, SOURCE));
   });
 
   test("🔴 **안 적으면 `name` 칸이 아예 없다** — 2026-11-18 의 주소 그대로다(2026-11-26)", () => {
@@ -82,8 +96,8 @@ describe("① 통로 주소 — 가리킨 자리는 `?path=` 로 가고 싸인�
         JSON.stringify(empty)
       );
       assert.equal(
-        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "INSPECTION_REPORT", empty),
-        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "INSPECTION_REPORT"),
+        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["검사 보고서"], empty),
+        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["검사 보고서"]),
         JSON.stringify(empty)
       );
     }
@@ -92,21 +106,21 @@ describe("① 통로 주소 — 가리킨 자리는 `?path=` 로 가고 싸인�
 
   test("🔴 적은 이름은 `&name=` 으로 가고 **싸인다** — 한글 · 공백이 섞여 있다", () => {
     const typed = "점검표 2026 최종.xlsx";
-    const url = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "CHECKLIST", typed);
+    const url = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["점검표"], typed);
 
-    // 🔴 칸 차례는 `category` → `name` 이다 — 차례가 흔들리면 「예전 주소 그대로」를 재는
+    // 🔴 칸 차례는 `place` → `name` 이다 — 차례가 흔들리면 「예전 주소 그대로」를 재는
     //    시험이 가려내지 못하는 변화가 생긴다.
-    assert.ok(url.startsWith(shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "CHECKLIST")), url);
+    assert.ok(url.startsWith(shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["점검표"])), url);
     assert.ok(url.endsWith(`&name=${encodeURIComponent(typed)}`), url);
     assert.equal(url.includes(" "), false, url);
     assert.equal(decodeURIComponent(url.split("&name=")[1]), typed);
     // 앞의 두 칸은 한 글자도 달라지지 않는다.
-    assert.equal(decodeURIComponent(url.split("?path=")[1].split("&category=")[0]), SOURCE);
+    assert.equal(decodeURIComponent(url.split("?path=")[1].split("&place=")[0]), SOURCE);
   });
 
-  test("폴더를 안 고르고 이름만 적어도 간다 — 두 칸이 서로 묶여 있지 않다", () => {
+  test("자리를 안 고르고 이름만 적어도 간다 — 두 칸이 서로 묶여 있지 않다", () => {
     const url = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, null, "점검표.xlsx");
-    assert.equal(url.includes("category"), false, url);
+    assert.equal(url.includes("place="), false, url);
     assert.ok(url.includes("&name="), url);
   });
 });
@@ -122,38 +136,38 @@ describe("② 🔴 몸통을 보내지 않는다 — 바이트는 브라우저�
     assert.equal(calls[0].url, shareDocContactFolderSaveUrl(CASE_ID, SOURCE));
   });
 
-  test("🔴 고른 폴더를 **그 한 번의 요청에 실어** 보낸다 — 요청이 늘지 않는다", async () => {
+  test("🔴 고른 자리를 **그 한 번의 요청에 실어** 보낸다 — 요청이 늘지 않는다", async () => {
     const { impl, calls } = fetchReturning({ contactFolderCopy: { status: "copied", fileName: "체크시트.xlsx" } });
-    await saveShareDocToContactFolder({ repairCaseId: CASE_ID, relativePath: SOURCE, category: "CHECKLIST" }, impl);
+    await saveShareDocToContactFolder({ repairCaseId: CASE_ID, relativePath: SOURCE, place: ["점검표"] }, impl);
 
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "CHECKLIST"));
-    assert.ok(calls[0].url.includes("&category=CHECKLIST"), calls[0].url);
+    assert.equal(calls[0].url, shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["점검표"]));
+    assert.ok(calls[0].url.includes(`&place=${encodeURIComponent("점검표")}`), calls[0].url);
   });
 
   test("🔴 적은 이름도 **그 한 번의 요청에 실어** 보낸다 — 요청이 늘지 않는다", async () => {
     const { impl, calls } = fetchReturning({ contactFolderCopy: { status: "copied", fileName: "점검표.xlsx" } });
     const note = await saveShareDocToContactFolder(
-      { repairCaseId: CASE_ID, relativePath: SOURCE, category: "CHECKLIST", fileName: "점검표.xlsx" },
+      { repairCaseId: CASE_ID, relativePath: SOURCE, place: ["점검표"], fileName: "점검표.xlsx" },
       impl
     );
 
     assert.deepEqual(note, { status: "copied", fileName: "점검표.xlsx" });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].method, "POST");
-    assert.equal(calls[0].url, shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "CHECKLIST", "점검표.xlsx"));
+    assert.equal(calls[0].url, shareDocContactFolderSaveUrl(CASE_ID, SOURCE, ["점검표"], "점검표.xlsx"));
   });
 
-  test("🔴 안 고르면(또는 `공통`) 주소가 **예전 그대로**다", async () => {
+  test("🔴 안 고르면 주소가 **예전 그대로**다", async () => {
     const { impl, calls } = fetchReturning({ contactFolderCopy: { status: "copied", fileName: "체크시트.xlsx" } });
-    await saveShareDocToContactFolder({ repairCaseId: CASE_ID, relativePath: SOURCE, category: null }, impl);
+    await saveShareDocToContactFolder({ repairCaseId: CASE_ID, relativePath: SOURCE, place: null }, impl);
     await saveShareDocToContactFolder({ repairCaseId: CASE_ID, relativePath: SOURCE }, impl);
 
     assert.deepEqual(
       calls.map((call) => call.url),
       [shareDocContactFolderSaveUrl(CASE_ID, SOURCE), shareDocContactFolderSaveUrl(CASE_ID, SOURCE)]
     );
-    assert.equal(calls[0].url.includes("category"), false, calls[0].url);
+    assert.equal(calls[0].url.includes("place="), false, calls[0].url);
   });
 });
 

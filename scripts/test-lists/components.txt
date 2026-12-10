@@ -245,6 +245,12 @@ src/components/users/UserDeletionParts.test.tsx
 src/components/repair-cases/detail/edit/engineer-select-options.test.ts
 src/components/common/SavePopup.test.tsx
 src/components/common/save-popup-screens.test.ts
+# 🔴 **「하는 중」 알림**(2026-12-10) — 긴 일이 도는 동안 또렷하게 떠 있는 팝업. 쓰는 분이
+# 13 장을 한 번에 저장해 보고 「어정쩡한 화면이 지속되는데 … [저장 중] 팝업을 띄우면」을
+# 바랐다. 🔴 알맹이는 **안 닫히는 것**이라 닫는 길이 없음을 세 갈래로 잰다 — 타이머가 한 개도
+# 없고(위 SavePopup 의 0.5 초와 바꿔 끼우면 일이 끝나기 전에 사라진다) · [닫기] 단추가 없고 ·
+# `Esc` 도 막는다. 🔵 반대쪽(**뜨기는 뜬다**)도 같은 줄에서 센다.
+src/components/common/busy-popup.test.tsx
 # 🔴 「저장되지 않는 내용이 있습니다」 창 한 벌(2026-11-01) — 견적서와 보고서가 **함께
 # 쓴다.** 글자와 단추 셋의 차례(사용자가 정했다) · 「사라진다」를 돌려 말하지 않는가 ·
 # 저장할 수 없을 때 [저장]을 잠근 채 두지 않고 **아예 안 그리는가** · 처음 초점이 가장
@@ -476,6 +482,12 @@ src/components/repair-cases/files/contact-folder-data-save.test.ts
 # 브라우저를 지나지 않는다) · 🔴 던지지 않고 · 🔴 모르는 모양은 「넣었습니다」가 되지 않는다 ·
 # 결과 문장이 [DATA에 저장] · 올리기와 **갈라져 있다**(어느 폴더를 열어야 하는지 알게).
 src/components/repair-cases/files/share-doc-contact-folder-save.test.ts
+# 🔴 **[새 폴더]**(2026-12-10) — 탐색기형 창이 폴더 하나를 만들어 달라고 한 번 부르는 길.
+# 🔴 자리가 **빈 글자라도 칸이 붙는다**(통로에서 「칸이 없다」와 「맨 위」는 다른 뜻이다) ·
+# 🔴 요청이 **한 번**이다 · 🔴 **이미 있어도 오류가 아니다**(`created` 와 `found` 를 가르지
+# 않고 둘 다 「그 폴더로 들어가라」 — 고를 거리의 `DATA` 가 이미 있는 건이 흔하다) ·
+# 🔴 던지지 않고 · 🔴 모르는 모양을 「만들었다」로 지어내지 않는다(없는 폴더로 들어가면 안 된다).
+src/components/repair-cases/files/contact-folder-make-folder.test.ts
 # 그 단추가 누르면 띄우는 **고르는 창**(2026-11-18) — 사용자가 「공통 + 서류 분류만」을
 # 골랐다. 🔴 그리자마자 떠 있지 않다(눌러야 뜬다) · 🔴 열셋이 서고 기본 선택이 `공통` 이다 ·
 # 🔴 글자는 이름표 표에서 오고 사진 분류 · 데이터류는 한 칸도 없다 · 🔴 창은 제 손으로

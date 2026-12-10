@@ -68,6 +68,8 @@ function render(attachments: RepairCaseAttachmentListItem[]): string {
     <AppRouterContext.Provider value={noopRouter}>
       <StoredAttachmentList
         attachments={attachments}
+        /* 🔴 2026-12-10 — [연락서에 저장]의 고르기 창이 그 건의 폴더 안을 읽어야 해서 늘었다. */
+        repairCaseId="99999999-9999-4999-8999-999999999999"
         canManage
         onDeleteMany={() => {}}
         isBusy={false}

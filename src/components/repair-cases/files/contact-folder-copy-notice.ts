@@ -299,6 +299,30 @@ export function contactFolderShareDocSaveNotice(
 }
 
 /**
+ * 🔴 **연락서 폴더 바로 아래**에 꽂았을 때의 말 (2026-12-10).
+ *
+ * 탐색기형 창이 생기면서 **맨 위에 선 채로** [이 위치에 저장]을 누를 수 있게 됐다. 그때
+ * 「연락서 폴더의 **연락서 폴더** 폴더에 넣었습니다」가 되면 안 되므로 말을 하나 가른다.
+ * 🔴 몸통은 그대로 쓴다 — 「폴더가 없다 · 여럿이다」의 문장과 자리 밀림 처리가 갈라지면
+ * 안 된다.
+ *
+ * 🔵 `blocked` 는 **올 수 없는 값**이다(막힐 하위 폴더가 없다). 그래도 빈 글자를 두지
+ * 않는 까닭은 buildNotice 가 참일 때 그 글자를 그대로 붙이기 때문이다 — 빈 글자를 두면
+ * 언젠가 ` / ` 하나만 덩그러니 붙은 줄이 뜬다.
+ */
+function contactFolderRootSaveNotice(
+  notes: readonly ContactFolderCopyNote[]
+): ContactFolderCopyNotice | null {
+  return buildNotice(notes, {
+    copied: "연락서 폴더에 넣었습니다",
+    unchanged: "연락서 폴더에 같은 파일이 이미 있어 그대로 두었습니다",
+    failedOne: "연락서 폴더에 넣지 못했습니다",
+    failedMany: (count) => `${count}건은 연락서 폴더에 넣지 못했습니다`,
+    blocked: CONTACT_FOLDER_COPY_CATEGORY_BLOCKED_TEXT,
+  });
+}
+
+/**
  * **[연락서에 저장]** — 저장된 첨부를 사람이 **고른 폴더**에 꽂았을 때의 결과(2026-12-10).
  *
  * 🔴 **말을 새로 짓지 않고 바로 위 함수를 그대로 부른다.** 들어가는 자리가 **같기**
@@ -311,14 +335,21 @@ export function contactFolderShareDocSaveNotice(
  * 첨부**를 꽂는 길이다(줄인 사진이면 바이트가 브라우저에서 온다). 화면이 `…ShareDoc…` 을
  * 부르고 있으면 다음 사람이 「이 목록이 공유폴더 서류였나」 하고 멈춘다.
  *
- * 🔴 `DATA` 로 가는 옛 길([DATA에 저장] — 여러 장을 고른 경우)은 **여전히**
+ * 🔴 `DATA` 로 가는 옛 길([DATA에 저장] — 창을 거치지 않는 경우)은 **여전히**
  * contactFolderDataSaveNotice 를 쓴다. 그 길은 폴더를 고르지 않으므로 말할 폴더 이름이 없다.
+ *
+ * ── 🔴 **2026-12-10 오후 — 받는 값이 「자리」가 됐다** ───────────────────
+ * 창이 탐색기 모양이 되면서 고른 자리가 **두 겹**일 수도, **맨 위**일 수도 있다.
+ *  · 두 겹이면 그대로 `DATA/1차 측정` 처럼 이어 적는다 — 사람이 탐색기에서 그 길을
+ *    그대로 따라가면 된다.
+ *  · 🔴 **빈 글자(맨 위)는 말이 다르다** — 「연락서 폴더의 **연락서 폴더** 폴더에」가 되면
+ *    안 되므로 갈라 쓴다(바로 위 contactFolderRootSaveNotice).
  */
 export function contactFolderPickedSaveNotice(
   notes: readonly ContactFolderCopyNote[],
   folderName: string = CONTACT_FOLDER_COMMON_FOLDER_NAME
 ): ContactFolderCopyNotice | null {
-  return contactFolderShareDocSaveNotice(notes, folderName);
+  return folderName === "" ? contactFolderRootSaveNotice(notes) : contactFolderShareDocSaveNotice(notes, folderName);
 }
 
 /**

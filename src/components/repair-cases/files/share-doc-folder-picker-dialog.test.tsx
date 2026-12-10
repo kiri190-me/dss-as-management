@@ -4,49 +4,62 @@ import { describe, test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { attachmentCategoryLabels } from "@/lib/domain/attachment-category";
 import { contactFolderCopyFileName } from "@/lib/domain/contact-folder-naming";
+import {
+  CONTACT_FOLDER_NEW_FOLDER_HIDDEN_REASON,
+  CONTACT_FOLDER_NEW_FOLDER_PATH_REASON,
+  CONTACT_FOLDER_PLACE_DEFAULT,
+  CONTACT_FOLDER_PLACE_MAX_DEPTH,
+  CONTACT_FOLDER_PLACE_ROOT_LABEL,
+  contactFolderNewFolderSuggestions,
+} from "@/lib/domain/contact-folder-place";
 import {
   CONTACT_FOLDER_SAVE_FILE_NAME_HIDDEN_REASON,
   CONTACT_FOLDER_SAVE_FILE_NAME_PATH_REASON,
   contactFolderSaveFileNameDefault,
 } from "@/lib/domain/contact-folder-save-file-name";
-import {
-  CONTACT_FOLDER_SAVE_TARGET_CATEGORIES,
-  CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE,
-} from "@/lib/domain/contact-folder-save-targets";
 import ShareDocContactFolderButton from "./ShareDocContactFolderButton";
 import ShareDocFolderPickerDialog, {
   SHARE_DOC_FOLDER_PICKER_CANCEL_TEXT,
   SHARE_DOC_FOLDER_PICKER_FILE_NAME_HINT,
   SHARE_DOC_FOLDER_PICKER_FILE_NAME_LABEL,
+  SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT,
+  SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT,
+  SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_TEXT,
   SHARE_DOC_FOLDER_PICKER_SAVE_TEXT,
   SHARE_DOC_FOLDER_PICKER_TITLE,
+  SHARE_DOC_FOLDER_PICKER_TOO_DEEP_TEXT,
+  shareDocFolderPickerSubjectText,
 } from "./ShareDocFolderPickerDialog";
 
 /**
  * ============================================================================
- * [연락서 폴더에 저장] — **어느 폴더에 넣을까요** 창 (2026-11-18)
+ * [연락서에 저장] — **어느 폴더에 넣을까요** 창 (2026-11-18 · 2026-12-10 탐색기로)
  * ============================================================================
- * 2026-10-08 부터 이 단추는 누르면 **곧바로** `공통` 에 꽂았다. 이제 창이 하나 서고, 거기서
- * 고른 뒤 [저장]을 눌러야 요청이 나간다. 못 박는 것:
+ * 2026-11-18 에 이 창은 **분류 라디오 목록 열둘**이었다. 2026-12-10 에 쓰는 분 요청으로
+ * **탐색기 모양**이 됐다 — 「[분류 목록]중에서 선택하는 방식에서 [공유 폴더]모양으로 해서
+ * 폴더를 만들기도 하고, 폴더 속에 폴더를 만들 수도 있도록 … 버튼은 [취소]/[이 위치에
+ * 저장]으로」. 🔴 그래서 **라디오를 재던 시험 넷을 지우지 않고 뒤집었다**(무엇이 바뀌었고
+ * 무엇이 안 바뀌었는지를 아래 각 시험의 머리말에 적어 둔다).
  *
+ * 못 박는 것:
  *  · 🔴 **그리자마자 떠 있지 않다** — 단추를 눌러야 뜬다(그려진 결과로 잰다)
- *  · 🔴 열둘이 서고 **기본 선택이 `공통`** 이다(라디오가 하나만 켜져 있다 — 2026-11-18
- *    에는 열셋이었고 2026-11-26 에 `DATA` 가 들어와 열넷이 됐다가, 2026-12-10 에
- *    견적서 · 회로도가 나가 **열둘**이 됐다)
- *  · 🔴 보일 글자는 **이름표 표**에서 온다 — 사진 분류 다섯은 한 칸도 없다
- *  · 🔴 창은 **제 손으로 아무것도 보내지 않는다**(fetch 도 통로 주소도 없다)
- *  · 🔴 [취소]는 **닫기만** 한다 — 요청이 한 번도 나가지 않는다
+ *  · 🔴 **라디오가 한 칸도 없다** — 고를 거리가 「목록」에서 「지금 서 있는 자리」로 바뀌었다
+ *  · 🔴 단추가 **[취소] / [이 위치에 저장]** 이다(쓰는 분의 말 그대로)
+ *  · 🔴 [새 폴더]가 있다 · **두 겹까지**다(들어가기와 만들기가 **같은 판정**을 쓴다)
+ *  · 🔴 **기본 자리가 `DATA`** 다 — 있든 없든 거기 선다
+ *  · 🔴 창은 **저장 요청을 제 손으로 보내지 않는다**([새 폴더]만 제 자리에서 부른다)
+ *  · 🔴 [취소]는 **닫기만** 한다 — 저장 요청이 한 번도 나가지 않는다
  *  · 🔴 줄에서 물려받는 글자 모양(`text-right`·`text-xs`)을 창 안에서 끊는다
- *  · 🔴 **파일 이름 칸**(2026-11-26)이 라디오 아래에 서고, 거기 적힌 기본값이 **지금
- *    저장될 이름**이다 · 규칙도 까닭 글귀도 창이 들고 있지 않다 · 쓸 수 없는 이름이면
- *    **창이 안 닫힌다**(요청이 나가지 않는다)
+ *  · 🔴 **파일 이름 칸**의 기본값이 **장수에 따라 다르다**(한 장이면 저장될 이름, 여러
+ *    장이면 빈 칸) · 규칙도 까닭 글귀도 창이 들고 있지 않다 · 쓸 수 없는 이름이면
+ *    **창이 안 닫힌다**
  *
  * ⚠️ 이 저장소의 화면 시험에는 DOM 이 없다(renderToStaticMarkup 뿐이고 jsdom 이 없다) —
- * **누를 수가 없다.** 그래서 「눌렀을 때 무엇이 일어나는가」는 그려진 결과와 **원본 글자**로
- * 가른다(이웃 StoredAttachmentList.test.tsx 가 같은 까닭으로 같은 길을 쓴다). 고른 값이
- * 주소에 실리는 일은 값으로 잰다(share-doc-contact-folder-save.test.ts).
+ * **누를 수가 없고 `useEffect` 도 돌지 않는다.** 그래서 「눌렀을 때 · 목록을 읽은 뒤에
+ * 무엇이 일어나는가」는 **순수 함수를 값으로**(lib/domain/contact-folder-place.test.ts)
+ * 재고, 화면이 그 함수를 **실제로 쓰는지**를 여기서 원본 글자로 본다. 고른 값이 주소에
+ * 실리는 일도 값으로 잰다(share-doc-contact-folder-save.test.ts).
  * ============================================================================
  */
 
@@ -65,12 +78,17 @@ const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, " ").replac
 const CASE_ID = "99999999-9999-4999-8999-999999999999";
 const SOURCE_PATH = "2. 인수시 서류/MB 인수시 체크시트.xlsx";
 
-function dialogMarkup(): string {
+function dialogMarkup(subjects: readonly string[] = [SOURCE_PATH]): string {
   return renderToStaticMarkup(
     createElement(ShareDocFolderPickerDialog, {
-      relativePath: SOURCE_PATH,
+      repairCaseId: CASE_ID,
+      subjects,
       onSave: () => {},
       onCancel: () => {},
+      // 🔴 네트워크를 때리지 않는다 — 효과가 돌지 않는 환경이지만, 돌더라도 못 나가게 막는다.
+      entriesFetch: async () => {
+        throw new Error("시험에서 통로를 불렀다");
+      },
     })
   );
 }
@@ -95,102 +113,122 @@ describe("① 🔴 창은 **눌러야** 뜬다 — 그리자마자 떠 있지 �
   test("🔴 단추를 누르는 자리가 **창 열기**다 — 거기서 보내지 않는다", () => {
     const body = code(buttonSource);
     assert.ok(body.includes("onClick={() => setPicking(true)}"), "단추가 창을 열지 않는다");
-    // 보내는 자리는 하나뿐이고, 그것은 창의 [저장]이 부르는 handleSave 안이다.
+    // 보내는 자리는 하나뿐이고, 그것은 창의 [이 위치에 저장]이 부르는 handleSave 안이다.
     assert.equal(body.match(/saveShareDocToContactFolder\(/g)?.length, 1, "보내는 자리가 하나가 아니다");
     assert.equal(body.match(/handleSave\(/g)?.length, 2, "handleSave 를 부르는 자리가 하나가 아니다");
-    // 🔴 2026-11-26 에 넘기는 값이 **둘**이 됐다(고른 폴더 · 적은 이름). 이름을 안 받아
-    //    가면 사람이 적은 글자가 조용히 버려지고 늘 원본 이름으로 저장된다.
-    assert.ok(body.includes("void handleSave(category, fileName);"), "창의 [저장]이 보내지 않는다");
+    // 🔴 2026-12-10 에 넘기는 값의 **뜻이 바뀌었다**(분류 코드 하나 → 자리). 받아 가지
+    //    않으면 사람이 걸어 들어간 자리가 조용히 버려지고 늘 `공통` 으로 저장된다.
+    assert.ok(body.includes("void handleSave(place, fileName);"), "창의 [이 위치에 저장]이 보내지 않는다");
     // 🔴 [취소]는 **닫기만** 한다 — 이 줄에 보내는 일이 한 글자도 없다.
     const cancel = body.match(/onCancel=\{[^}]*\}/)?.[0];
     assert.ok(cancel !== undefined, "[취소]를 잇지 않았다");
     assert.equal(cancel, "onCancel={() => setPicking(false)}");
   });
-});
 
-describe("② 🔴 열둘이 서고 **기본 선택은 `공통`**", () => {
-  test("라디오가 열둘이고 켜져 있는 것은 하나 — 그 하나가 `공통` 이다", () => {
-    // 🔴 2026-11-18 에는 열셋(공통 + 서류 열둘)이었다. 2026-11-26 에 분류 `DATA` 가
-    //    들어와 열넷이 됐고, 2026-12-10 에 견적서 · 회로도가 나가 **열둘**이 됐다
-    //    (domain/contact-folder-save-targets.ts — 수리 건에서 거둔 다섯 중 둘이다).
-    const html = dialogMarkup();
-    assert.equal(html.match(/type="radio"/g)?.length, 12, html);
-
-    // 🔴 켜진 칸을 **칸마다 쪼개어** 찾는다 — 속성 차례(checked 가 value 앞이다)에 기대면
-    //    React 가 차례를 바꾸는 날 조용히 틀린다.
-    const blocks = html.split('data-share-doc-folder-option="').slice(1);
-    assert.equal(blocks.length, 12, html);
-    const checked = blocks
-      .filter((block) => block.slice(0, block.indexOf("</label>")).includes('checked=""'))
-      .map((block) => block.slice(0, block.indexOf('"')));
-    // 🔴 켜져 있는 칸이 **하나**이고 그것이 `공통` 이다 — 아무것도 안 켜져 있으면 [저장]이
-    //    무엇을 보낼지 알 수 없고, 다른 칸이 켜져 있으면 예전 동작이 바뀐 것이다.
-    assert.deepEqual(checked, [CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE], html);
-    assert.equal(blocks[0].slice(0, blocks[0].indexOf('"')), CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE, "맨 위가 아니다");
-  });
-
-  test("🔴 고를 거리의 글자가 **이름표 표 그대로**다 — 열하나가 다 있다", () => {
-    const html = dialogMarkup();
-    assert.equal(CONTACT_FOLDER_SAVE_TARGET_CATEGORIES.length, 11);
-    for (const category of CONTACT_FOLDER_SAVE_TARGET_CATEGORIES) {
-      assert.ok(html.includes(`value="${category}"`), `${category} 칸이 없다`);
-      assert.ok(html.includes(`>${attachmentCategoryLabels[category]}</span>`), `${category} 의 글자가 다르다`);
-    }
-    assert.ok(html.includes(">공통</span>"), html);
-    // 🔴 `DATA` 는 **영문 그대로** 뜬다(2026-11-26). 위 되풀이가 이름표 표를
-    //    그대로 쓰므로 표가 통째로 한글로 바뀌어도 거기서는 안 걸린다 — 사람이 볼
-    //    글자를 여기 한 줄 박아 둔다. 이 글자가 곧 탐색기의 폴더 이름이다.
-    assert.ok(html.includes('value="DATA"'), "DATA 칸이 없다");
-    assert.ok(html.includes(">DATA</span>"), html);
-  });
-
-  test("🔴 사진 분류 · 데이터류는 **한 칸도 없다** — 서류만 고른다(2026-11-18)", () => {
-    const html = dialogMarkup();
-    for (const category of ["INTAKE_PHOTO", "SHIPMENT_PHOTO", "OSCILLOSCOPE_DATA", "PARAMETER", "SCREENSHOT"] as const) {
-      assert.equal(html.includes(`value="${category}"`), false, `${category} 가 들어왔다`);
-      assert.equal(html.includes(attachmentCategoryLabels[category]), false, `${attachmentCategoryLabels[category]}`);
-    }
-  });
-
-  test("🔴 **견적서 · 회로도도 한 칸도 없다** — 2026-12-10 에 내렸다", () => {
-    // 그날 수리 건 [파일관리]의 분류에서 다섯을 거두면서 이 창에서도 둘이 내려갔다
-    // (domain/attachment-category.ts 의 REPAIR_CASE_RETIRED_CATEGORIES).
-    const html = dialogMarkup();
-    // 🔵 표본이 비어 공짜로 통과하지 않게, 창이 그려졌다는 사실부터 잰다.
-    assert.ok(html.includes("data-share-doc-folder-option="), html);
-    for (const category of ["QUOTE", "CIRCUIT_DIAGRAM"] as const) {
-      assert.equal(html.includes(`value="${category}"`), false, `${category} 가 들어왔다`);
-      // 🔴 글자는 **칸의 글자 그대로**(`>견적서</span>`) 본다 — 그냥 「견적서」로 세면
-      //    옆에 그대로 남아 있는 「결재 견적서 PDF」 · 「수기 견적서 엑셀」에 걸려 이
-      //    시험이 **거짓으로 실패**한다. 그 둘은 견적서 주인에 붙는 다른 칸이고 내리지
-      //    않았다(위 「고를 거리의 글자」 되풀이가 그 둘이 **있다**는 쪽을 잰다).
-      assert.equal(
-        html.includes(`>${attachmentCategoryLabels[category]}</span>`),
-        false,
-        `${attachmentCategoryLabels[category]} 칸이 남아 있다`
-      );
-    }
-    // 🔴 반대쪽 — 이름이 닮은 견적서 두 칸은 **그대로 선다.** 한쪽만 재면 셋이 함께
-    //    사라져도 통과한다.
-    assert.ok(html.includes('value="SIGNED_QUOTE_PDF"'), html);
-    assert.ok(html.includes('value="QUOTE_EXCEL"'), html);
+  test("🔴 창에 **건 id 를 넘긴다** — 그 건의 폴더 안을 읽어야 한다", () => {
+    // 2026-11-18 의 창은 건이 누구든 같은 열둘이라 id 가 필요 없었다. 탐색기는 **그 건의
+    // 연락서 폴더 안**을 보여 주므로, 안 넘기면 창이 아무것도 못 읽는다.
+    assert.ok(code(buttonSource).includes("repairCaseId={repairCaseId}"), "건 id 를 안 넘긴다");
+    assert.ok(code(buttonSource).includes("subjects={[relativePath]}"), "가리킨 줄을 안 넘긴다");
   });
 });
 
-describe("③ 창의 생김새와 **보내지 않는다**는 사실", () => {
-  test("팝업의 틀 — role · aria-modal · 바탕 가림막(이웃 창과 같은 모양)", () => {
+describe("② 🔴 **라디오 목록이 사라졌다** — 고를 거리가 「지금 서 있는 자리」다", () => {
+  test("🔴 라디오가 **한 칸도 없다** (2026-12-10 에 뒤집은 시험)", () => {
+    /*
+      🔴 예전 글은 「라디오가 열둘이고 켜져 있는 것은 하나 — 그 하나가 `공통` 이다」였다.
+      쓰는 분이 「기존의 [분류 목록]중에서 선택하는 방식에서 [공유 폴더]모양으로」를
+      바라면서 그 목록 자체가 없어졌다. 🔴 **지우지 않고 뒤집는다** — 라디오가 슬그머니
+      돌아오면 두 가지 고르는 법이 한 창에 서게 된다.
+    */
+    const html = dialogMarkup();
+    // 🔵 표본: 창이 실제로 그려졌는가(못 찾아 공짜로 통과하지 않게).
+    assert.ok(html.includes("data-share-doc-folder-picker"), html.slice(0, 300));
+    assert.equal(html.includes('type="radio"'), false, "라디오가 남아 있다");
+    assert.equal(html.includes("data-share-doc-folder-option"), false, "분류 칸이 남아 있다");
+    // 🔴 **반대쪽** — 자리를 보여 주는 두 칸이 그 자리에 선다(라디오만 빼고 끝내지 않았다).
+    assert.ok(html.includes("data-share-doc-folder-picker-trail"), "길 표시가 없다");
+    assert.ok(html.includes("data-share-doc-folder-picker-entries"), "목록 칸이 없다");
+  });
+
+  test("🔴 고를 거리를 **창이 정하지 않는다** — 분류 이름표가 한 글자도 없다", () => {
+    const body = code(dialogSource);
+    // 2026-11-18 의 창은 domain 의 분류 목록을 들여왔다. 이제 그 목록 자체를 쓰지 않는다.
+    for (const forbidden of [
+      "CONTACT_FOLDER_SAVE_TARGET_OPTIONS",
+      "attachmentCategoryLabels",
+      "INSPECTION_REPORT",
+      "검사 보고서",
+    ]) {
+      assert.equal(body.includes(forbidden), false, `창이 분류 목록을 들고 있다: ${forbidden}`);
+    }
+    // 🔴 **반대쪽** — 자리의 규칙은 domain 에서 온다(창이 제 손으로 짓지 않는다).
+    for (const used of [
+      "CONTACT_FOLDER_PLACE_DEFAULT",
+      "canAddContactFolderDepth(",
+      "contactFolderNewFolderSuggestions(",
+      "checkContactFolderNewFolderName(",
+    ]) {
+      assert.ok(body.includes(used), `창이 ${used} 를 안 쓴다 — 규칙을 제 손으로 들었다`);
+    }
+  });
+
+  test("🔴 길 표시의 맨 앞이 **연락서 폴더**다 — 고객 정보가 든 진짜 이름을 안 적는다", () => {
+    const html = dialogMarkup();
+    assert.ok(html.includes(`>${CONTACT_FOLDER_PLACE_ROOT_LABEL}</span>`), html);
+    // 🔴 그 폴더의 진짜 이름에는 고객사 · 모델 · S/N 이 들어 있다(연락서 폴더 이름 규칙).
+    //    창이 그것을 길 표시에 적지 않는다는 사실을 상수 쪽에서 함께 못 박는다.
+    assert.equal(CONTACT_FOLDER_PLACE_ROOT_LABEL, "연락서 폴더");
+  });
+});
+
+describe("③ 창의 생김새 · 단추 이름 · **보내지 않는다**는 사실", () => {
+  test("🔴 단추가 **[취소] / [이 위치에 저장]** 이다 — 쓰는 분의 말 그대로", () => {
     const html = dialogMarkup();
     assert.ok(html.includes('role="dialog"'), html);
     assert.ok(html.includes('aria-modal="true"'), html);
     assert.ok(html.includes("fixed inset-0"), html);
     assert.ok(html.includes("bg-black/50"), html);
     assert.ok(html.includes(SHARE_DOC_FOLDER_PICKER_TITLE), html);
+    // 🔴 글자가 바뀐 자리다 — 2026-11-18 에는 그냥 「저장」이었다.
+    assert.equal(SHARE_DOC_FOLDER_PICKER_SAVE_TEXT, "이 위치에 저장");
     assert.ok(html.includes(`>${SHARE_DOC_FOLDER_PICKER_SAVE_TEXT}</button>`), html);
     assert.ok(html.includes(`>${SHARE_DOC_FOLDER_PICKER_CANCEL_TEXT}</button>`), html);
-    // 🔴 가리킨 자리를 적는다 — 창이 어느 줄의 것인지 사람이 알아야 한다.
+    // 🔴 무엇을 넣는 중인지 적는다 — 창이 어느 줄의 것인지 사람이 알아야 한다.
     assert.ok(html.includes(SOURCE_PATH), html);
     // 🔴 종이에는 안 찍힌다(두 구역과 같은 선).
     assert.ok(html.includes("print:hidden"), html);
+  });
+
+  test("🔴 여러 장이면 **이름이 안 보이고 수만** 보인다 — 한 장이면 이름이 보인다", () => {
+    /*
+      🔴 2026-12-10 오후에 뒤집은 자리다. 예전에는 장마다 한 줄씩 적었고, 쓰는 분이 13 장을
+      고른 창을 보고 「목록들이 많이 나와 있는데 **안보이게** 해줘」라고 했다. 🔴 **수까지
+      숨기지는 않는다** — 13 장인 줄 모르고 [이 위치에 저장]을 누르면 안 된다.
+      🔴 **두 쪽을 같은 줄에서 잰다** — 한쪽만 재면 둘 다에서 사라져도 통과한다.
+    */
+    const many = dialogMarkup(["외관.jpg", "파형.jpg", "점검표.xlsx"]);
+    // 🔵 표본: 창이 그려졌고 머리 칸이 실제로 있는가.
+    assert.ok(many.includes("data-share-doc-folder-picker-subjects"), many.slice(0, 300));
+    for (const subject of ["외관.jpg", "파형.jpg", "점검표.xlsx"]) {
+      assert.equal(many.includes(subject), false, `${subject} 가 아직 보인다`);
+    }
+    assert.ok(many.includes("파일 3개"), many);
+    assert.equal(shareDocFolderPickerSubjectText(["a", "b", "c"]), "파일 3개");
+
+    // 🔴 **반대쪽** — 혼자 뜨는 길(가리킴 한 줄)은 늘 한 장이고, 거기서는 이름이 그대로다.
+    const one = dialogMarkup();
+    assert.ok(one.includes(SOURCE_PATH), one);
+    assert.equal(one.includes("파일 1개"), false, one);
+    assert.equal(shareDocFolderPickerSubjectText([SOURCE_PATH]), SOURCE_PATH);
+  });
+
+  test("🔴 안내 문단이 **없다** — 쓰는 분이 「이 내용들은 안보여도 돼」라고 했다", () => {
+    const html = dialogMarkup(["외관.jpg", "파형.jpg"]);
+    // 🔵 표본: 판이 실제로 그려졌는가(못 찾아 공짜로 통과하지 않게).
+    assert.ok(html.includes("data-share-doc-folder-picker-entries"), html.slice(0, 300));
+    assert.equal(html.includes("없는 폴더는 저장할 때 만들고"), false, "안내 문단이 남아 있다");
+    assert.equal(html.includes("공유폴더의 원본은 그대로 둡니다"), false, "안내 문단이 남아 있다");
   });
 
   test("🔴 줄에서 물려받는 글자 모양을 **끊는다** — 오른쪽으로 쏠리지 않는다", () => {
@@ -201,58 +239,184 @@ describe("③ 창의 생김새와 **보내지 않는다**는 사실", () => {
     assert.ok(/text-left[^"]*text-sm|text-sm[^"]*text-left/.test(html), "글자 크기를 다시 적지 않았다");
   });
 
-  test("🔴 창은 **제 손으로 아무것도 보내지 않는다** — fetch 도 통로 주소도 없다", () => {
+  test("🔴 창은 **저장 요청을 제 손으로 보내지 않는다** — fetch 도 통로 주소도 없다", () => {
+    /*
+      🔴 2026-11-18 의 「아무것도 보내지 않는다」가 **읽기 쪽에서만** 풀렸다. 탐색기는
+      목록을 읽어야 하고 [새 폴더]는 누른 그 자리에서 만들어야 한다 — 창을 닫았다 열어야
+      폴더가 생기면 그것은 탐색기가 아니다. 🔴 **그래도 저장은 여전히 안 보낸다**: 아래
+      금지 목록에 저장 통로의 이름이 그대로 있고, 주소를 짓는 일도 창에 없다.
+    */
     const body = code(dialogSource);
-    for (const forbidden of ["fetch(", "/api/", 'method: "POST"', "saveShareDocToContactFolder", "useEffect"]) {
-      assert.equal(body.includes(forbidden), false, `창이 보내는 일을 들고 있다: ${forbidden}`);
+    for (const forbidden of [
+      "fetch(",
+      "/api/",
+      'method: "POST"',
+      "saveShareDocToContactFolder",
+      "saveEachToDataFolder",
+      "contactFolderDataSaveUrl",
+    ]) {
+      assert.equal(body.includes(forbidden), false, `창이 저장을 제 손으로 한다: ${forbidden}`);
     }
-    // 🔴 고를 거리를 창이 정하지 않는다 — 목록도 이름표도 domain 한 자리에서 온다.
-    assert.ok(dialogSource.includes("CONTACT_FOLDER_SAVE_TARGET_OPTIONS"), dialogSource);
-    for (const forbidden of ["INSPECTION_REPORT", "검사 보고서", "견적서", "attachmentCategoryLabels"]) {
-      assert.equal(body.includes(forbidden), false, `창이 목록 · 이름표를 베꼈다: ${forbidden}`);
-    }
+    // 🔴 읽기 · 만들기도 **주소를 짓지 않는다** — 그 일을 하는 모듈을 그대로 부른다.
+    assert.ok(body.includes("loadContactFolderEntries("), "목록을 공용 함수로 읽지 않는다");
+    assert.ok(body.includes("makeContactFolder("), "폴더 만들기를 공용 함수로 하지 않는다");
   });
 });
 
-describe("④ 🔴 **파일 이름 칸** — 기본값이 지금 저장될 이름이다 (2026-11-26)", () => {
-  test("칸이 **라디오 아래**에 서고, 적혀 있는 글자가 지금 저장될 이름이다", () => {
+describe("④ 🔴 **[새 폴더]** 와 두 겹 울타리 (2026-12-10)", () => {
+  test("[새 폴더] 단추가 선다 — 처음에는 이름 칸도 꾸지람도 없다", () => {
+    const html = dialogMarkup();
+    assert.ok(html.includes("data-share-doc-folder-picker-new-folder="), "[새 폴더]가 없다");
+    assert.ok(html.includes(SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_TEXT), html);
+    // 🔴 눌러야 칸이 열린다 — 열자마자 빈 칸이 서 있으면 그것이 곧 「폴더를 만들어라」다.
+    assert.equal(html.includes("data-share-doc-folder-picker-new-folder-name="), false, html);
+    assert.equal(html.includes("data-share-doc-folder-picker-new-folder-error="), false, html);
+  });
+
+  test("🔴 **들어가기와 만들기가 같은 판정**을 쓴다 — 한쪽만 막으면 다른 쪽으로 뚫린다", () => {
+    const body = code(dialogSource);
+    // 화면이 숫자를 제 손으로 세지 않는다(domain 의 한 함수를 두 자리가 함께 본다).
+    assert.equal(body.match(/canAddContactFolderDepth\(/g)?.length, 1, "깊이 판정이 둘 이상이다");
+    assert.equal(body.match(/canGoDeeper/g)?.length, 3, "그 판정을 두 자리가 안 쓴다");
+    // 🔴 화면에 숫자가 박혀 있지 않다 — 상한이 바뀌면 domain 한 줄만 고치면 된다.
+    assert.equal(/place\.length\s*[<>]=?\s*\d/.test(body), false, "화면이 깊이를 제 손으로 센다");
+  });
+
+  test("🔴 세 겹째는 **까닭 한 줄**이 선다 — 까닭 없는 죽은 단추를 만들지 않는다", () => {
+    assert.ok(
+      SHARE_DOC_FOLDER_PICKER_TOO_DEEP_TEXT.includes(`${CONTACT_FOLDER_PLACE_MAX_DEPTH}겹까지`),
+      SHARE_DOC_FOLDER_PICKER_TOO_DEEP_TEXT
+    );
+    // 🔴 **막히지 않는 일도 함께 말한다** — 거기서도 저장은 된다.
+    assert.ok(SHARE_DOC_FOLDER_PICKER_TOO_DEEP_TEXT.includes("저장할 수는 있습니다"), SHARE_DOC_FOLDER_PICKER_TOO_DEEP_TEXT);
+    // 맨 위(겹 0)에서는 그 줄이 안 뜬다 — 반대쪽을 같은 줄에서 센다.
+    assert.equal(dialogMarkup().includes("data-share-doc-folder-picker-too-deep"), false);
+  });
+
+  test("🔴 [새 폴더]에서 **분류 목록을 눌러 고를 수 있다** (2026-12-10 오후 쓰는 분)", () => {
+    /*
+      「[+새 폴더]를 눌렀을 때, **분류 목록중에서 선택하든 폴더 명을 적든지** 할 수 있도록」.
+      🔴 **이름을 판이 짓지 않는다** — 자동 저장이 만드는 폴더와 같은 이름이어야 하므로
+      domain 의 함수를 그대로 부른다. 그 목록이 라디오 시절의 열둘과 **같은 한 벌**이라,
+      2026-12-10 에 거기서 빠진 둘(견적서 · 회로도)이 여기에도 없다.
+    */
+    const names = contactFolderNewFolderSuggestions();
+    /*
+      🔵 표본: 고를 거리가 실제로 있는가(빈 목록이면 아래가 공짜로 통과한다).
+      🔴 **열둘인 것이 생김새의 근거다** — 알약을 2 · 3 칸 격자로 세워 줄 끝을 맞추는데,
+      12 는 2 로도 3 으로도 나누어떨어져 **마지막 줄에 혼자 남는 칸이 없다**(2026-12-10
+      오후 쓰는 분의 「분류 목록 알약의 정렬을 잘 맞춰줘」 — 그 전에는 「기타」가 혼자
+      셋째 줄에 떨어졌다). 🔵 이 수가 바뀌면 그 생김새를 다시 봐야 한다.
+    */
+    assert.equal(names.length, 12, names.join(","));
+    assert.equal(names.length % 2, 0, "알약이 두 칸 격자에서 혼자 남는다");
+    assert.equal(names.length % 3, 0, "알약이 세 칸 격자에서 혼자 남는다");
+    assert.equal(names[0], "공통", names.join(","));
+    assert.ok(names.includes("DATA"), names.join(","));
+    // 🔴 **반대쪽** — 2026-12-10 에 내린 둘은 여기에도 없다.
+    assert.equal(names.includes("견적서"), false, names.join(","));
+    assert.equal(names.includes("회로도"), false, names.join(","));
+    // 🔴 고르면 **곧바로 만들지 않는다** — 앱은 폴더를 지우지 않으므로 한 번 누른 실수가
+    //    되돌릴 수 없는 폴더가 되면 안 된다. 그 사실을 곁말이 미리 말한다.
+    assert.ok(
+      SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT.includes("[만들기]를 눌러야"),
+      SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT
+    );
+    const body = code(dialogSource);
+    assert.ok(body.includes("setNewFolderName(name);"), "고른 글자를 이름 칸에 안 적는다");
+    // 🔴 만드는 자리는 **하나**다 — 고르기가 두 번째 길을 내면 검사가 두 벌이 된다.
+    assert.equal(body.match(/makeContactFolder\(/g)?.length, 1, "폴더를 만드는 자리가 둘 이상이다");
+  });
+
+  test("🔴 폴더 이름의 **까닭 글귀를 창이 짓지 않는다** — domain 에서 온다", () => {
+    const body = code(dialogSource);
+    for (const reason of [CONTACT_FOLDER_NEW_FOLDER_PATH_REASON, CONTACT_FOLDER_NEW_FOLDER_HIDDEN_REASON]) {
+      assert.equal(body.includes(reason), false, `창이 까닭을 베꼈다: ${reason}`);
+    }
+    // 🔴 검사가 **먼저**이고, 걸리면 `return;` 으로 돌아선다 — 요청이 나가지 않는다.
+    const check = body.indexOf("checkContactFolderNewFolderName(");
+    const send = body.indexOf("makeContactFolder(");
+    assert.ok(check >= 0 && send >= 0, body);
+    assert.ok(check < send, "검사보다 보내기가 앞이다");
+    assert.ok(/setNewFolderError\(reason\);\s*return;/.test(body), "걸렸을 때 돌아서지 않는다");
+  });
+});
+
+describe("⑤ 🔴 **첫 화면은 연락서 폴더 맨 위** (2026-12-10 오후 — 뒤집힌 결정)", () => {
+  test("🔴 한 겹 들어간 채 열리지 않는다 — 길 표시에 토막이 **하나**다", () => {
+    /*
+      🔴 **그날 두 번 바뀐 자리다.** 낮의 지시는 「기본 자리를 `DATA` 로」였고 실제로 한 겹
+      들어간 채 열리게 만들었다. 쓰는 분이 **띄워 보고 뒤집었다** — 맨 위에서 시작해야
+      사람이 어디서 출발하는지 안다. 🔴 되돌리지 말 것(지시서에는 아직 옛 글이 있다).
+    */
+    assert.deepEqual([...CONTACT_FOLDER_PLACE_DEFAULT], []);
+    const html = dialogMarkup();
+    // 🔵 표본: 길 표시가 실제로 그려졌는가.
+    assert.ok(html.includes("data-share-doc-folder-picker-trail"), html.slice(0, 300));
+    // 🔴 토막이 하나(= 맨 위)이고 그것이 연락서 폴더다. 들어간 채 열리면 둘이 된다.
+    assert.equal(html.match(/›/g)?.length ?? 0, 0, "한 겹 들어간 채 열린다");
+    assert.ok(html.includes(`>${CONTACT_FOLDER_PLACE_ROOT_LABEL}</span>`), html);
+    // 🔴 맨 위에서는 [위로]가 없다 — 갈 데가 없는 단추를 내밀지 않는다.
+    assert.equal(html.includes("data-share-doc-folder-picker-up="), false, "맨 위에 [위로]가 있다");
+  });
+
+  test("🔴 그 자리를 **판이 정하지 않는다** — domain 의 상수를 그대로 쓴다", () => {
+    const body = code(dialogSource);
+    assert.ok(body.includes("useState<readonly string[]>(CONTACT_FOLDER_PLACE_DEFAULT)"), "판이 기본 자리를 베꼈다");
+    // 🔴 폴더 이름이 판의 코드에 **한 글자도 박혀 있지 않다** — 고를 거리도 domain 이 짓는다.
+    assert.equal(/"DATA"/.test(body), false, "판에 폴더 이름이 박혀 있다");
+    assert.equal(/"공통"/.test(body), false, "판에 폴더 이름이 박혀 있다");
+  });
+});
+
+describe("⑥ 🔴 **파일 이름 칸** — 장수에 따라 기본값이 다르다 (2026-11-26 · 2026-12-10)", () => {
+  test("한 장이면 적혀 있는 글자가 **지금 저장될 이름**이다(2026-11-26 그대로)", () => {
     const html = dialogMarkup();
     const field = html.indexOf("data-share-doc-folder-picker-file-name=");
     assert.ok(field >= 0, "파일 이름 칸이 없다");
     // 🔴 사용자가 적은 차례다 — 「저장될 폴더를 선택한 **다음에** 파일 이름을」.
-    assert.ok(field > html.lastIndexOf("data-share-doc-folder-option="), "칸이 라디오보다 위에 있다");
-    assert.ok(field < html.indexOf("data-share-doc-folder-picker-save="), "칸이 [저장]보다 아래에 있다");
+    assert.ok(field > html.lastIndexOf("data-share-doc-folder-picker-entries"), "칸이 목록보다 위에 있다");
+    assert.ok(field < html.indexOf("data-share-doc-folder-picker-save="), "칸이 [이 위치에 저장]보다 아래에 있다");
     assert.ok(html.includes(`>${SHARE_DOC_FOLDER_PICKER_FILE_NAME_LABEL}</span>`), html);
 
     // 🔵 무엇을 재는지 먼저 — 이 창이 가리키는 줄의 마지막 마디가 원본 이름이다.
     const source = SOURCE_PATH.split("/").at(-1) ?? "";
     assert.equal(source, "MB 인수시 체크시트.xlsx");
-    // 🔴 적혀 있는 글자 = **아무것도 안 건드리고 [저장]했을 때 디스크에 설 이름**이다.
-    //    창이 제 손으로 짓지 않고 domain 이 지은 그 값이어야 한다.
+    // 🔴 적혀 있는 글자 = **아무것도 안 건드리고 저장했을 때 디스크에 설 이름**이다.
     assert.equal(contactFolderSaveFileNameDefault(SOURCE_PATH), contactFolderCopyFileName(source));
     assert.ok(html.includes(`value="${contactFolderSaveFileNameDefault(SOURCE_PATH)}"`), html);
+    assert.ok(html.includes(SHARE_DOC_FOLDER_PICKER_FILE_NAME_HINT), html);
   });
 
-  test("🔴 **다듬기 전 원본 글자가 아니다** — 둘이 갈리는 이름으로 잰다", () => {
-    // 🔵 위 시험의 표본은 다듬어도 글자가 안 바뀌는 이름이라, 기본값을 원본으로 되돌려도
-    //    조용히 통과한다. 둘이 **갈리는** 이름을 하나 더 세워 그 구멍을 막는다.
-    const raw = "점검표:2026.xlsx";
-    const dirtyPath = `2. 인수시 서류/${raw}`;
-    assert.notEqual(contactFolderCopyFileName(raw), raw, "표본이 틀렸다 — 다듬기가 글자를 안 바꾼다");
-
-    const html = renderToStaticMarkup(
-      createElement(ShareDocFolderPickerDialog, { relativePath: dirtyPath, onSave: () => {}, onCancel: () => {} })
+  test("🔴 **여러 장이면 빈 칸**이다 — 안 건드린 사람의 파일이 한 이름으로 몰리지 않게", () => {
+    const html = dialogMarkup(["외관.jpg", "파형.jpg"]);
+    const field = html.indexOf("data-share-doc-folder-picker-file-name=");
+    assert.ok(field >= 0, "파일 이름 칸이 없다");
+    // 🔴 칸이 비어 있다 — 첫 장의 이름이 미리 적혀 있으면 두 장 다 그 이름으로 간다.
+    const tag = html.slice(html.lastIndexOf("<input", field), html.indexOf(">", field) + 1);
+    assert.ok(tag.includes('value=""'), tag);
+    assert.equal(tag.includes('value="외관.jpg"'), false, tag);
+    // 🔴 **번호 규칙을 칸 아래에 미리 말한다** — 눌러 본 뒤에 알면 늦다.
+    assert.ok(html.includes(SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT), html);
+    assert.ok(SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT.includes("(1) (2)"), SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT);
+    // 🔴 **2026-12-10 오후에 거짓이 된 글**이 남아 있지 않다 — 첫 장부터 번호가 붙는다.
+    assert.equal(
+      SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT.includes("둘째 장부터"),
+      false,
+      "🔴 안내가 「둘째 장부터」라고 거짓말한다"
     );
-    assert.ok(html.includes(`value="${contactFolderSaveFileNameDefault(dirtyPath)}"`), html);
-    // 🔴 창이 말한 이름과 공유폴더에 설 이름이 달라지면 사람이 그 차이를 설명할 길이 없다.
-    assert.equal(html.includes(`value="${raw}"`), false, "다듬기 전 원본 글자를 내밀었다");
+    // 🔴 **한 장이면 안 붙는다**는 것도 같은 줄에서 알아볼 수 있어야 한다.
+    assert.ok(
+      SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT.includes("한 장일 때는 안 붙습니다"),
+      SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT
+    );
+    // 반대쪽 — 한 장짜리 곁말은 여기 없다(두 글귀가 섞여 뜨지 않는다).
+    assert.equal(html.includes(SHARE_DOC_FOLDER_PICKER_FILE_NAME_HINT), false, html);
   });
 
   test("🔴 처음에는 꾸지람이 없다 — 열자마자 빨간 줄이 서 있지 않다", () => {
     const html = dialogMarkup();
     assert.equal(html.includes("data-share-doc-folder-picker-file-name-error"), false, html);
-    // 대신 미리 알려 둘 두 가지는 늘 보인다(확장자가 유지된다 · 비우면 원본 이름).
-    assert.ok(html.includes(SHARE_DOC_FOLDER_PICKER_FILE_NAME_HINT), html);
   });
 
   test("🔴 규칙도 **까닭 글귀도** 창이 들고 있지 않다 — domain 에서 온다", () => {
@@ -269,17 +433,17 @@ describe("④ 🔴 **파일 이름 칸** — 기본값이 지금 저장될 이�
       assert.equal(body.includes(reason), false, `창이 까닭을 베꼈다: ${reason}`);
     }
     // 다듬기 · 금지 글자 표도 창에 없다(통로와 꽂는 함수의 몫이다).
-    for (const forbidden of ["sanitizeShareFolderNamePiece", "contactFolderCopyFileName", "normalize(", "replace("]) {
+    for (const forbidden of ["sanitizeShareFolderNamePiece", "contactFolderCopyFileName", "normalize("]) {
       assert.equal(body.includes(forbidden), false, `창이 이름을 제 손으로 다듬는다: ${forbidden}`);
     }
   });
 
-  test("🔴 쓸 수 없는 이름이면 **창이 안 닫힌다** — 요청이 나가지 않는다", () => {
+  test("🔴 쓸 수 없는 이름이면 **창이 안 닫힌다** — 저장 요청이 나가지 않는다", () => {
     const body = code(dialogSource);
-    // [저장]은 곧바로 넘기지 않고 handleSave 를 지난다.
-    assert.ok(body.includes("onClick={handleSave}"), "[저장]이 검사를 건너뛴다");
+    // [이 위치에 저장]은 곧바로 넘기지 않고 handleSave 를 지난다.
+    assert.ok(body.includes("onClick={handleSave}"), "[이 위치에 저장]이 검사를 건너뛴다");
     const check = body.indexOf("checkContactFolderSaveFileName(");
-    const hand = body.indexOf("onSave(picked,");
+    const hand = body.indexOf("onSave(place,");
     assert.ok(check >= 0 && hand >= 0, body);
     // 🔴 검사가 **먼저**이고, 걸리면 `return;` 으로 돌아선다 — 그 사이에 onSave 가 없다.
     assert.ok(check < hand, "검사보다 넘기기가 앞이다");

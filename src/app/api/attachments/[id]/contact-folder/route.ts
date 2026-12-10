@@ -15,6 +15,7 @@ import {
   checkContactFolderSaveFileName,
   contactFolderSaveFileName,
 } from "@/lib/domain/contact-folder-save-file-name";
+import { contactFolderPlaceToQuery, readContactFolderPlace } from "@/lib/domain/contact-folder-place";
 import {
   readContactFolderSaveTarget,
   type ContactFolderSaveTarget,
@@ -27,6 +28,7 @@ import {
   copyIntoContactFolder,
   copyIntoContactFolderCommonFolder,
   copyIntoContactFolderDataFolder,
+  copyIntoContactFolderPlace,
   resolveContactFolderArchiveRoot,
   type ContactFolderCopy,
 } from "@/lib/storage/contact-folder-archive";
@@ -51,6 +53,21 @@ import { getAttachmentStorage } from "@/lib/storage/local-fs-adapter";
  *  · `?name=` — 창에서 적은 파일 이름. **칸이 없으면 아래 「서버가 짓는 이름」 그대로**다.
  *    쓸 수 있는 글자인지는 domain 의 checkContactFolderSaveFileName 이 **디스크를 보기
  *    전에** 가른다(경로 글자 `/` · `\` · `..` · 제어문자 · 목록이 감추는 이름).
+ *
+ * ── 🔴 **창이 탐색기 모양이 되면서 칸이 하나 더** (2026-12-10 오후) ──────
+ * 쓰는 분이 「[분류 목록]중에서 선택하는 방식에서 [공유 폴더]모양으로 … 폴더를 만들기도
+ * 하고, 폴더 속에 폴더를 만들 수도 있도록」을 바랐다. 고른 자리가 **코드 하나**에서
+ * **경로**가 됐으므로 칸이 하나 늘었다:
+ *  · `?place=` — 연락서 폴더 **안에서의** 자리(`/` 로 이은 마디, **두 겹까지**).
+ *    🔴 **빈 글자는 연락서 폴더 바로 아래**이고, **칸이 아예 없는 것과 다르다**(없으면
+ *    여전히 `DATA`). 읽는 규칙은 domain/contact-folder-place.ts 한 자리이고, `..` ·
+ *    절대 경로 · 구분자 · 세 겹째 · 목록이 감추는 이름이 **디스크를 보기 전에** 400 이 된다.
+ *  · 🔴 **`?category=` 와 함께 오면 400** — 같은 것을 두 가지로 말한 요청이라 서버가
+ *    고르면 틀렸을 때 조용히 틀린다. 옛 칸은 **걷어내지 않았다**(그 길로 오는 요청이 한
+ *    글자도 달라지지 않아야 한다).
+ *  · 🔴 꽂는 함수도 **새로 쓰지 않았다** — `copyIntoContactFolderPlace` 는 같은 몸통
+ *    (copyInto)을 지나는 넷째 위임이고, 하위 폴더 두 겹은 2026-11-26 에 만들어 둔
+ *    `openSubfolder` 가 그대로 연다(없으면 만들고 · 있으면 쓰고 · 파일이 막으면 비켜 간다).
  *
  * 🔴 **꽂는 함수를 새로 쓰지 않았다** — 셋 다 이미 있던 것이다(`DATA` ·
  * 분류 폴더 · `공통`). 세 길이 같은 몸통(copyInto)을 지나므로 덮어쓰지 않기 · 내용이
@@ -137,6 +154,8 @@ type FailureCode =
   | "NOT_REPAIR_CASE_FILE"
   /** 🔴 고를 수 없는 폴더를 보냈다 — 화면에 없는 값이다(디스크를 보기 전에 끝난다). */
   | "INVALID_CATEGORY"
+  /** 🔴 고를 수 없는 **자리**를 보냈다 — `..` · 세 겹째 · 감추는 이름(역시 디스크 전이다). */
+  | "INVALID_PLACE"
   /** 🔴 쓸 수 없는 파일 이름을 적었다 — 경로 글자 · 제어문자 · 목록이 감추는 이름이다. */
   | "INVALID_FILE_NAME"
   | "INVALID_SHRINK_LABEL"
@@ -159,8 +178,24 @@ function fail(status: number, code: FailureCode, message: string): NextResponse 
  * components/repair-cases/files/contact-folder-copy-notice.ts).
  */
 type ContactFolderCopyNote =
-  | { status: "copied"; fileName: string; categoryFolderBlockedByFile: boolean }
-  | { status: "unchanged"; fileName: string; categoryFolderBlockedByFile: boolean }
+  | {
+      status: "copied";
+      fileName: string;
+      categoryFolderBlockedByFile: boolean;
+      /**
+       * 🔴 **둘째 겹이 막혔는가**(2026-12-10 — 탐색기형 창이 두 겹까지 고른다). 겹이 하나
+       * 뿐인 길에는 **칸이 아예 붙지 않는다** — 2026-12-10 전의 응답 모양이 한 글자도
+       * 달라지지 않아야 하고, 화면 읽개도 「참일 때만」 읽는다
+       * (components/…/contact-folder-copy-notice.ts).
+       */
+      uploadFolderBlockedByFile?: boolean;
+    }
+  | {
+      status: "unchanged";
+      fileName: string;
+      categoryFolderBlockedByFile: boolean;
+      uploadFolderBlockedByFile?: boolean;
+    }
   /** 🔴 연락서 폴더가 아직 없다 — 만들지 않았다. */
   | { status: "no-folder" }
   /** 맞는 폴더가 여럿이라 어디에 넣을지 앱이 고르지 않았다. */
@@ -286,6 +321,28 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return fail(400, "INVALID_CATEGORY", "고를 수 없는 폴더입니다.");
   }
 
+  // ── 🔴 **탐색기형 창이 고른 자리** — `?place=` (2026-12-10) ─────────────
+  //    2026-12-10 오전까지 자리를 가리키는 칸은 `?category=` 하나였고, 그것이 가리킬 수
+  //    있는 것은 **이름이 미리 정해진 폴더 열둘**뿐이었다. 창이 탐색기 모양이 되면서
+  //    사람이 **제가 만든 폴더**를 고를 수 있게 됐고, 그 자리는 코드가 아니라 **경로**다.
+  //
+  //    🔴 **옛 칸을 걷어내지 않았다** — `?category=` 로 오는 요청(아직 그 길을 쓰는
+  //    화면 · 북마크 · 시험)이 한 글자도 달라지지 않아야 한다. 둘은 **같은 것을 두 가지로
+  //    말하는 칸**이라 **함께 오면 400** 이다: 어느 쪽을 따를지 서버가 고르면 틀렸을 때
+  //    조용히 틀린다.
+  //
+  //    🔴 **칸이 아예 없는 것과 빈 글자는 다르다.** 없으면 2026-10-05 부터의 `DATA` 이고,
+  //    `?place=` 가 **빈 글자**면 **연락서 폴더 바로 아래**다(사람이 맨 위에 선 채로
+  //    [이 위치에 저장]을 누른 자리). 그래서 `get()` 의 `null` 로 가른다.
+  const rawPlace = request.nextUrl.searchParams.get("place");
+  if (rawPlace !== null && rawCategory !== null) {
+    return fail(400, "INVALID_PLACE", "넣을 자리를 두 가지로 보냈습니다.");
+  }
+  const place = rawPlace === null ? null : readContactFolderPlace(rawPlace);
+  if (rawPlace !== null && place === null) {
+    return fail(400, "INVALID_PLACE", "고를 수 없는 자리입니다.");
+  }
+
   // ── 🔴 어떤 이름으로 꽂을 것인가 — 역시 디스크를 보기 전이다 ────────────
   //    칸이 없으면 아래에서 **서버가 짓는 이름** 그대로다. 쓸 수 없는 글자를 적었으면
   //    400 이고, 🔴 사람에게 보일 까닭은 domain 이 적어 준 **그대로** 나간다 — 창이 같은
@@ -355,11 +412,14 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   //    않는 것도 같은 까닭이다(바이트가 가는 자리가 늘면 원본 시험이 걸린다).
   const copyInput = { intakeNumber: key.intakeNumber, originalFileName: savedFileName, bytes };
   const result: ContactFolderCopy =
-    picked === null
-      ? await copyIntoContactFolderDataFolder(copyInput)
-      : picked.kind === "category"
-        ? await copyIntoContactFolder({ ...copyInput, category: picked.category })
-        : await copyIntoContactFolderCommonFolder(copyInput);
+    place !== null
+      ? // 🔴 탐색기형 창이 고른 자리 — 두 겹까지다. 울타리는 저장 모듈이 제 손으로 다시 본다.
+        await copyIntoContactFolderPlace({ ...copyInput, placeSegments: place })
+      : picked === null
+        ? await copyIntoContactFolderDataFolder(copyInput)
+        : picked.kind === "category"
+          ? await copyIntoContactFolder({ ...copyInput, category: picked.category })
+          : await copyIntoContactFolderCommonFolder(copyInput);
 
   if (result.status === "copied") {
     // 🔴 **이번에 새로 꽂았을 때만** 기록한다. 실패하면 사실대로 알린다 — 다시 눌러도
@@ -372,12 +432,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         fileName: result.fileName,
         fileSize: bytes.byteLength,
         ...(shrunk === null ? {} : { shrunkLabel: shrunk }),
-        // 🔴 **사람이 폴더를 고른 길에서만** 적는다(2026-12-10). 고르지 않은 길은
+        // 🔴 **사람이 자리를 고른 길에서만** 적는다(2026-12-10). 고르지 않은 길은
         //    꽂을 자리가 `DATA` 하나로 정해져 있어 적을 것이 없고, 그 길의 기록 모양이
-        //    한 글자도 달라지지 않아야 한다. 적는 값은 **디스크에 실제로 선 폴더
-        //    이름**이다 — 같은 이름의 파일이 자리를 막아 한 겹 위로 비켜 갔으면 `null`
-        //    이고, 그때 파일은 연락서 폴더 바로 아래에 있다.
-        ...(picked === null ? {} : { savedFolderName: result.categoryFolderName }),
+        //    한 글자도 달라지지 않아야 한다. 적는 값은 **디스크에 실제로 선 자리**다 —
+        //    같은 이름의 파일이 막아 한 겹 위로 비켜 갔으면 그 겹이 빠진 채로 적히고,
+        //    두 겹이 다 막혔으면 `null` 이다(그때 파일은 연락서 폴더 바로 아래에 있다).
+        ...(place !== null
+          ? { savedFolderName: savedPlacePathOf(result) }
+          : picked === null
+            ? {}
+            : { savedFolderName: result.categoryFolderName }),
       });
     } catch (error) {
       console.error("[contact-folder-save] 감사 기록을 남기지 못했다", {
@@ -392,6 +456,23 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 }
 
 /**
+ * 감사에 적을 **자리** — 디스크에 실제로 선 하위 폴더 마디를 `/` 로 잇는다
+ * (`DATA` · `DATA/1차 측정`). 🔴 **연락서 폴더 이름은 들어오지 않는다**(고객사 · 모델 ·
+ * S/N 이 들어 있다 — db/mutations/contact-folders.ts 의 규율).
+ *
+ * 🔴 **고른 자리가 아니라 **선** 자리를 적는다.** 같은 이름의 **파일**이 하위 폴더 자리를
+ * 막으면 저장 모듈이 한 겹 위로 비켜 가는데(그 겹의 이름이 `null` 로 온다), 그때 고른 값을
+ * 적으면 **거기 없는 파일**을 가리키는 기록이 남는다. 두 겹이 다 막혔으면 `null` 이고,
+ * 그것은 「연락서 폴더 바로 아래」라는 뜻이다(2026-10-05 부터의 뜻 그대로다).
+ */
+function savedPlacePathOf(result: { categoryFolderName: string | null; uploadFolderName?: string | null }): string | null {
+  const segments = [result.categoryFolderName, result.uploadFolderName ?? null].filter(
+    (segment): segment is string => typeof segment === "string" && segment.length > 0
+  );
+  return segments.length === 0 ? null : contactFolderPlaceToQuery(segments);
+}
+
+/**
  * 저장 모듈의 결과를 **응답에 실어도 되는 모양**으로 줄인다(경로 · 폴더 이름을 뺀다).
  * 🔴 세 길(`DATA` · 분류 폴더 · `공통`)이 **같은 모양**으로 답하므로 줄이는 자리도 하나다.
  */
@@ -402,6 +483,11 @@ function toNote(result: ContactFolderCopy): ContactFolderCopyNote {
       fileName: result.fileName,
       // 🔴 꽂으려던 하위 폴더 자리를 같은 이름의 **파일**이 막아 폴더 바로 아래로 비켜 갔는가.
       categoryFolderBlockedByFile: result.categoryFolderBlockedByFile,
+      // 🔴 **둘째 겹을 고른 길에서만** 칸이 붙는다(저장 모듈이 그때만 실어 준다) —
+      //    한 겹짜리 길의 응답이 한 글자도 달라지지 않아야 한다.
+      ...(result.uploadFolderBlockedByFile === undefined
+        ? {}
+        : { uploadFolderBlockedByFile: result.uploadFolderBlockedByFile }),
     };
   }
   if (result.status === "no-folder") return { status: "no-folder" };

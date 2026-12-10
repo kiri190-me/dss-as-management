@@ -17,10 +17,8 @@ import {
   type ShrinkMode,
   type ShrinkTarget,
 } from "@/lib/domain/image-shrink";
-import {
-  contactFolderSaveTargetLabel,
-  type ContactFolderSaveTargetCategory,
-} from "@/lib/domain/contact-folder-save-targets";
+import { contactFolderPlaceToQuery } from "@/lib/domain/contact-folder-place";
+import { contactFolderSaveFileNameForIndex } from "@/lib/domain/contact-folder-save-file-name";
 import type { RepairCaseAttachmentListItem } from "@/lib/db/queries/attachments";
 import { fetchAttachmentBlob, saveBlobAs, shrinkImageBlob, type ShrinkResult } from "./shrink-image";
 import { createStoredZip, uniqueEntryNames } from "./zip-store";
@@ -32,8 +30,18 @@ import {
   isContactFolderSaveFullySucceeded,
   type ContactFolderCopyNotice,
 } from "./contact-folder-copy-notice";
-import { saveEachToDataFolder } from "./contact-folder-data-save";
-import ShareDocFolderPickerDialog from "./ShareDocFolderPickerDialog";
+import BusyPopup from "@/components/common/BusyPopup";
+import {
+  CONTACT_FOLDER_SAVE_BUSY_TITLE,
+  contactFolderSaveBusyText,
+  saveEachToDataFolder,
+  type ContactFolderSaveStage,
+} from "./contact-folder-data-save";
+import {
+  SHARE_DOC_FOLDER_PICKER_TITLE,
+  ShareDocFolderPickerPanel,
+  ShareDocFolderPickerSubjects,
+} from "./ShareDocFolderPickerDialog";
 
 /**
  * ============================================================================
@@ -82,6 +90,18 @@ import ShareDocFolderPickerDialog from "./ShareDocFolderPickerDialog";
  * 예상 계산이 한 글자도 다르지 않다. 달라지는 것은 「정하고 나서 무엇을 하는가」뿐이라,
  * 그것을 말하는 글자 넷(머리말 · 안내 한 줄 · 진행 · 실행 단추)만 갈랐다.
  *
+ * ── 🔴 **[다음]은 창을 띄우지 않는다 — 단계가 넘어간다** (2026-12-10 오후) ──
+ * 처음 만들 때는 [다음]이 폴더 고르기 **창을 하나 더** 띄웠다. 쓰는 분이 띄워 보고 말했다:
+ * 「[줄여서 연락서에 저장]팝업에서 다음을 눌렀을 때, **새 팝업이 겹쳐서 뜨는 게 아니라
+ * 폴더를 고르는 단계로 넘어가는 느낌**으로 해줘.」 뒤에 깔린 창의 글자가 비쳐 보였기
+ * 때문이다. 그래서 고르기 창의 **내용만 판으로 떼어**(ShareDocFolderPickerPanel) 이 창
+ * 안에 끼운다 — `picking` 이 참이면 머리말과 몸이 **통째로 갈린다.**
+ *  · 🔴 **혼자 뜨는 고르기 창은 그대로 산다** — 가리킴 한 줄의 [연락서 폴더에 저장]과
+ *    목록의 [연락서에 저장](사진이 아닌 묶음)이 그 길이다. 가림막 · 머리말 · [×] 는 판
+ *    **바깥**에 있어 두 길이 서로를 깨지 않는다.
+ *  · 🔴 되돌아가는 단추가 **[취소]가 아니라 [뒤로]** 다 — 여기서 물러서면 저장을 그만두는
+ *    것이 아니라 **크기 정하는 단계로** 돌아온다(판의 `variant="step"`).
+ *
  * 🔴 **두 길을 다 살린다** — 목록의 [줄여서 받기]와 크게 보기의 [줄여서 받기]는 지금껏처럼
  * `purpose="download"` 로 이 창을 열고, 그 안의 [DATA에 저장]도 그대로다(여러 장을 **줄여서**
  * `DATA` 에 넣는 유일한 길이다).
@@ -104,22 +124,32 @@ export type ShrinkDialogPurpose = "download" | "contact-folder";
 /** 창의 머리말 — 🔴 쓰임마다 다르다(안 내려받으면서 「내려받기」라고 적지 않는다). */
 export const SHRINK_DIALOG_DOWNLOAD_HEADING = "줄여서 내려받기";
 export const SHRINK_DIALOG_CONTACT_FOLDER_HEADING = "줄여서 연락서에 저장";
-/** [다음] — 🔴 여기서 꽂지 않는다. 넣을 폴더를 고르는 창을 열 뿐이다. */
+/**
+ * [다음] — 🔴 여기서 꽂지 않는다. **같은 창의 둘째 단계**(넣을 폴더 고르기)로 넘어갈 뿐이다.
+ * 🔵 2026-12-10 오후까지는 창을 하나 더 띄웠다 — 쓰는 분이 띄워 보고 「겹쳐서 뜨는 게
+ * 아니라 … 단계로 넘어가는 느낌으로」를 바라면서 바뀌었다(곁말도 「창」 → 「단계」).
+ */
 export const SHRINK_DIALOG_NEXT_TEXT = "다음";
 export const SHRINK_DIALOG_NEXT_TITLE =
-  "여기서 정한 크기로 이 건의 연락서 폴더에 넣습니다 — 다음 창에서 넣을 폴더를 고릅니다";
+  "여기서 정한 크기로 이 건의 연락서 폴더에 넣습니다 — 다음 단계에서 넣을 폴더를 고릅니다";
 
 type ShrinkDownloadDialogProps = {
   /** 줄일 수 있는 사진들만 온다(JPG·PNG). 부르는 쪽이 걸러 넘긴다. */
   items: RepairCaseAttachmentListItem[];
+  /**
+   * 🔴 꽂을 자리를 고르는 창이 **그 건의 연락서 폴더 안을 읽어야** 해서 필요하다
+   * (2026-12-10 — 그 전까지는 분류 라디오 목록이라 건이 누구든 같은 열둘이었다).
+   * 내려받기 쪽은 이 값을 한 번도 쓰지 않는다.
+   */
+  repairCaseId: string;
   onClose: () => void;
   /**
    * 🔴 이 창을 **무엇으로 열었는가**(위 ShrinkDialogPurpose). 기본은 지금까지의 쓰임인
    * `"download"` 다 — 안 넘기면 2026-12-10 전과 한 글자도 다르지 않다.
    *
-   * 🔴 `"contact-folder"` 로 열 때 부르는 쪽은 **사진 한 장**만 넘긴다. 폴더를 고르는 창이
-   * 파일 하나 전용이기 때문이고(relativePath 가 단수다), 여러 장은 목록 쪽이 지금까지처럼
-   * `DATA` 로 바로 보낸다 — 여러 장 지원은 다음 조각(탐색기형 창) 몫이다.
+   * 🔴 **2026-12-10 오후부터 여러 장도 온다.** 그 전에는 한 장만 넘겼는데(폴더를 고르는
+   * 창이 파일 하나 전용이었다) 그 창이 탐색기 모양이 되면서 여러 장을 받게 됐다 —
+   * 목록 쪽의 「여러 장이면 창 없이 `DATA`」 갈림길이 그래서 없어졌다.
    */
   purpose?: ShrinkDialogPurpose;
   /** 🔴 공유폴더 기능이 꺼져 있으면 [DATA에 저장]을 **아예 그리지 않는다**(조각 12). */
@@ -134,6 +164,7 @@ type Outcome = { savedCount: number; totalBytes: number; missedTarget: number };
 
 export default function ShrinkDownloadDialog({
   items,
+  repairCaseId,
   onClose,
   purpose = "download",
   contactFolderEnabled = false,
@@ -151,6 +182,15 @@ export default function ShrinkDownloadDialog({
   const [unit, setUnit] = useState<"KB" | "MB">(DEFAULT_TARGET_UNIT);
 
   const [progress, setProgress] = useState<Progress | null>(null);
+  /**
+   * 🔴 **「저장 중」 알림이 떠 있는가**(2026-12-10 오후 쓰는 분). `null` 이 아니면 또렷한
+   * 팝업이 선다 — 고르던 화면이 흐려진 채 작은 글씨가 뜨던 그 모양을 없앤다.
+   *
+   * 🔴 **내려받기와 따로 둔다.** 위 `progress` 는 내려받기도 쓰는 값이고, 그 길의 화면은
+   * 한 글자도 바꾸지 않기로 되어 있다(그 길에는 「어정쩡한 화면」이 없다 — 창 안에서
+   * 줄이고 바로 받는다). 이 값은 **공유폴더로 꽂는 두 길에서만** 켜진다.
+   */
+  const [saveStage, setSaveStage] = useState<ContactFolderSaveStage | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -164,9 +204,13 @@ export default function ShrinkDownloadDialog({
    */
   const [dataShrinkSummary, setDataShrinkSummary] = useState<Outcome | null>(null);
   /**
-   * 🔴 **넣을 폴더를 고르는 창이 떠 있는가**(2026-12-10). 처음에는 닫혀 있다 — [다음]을
-   * 눌러야 선다. 🔴 그 창은 **아무것도 보내지 않는다**(제 머리말) — 고른 값을 돌려줄 뿐이고,
-   * [취소]면 요청이 한 번도 나가지 않는다.
+   * 🔴 **둘째 단계(넣을 폴더 고르기)에 와 있는가**(2026-12-10). 처음에는 거짓이다 —
+   * [다음]을 눌러야 넘어간다.
+   *
+   * 🔴 **창을 하나 더 띄우는 값이 아니다**(그날 오후에 바뀐 자리다). 쓰는 분이 「새 팝업이
+   * 겹쳐서 뜨는 게 아니라 폴더를 고르는 단계로 넘어가는 느낌으로」를 바랐다 — 이 값이
+   * 참이면 **같은 창의 내용이 갈린다.** 🔴 그 판은 **아무것도 보내지 않는다**(제 머리말) —
+   * 고른 값을 돌려줄 뿐이고, [뒤로]면 요청이 한 번도 나가지 않는다.
    */
   const [picking, setPicking] = useState(false);
 
@@ -239,8 +283,10 @@ export default function ShrinkDownloadDialog({
         : `${amount}${unit}`;
 
   /**
-   * 폴더 고르기 창에 **처음부터 적혀 있을 이름** — 🔴 「지금 [저장]을 누르면 공유폴더에 설
-   * 이름」이어야 한다(그 창의 규율. domain/contact-folder-save-file-name.ts 머리말).
+   * 폴더 고르기 창에 적어 보일 **이번에 저장될 이름들** — 🔴 한 장이면 그것이 곧 창의
+   * 이름 칸 기본값이 된다(그 창의 규율. domain/contact-folder-save-file-name.ts 머리말).
+   * 🔴 **2026-12-10 — 여러 장이 온다.** 창이 파일 하나 전용이던 때는 첫 장만 뽑았는데,
+   * 이제 장마다 한 줄씩 적어 사람이 **무엇을 넣는 중인지** 볼 수 있어야 한다.
    *
    * 🔴 그래서 **원본 파일명을 그대로 주지 않는다.** 줄여서 넣으면 서버가 꼬리를 붙여
    * `파형_50pct.jpg` 로 짓는데, 창이 `파형.jpg` 를 보여 주면 사람이 본 이름과 디스크에 선
@@ -251,12 +297,14 @@ export default function ShrinkDownloadDialog({
    * 브라우저가 올릴 바이트가 없어 서버가 **저장된 원본**을 그대로 꽂으므로, 그때 이름도
    * 원본 그대로다(아래 saveToContactFolder 의 같은 판정).
    */
-  const pickerFileName =
-    items.length === 0 || target === null
-      ? ""
-      : downloadFileName(
-          items[0].originalFileName,
-          planShrink(target, items[0].fileSize).kind === "as-is" ? null : shrinkLabel
+  const pickerFileNames =
+    target === null
+      ? []
+      : items.map((item) =>
+          downloadFileName(
+            item.originalFileName,
+            planShrink(target, item.fileSize).kind === "as-is" ? null : shrinkLabel
+          )
         );
 
   async function run() {
@@ -356,6 +404,8 @@ export default function ShrinkDownloadDialog({
     let missedTarget = 0;
 
     setProgress({ current: 0, total: items.length });
+    // 🔴 **또렷한 「저장 중」 알림을 먼저 세운다**(2026-12-10 오후 쓰는 분).
+    setSaveStage("shrink");
     try {
       const notes = await saveEachToDataFolder(
         items,
@@ -374,8 +424,13 @@ export default function ShrinkDownloadDialog({
            */
           // 🔵 두 조건은 **같은 하나**다 — 줄이지 않으면 붙일 꼬리도 없다. 타입은 그
           //    관계를 모르므로 둘 다 적는다(아래에서 label 이 글자임이 보장된다).
-          if (plan.kind === "as-is" || label === null) return { attachmentId: item.id };
+          // 🔴 줄일 것이 없으면 곧바로 「넣는 중」이다(단계를 둘 다 지나지 않는다).
+          if (plan.kind === "as-is" || label === null) {
+            setSaveStage("put");
+            return { attachmentId: item.id };
+          }
 
+          setSaveStage("shrink");
           const source = await fetchAttachmentBlob(item.id);
           const result = await shrinkImageBlob(source, plan.targetBytes);
           savedCount += 1;
@@ -383,6 +438,8 @@ export default function ShrinkDownloadDialog({
           if (!result.reachedTarget) missedTarget += 1;
           // 한 장을 마칠 때마다 화면에 숨 쉴 틈을 준다(위 내려받기와 같은 까닭).
           await new Promise((resolve) => window.setTimeout(resolve, 0));
+          // 🔴 줄이기가 끝났으니 이제 **넣는 중**이다 — 여러 장이면 그 둘이 번갈아 돈다.
+          setSaveStage("put");
           return { attachmentId: item.id, shrunk: { label, body: result.blob } };
         },
         { onProgress: setProgress }
@@ -391,6 +448,8 @@ export default function ShrinkDownloadDialog({
       if (savedCount > 0) setDataShrinkSummary({ savedCount, totalBytes, missedTarget });
     } finally {
       setProgress(null);
+      // 🔴 **끝나면 반드시 끈다** — 성공이든 실패든. 안 끄면 화면이 통째로 잠긴다.
+      setSaveStage(null);
       // 🔴 꽂은 뒤에는 공유폴더 구역을 다시 읽는다(조각 10 의 신호). 하나도 안 들어갔어도
       //    부른다 — 그때는 다시 읽어도 달라질 것이 없고, 위 알림은 그대로 남는다.
       onSavedToContactFolder?.();
@@ -409,10 +468,7 @@ export default function ShrinkDownloadDialog({
    * 넣었습니다」이고 이쪽은 「연락서 폴더의 {고른 폴더} 폴더에 넣었습니다」다. 합치면 그
    * 갈림이 함수 안으로 들어가 결과 문장이 어느 쪽인지 호출부에서 안 보인다.
    */
-  async function saveToContactFolder(
-    category: ContactFolderSaveTargetCategory | null,
-    fileName: string | null
-  ) {
+  async function saveToContactFolder(place: readonly string[], fileName: string | null) {
     if (!target) return;
     setError(null);
     setOutcome(null);
@@ -431,22 +487,34 @@ export default function ShrinkDownloadDialog({
     let fullySucceeded = false;
 
     setProgress({ current: 0, total: items.length });
+    // 🔴 **또렷한 「저장 중」 알림을 먼저 세운다**(2026-12-10 오후 쓰는 분).
+    setSaveStage("shrink");
     try {
       const notes = await saveEachToDataFolder(
         items,
-        async (item) => {
+        async (item, index) => {
           /**
-           * 🔴 **이름은 한 장일 때만 간다.** 고르기 창에 이름 칸이 하나뿐이라, 여러 장에
-           * 같은 이름을 주면 둘째부터 ` (2)` 가 붙어 **사람이 적은 이름과 다른 이름**이
-           * 선다. 지금 이 쓰임에는 늘 한 장만 오지만(부르는 쪽이 그렇게 가른다) 그 약속이
-           * 깨지는 날의 울타리로 한 줄 둔다. 폴더는 여러 장이어도 **다 같은 자리**다.
+           * 🔴 **한 이름을 N 장에 나눠 준다**(2026-12-10 쓰는 분 — 「여러파일을 선택한
+           * 상태에서 파일 이름을 적는다면 (1), (2)처럼 붙도록」). 첫 장은 적은 이름
+           * 그대로, 둘째부터 ` (1)` · ` (2)` 다. 🔴 **한 장이면 한 글자도 안 붙고**,
+           * 이름을 안 적었으면(`null`) 장마다 **제 원본 이름**이다.
+           * 🔴 번호를 여기서 세지 않는다 — 규칙은 domain 한 자리에 있다.
+           * 자리(`place`)는 여러 장이어도 **다 같다.**
            */
-          const place = { category, fileName: items.length === 1 ? fileName : null };
+          const savePlace = {
+            path: place,
+            fileName: contactFolderSaveFileNameForIndex(fileName, index, items.length),
+          };
           const plan = planShrink(target, item.fileSize);
           // 🔵 위 saveToDataFolder 와 **같은 판정**이다 — 줄이지 않는 갈래면 브라우저가
           //    올릴 바이트가 없고, 서버가 저장된 원본을 그대로 꽂는다.
-          if (plan.kind === "as-is" || label === null) return { attachmentId: item.id, place };
+          // 🔴 줄일 것이 없으면 곧바로 「넣는 중」이다(위 길과 같은 규율).
+          if (plan.kind === "as-is" || label === null) {
+            setSaveStage("put");
+            return { attachmentId: item.id, place: savePlace };
+          }
 
+          setSaveStage("shrink");
           const source = await fetchAttachmentBlob(item.id);
           const result = await shrinkImageBlob(source, plan.targetBytes);
           savedCount += 1;
@@ -454,7 +522,8 @@ export default function ShrinkDownloadDialog({
           if (!result.reachedTarget) missedTarget += 1;
           // 한 장을 마칠 때마다 화면에 숨 쉴 틈을 준다(위 두 길과 같은 까닭).
           await new Promise((resolve) => window.setTimeout(resolve, 0));
-          return { attachmentId: item.id, shrunk: { label, body: result.blob }, place };
+          setSaveStage("put");
+          return { attachmentId: item.id, shrunk: { label, body: result.blob }, place: savePlace };
         },
         { onProgress: setProgress }
       );
@@ -467,11 +536,14 @@ export default function ShrinkDownloadDialog({
          * 🔴 고른 폴더 이름을 **문장에 함께 넘긴다** — 말이 `DATA` 에 박혀 있으면
          * `견적서` 에 넣고도 화면은 `DATA` 를 가리켜 사람이 빈 폴더를 열어 본다.
          */
-        setDataSaveNotice(contactFolderPickedSaveNotice(notes, contactFolderSaveTargetLabel(category)));
+        setDataSaveNotice(contactFolderPickedSaveNotice(notes, contactFolderPlaceToQuery(place)));
         if (savedCount > 0) setDataShrinkSummary({ savedCount, totalBytes, missedTarget });
       }
     } finally {
       setProgress(null);
+      // 🔴 **끝나면 반드시 끈다** — 성공이든 실패든(안 끄면 화면이 통째로 잠긴다).
+      //    🔵 성공이면 바로 아래에서 「저장되었습니다.」가 그 자리를 잇는다.
+      setSaveStage(null);
       // 🔴 끝나면 **무조건** 알린다 — 넣었든 못 넣었든(위 두 길과 같은 규율).
       onSavedToContactFolder?.();
     }
@@ -497,25 +569,58 @@ export default function ShrinkDownloadDialog({
    * 있으면, [연락서에 저장]을 누른 사람이 이 창을 내려받기 창으로 읽는다. 낭독기가 읽는
    * 이름(aria-label)도 같아야 한다 — 눈으로 보는 이름과 귀로 듣는 이름이 갈리면 안 된다.
    */
-  const heading =
-    purpose === "contact-folder" ? SHRINK_DIALOG_CONTACT_FOLDER_HEADING : SHRINK_DIALOG_DOWNLOAD_HEADING;
+  /**
+   * 🔴 **머리말과 창 이름이 같은 글자다.** 안 내려받는 쓰임에 「줄여서 내려받기」가 적혀
+   * 있으면, [연락서에 저장]을 누른 사람이 이 창을 내려받기 창으로 읽는다. 낭독기가 읽는
+   * 이름(aria-label)도 같아야 한다 — 눈으로 보는 이름과 귀로 듣는 이름이 갈리면 안 된다.
+   *
+   * 🔴 **둘째 단계에서는 머리말도 바뀐다**(2026-12-10 오후) — 같은 창 안에서 고르는 일이
+   * 달라졌는데 머리에 「줄여서 …」가 그대로 있으면 **단계가 넘어간 것이 안 보인다.**
+   */
+  const heading = picking
+    ? SHARE_DOC_FOLDER_PICKER_TITLE
+    : purpose === "contact-folder"
+      ? SHRINK_DIALOG_CONTACT_FOLDER_HEADING
+      : SHRINK_DIALOG_DOWNLOAD_HEADING;
+
+  /*
+    🔴 **「저장 중」 알림**(2026-12-10 오후 쓰는 분). 꽂는 동안 **또렷한 팝업**이 이 창 위에
+    선다 — 그 전에는 고르던 화면이 흐려진 채 맨 아래에 작은 글씨가 떴고, 누를 수 없는
+    단추 둘이 그대로 남아 있었다.
+     · 🔴 **저절로 닫히는 저장 팝업(0.5 초)을 쓰지 않는다** — 일이 끝나기도 전에 사라진다.
+       BusyPopup 에는 타이머가 한 개도 없고 [닫기]도 `Esc` 도 없다.
+     · 🔴 **끄는 자리는 두 `finally` 뿐**이다 — 성공이든 실패든 반드시 꺼진다.
+     · 🔴 **멈추는 단추를 두지 않는다** — 멈출 길이 없고, 멈춰도 이미 들어간 장은 남는다
+       (이 저장소는 공유폴더의 파일을 지우지 않는다). 까닭은 BusyPopup 머리말에 있다.
+     · 🔵 **내려받기 길에는 안 뜬다** — 그 길의 화면은 한 글자도 안 바꿨다.
+  */
+  const busyLine = saveStage === null ? null : contactFolderSaveBusyText(saveStage, progress);
 
   return (
-    <>
     <div
       role="dialog"
       aria-modal="true"
       aria-label={heading}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
     >
+      {busyLine !== null && <BusyPopup title={CONTACT_FOLDER_SAVE_BUSY_TITLE} line={busyLine} />}
       <div className="flex max-h-[90vh] w-full max-w-lg flex-col gap-4 overflow-y-auto rounded-t-2xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-5 dark:bg-zinc-900">
         <div className="flex items-start justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-50">{heading}</h2>
-            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              사진 {items.length}장 · 원본 한 장 평균 {formatBytes(originalAverage)} (합계{" "}
-              {formatBytes(originalTotal)})
-            </p>
+            {/*
+              🔴 둘째 단계에서는 **무엇을 넣는 중인지**를 적는다 — 그 단계에서 사람이 묻는
+              것은 「얼마로 줄이나」가 아니라 「무엇이 어디에 들어가나」다. 혼자 뜨는 고르기
+              창이 머리에 적는 그 줄과 **같은 조각**을 쓴다(말이 갈라지지 않게).
+            */}
+            {picking ? (
+              <ShareDocFolderPickerSubjects subjects={pickerFileNames} />
+            ) : (
+              <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                사진 {items.length}장 · 원본 한 장 평균 {formatBytes(originalAverage)} (합계{" "}
+                {formatBytes(originalTotal)})
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -528,6 +633,28 @@ export default function ShrinkDownloadDialog({
           </button>
         </div>
 
+        {/*
+          🔴 **[다음]을 누르면 같은 창이 둘째 단계로 넘어간다**(2026-12-10 오후 쓰는 분 —
+          「새 팝업이 겹쳐서 뜨는 게 아니라 폴더를 고르는 단계로 넘어가는 느낌으로」).
+          창을 하나 더 띄우지 않고 **내용만 갈아 끼운다** — 그래서 뒤에 깔린 창의 글자가
+          비쳐 보이지 않는다.
+          🔴 [뒤로]면 **요청이 한 번도 안 나가고** 크기 고르는 단계로 돌아온다(아래 onCancel).
+          🔵 그 판은 **혼자 뜨는 창에서도 쓴다** — 그 길이 깨지지 않게 가림막 · 머리말을
+          판 바깥에 두었다(ShareDocFolderPickerDialog).
+        */}
+        {picking ? (
+          <ShareDocFolderPickerPanel
+            repairCaseId={repairCaseId}
+            subjects={pickerFileNames}
+            variant="step"
+            onCancel={() => setPicking(false)}
+            onSave={(place, fileName) => {
+              setPicking(false);
+              void saveToContactFolder(place, fileName);
+            }}
+          />
+        ) : (
+          <>
         {/*
           🔴 안내도 고른 갈래를 따라간다. 「원본 용량으로」를 골라 놓고 「줄입니다」가
           적혀 있으면, 받아 본 뒤에야 안 줄었다는 것을 알게 된다.
@@ -699,7 +826,13 @@ export default function ShrinkDownloadDialog({
           돌고 있으면 사람이 내려받기 폴더를 열어 본다. 줄이는 동안은 두 쓰임이 같은 말을
           쓴다(그 일은 실제로 같다).
         */}
-        {progress && (
+        {/*
+          🔴 **꽂는 동안에는 이 작은 줄을 안 그린다**(2026-12-10 오후). 그때는 또렷한
+          「저장 중」 팝업이 같은 말을 하고 있고, 여기에도 남겨 두면 **같은 사실이 두 곳에**
+          적힌다(하나가 바뀌는 날 다른 하나가 옛말로 남는다). 🔵 내려받기 길은 팝업이 안
+          뜨므로 이 줄이 그대로 그 일을 한다 — 그 길의 화면은 한 글자도 안 바꿨다.
+        */}
+        {progress && saveStage === null && (
           <p aria-live="polite" className="text-sm text-zinc-700 dark:text-zinc-300">
             {mode === "original"
               ? purpose === "contact-folder"
@@ -767,7 +900,16 @@ export default function ShrinkDownloadDialog({
           </p>
         )}
 
-        <div className="flex flex-wrap justify-end gap-2">
+        {/*
+          🔴 **꽂는 동안에는 단추 줄을 아예 안 그린다**(2026-12-10 오후 쓰는 분이 그 모양을
+          짚었다 — 「단추 둘은 흐려졌지만 그대로 있고」). 🔴 **멈출 수 없기** 때문이다:
+          한 건씩 차례로 보내는 고리에 끊는 길이 없고, 끊어도 **이미 들어간 장은 남는다**
+          (이 저장소는 공유폴더의 파일을 지우지 않는다). 눌러도 안 되는 단추를 남겨 두면
+          사람이 누르고 기다린다. 🔵 끝나면 다시 선다 — 못 들어간 것이 있으면 사람이 크기를
+          다시 정하거나 [다음]을 다시 누를 수 있어야 한다.
+          🔵 내려받기 길은 그대로다(거기는 팝업이 안 뜨고 `saveStage` 가 늘 `null` 이다).
+        */}
+        <div className={`flex flex-wrap justify-end gap-2 ${saveStage === null ? "" : "hidden"}`}>
           <button
             type="button"
             onClick={onClose}
@@ -793,7 +935,6 @@ export default function ShrinkDownloadDialog({
               type="button"
               onClick={() => setPicking(true)}
               disabled={isBusy || target === null || items.length === 0}
-              aria-haspopup="dialog"
               title={SHRINK_DIALOG_NEXT_TITLE}
               data-shrink-download-next=""
               className="print:hidden rounded-md bg-primary-900 px-4 py-2 text-sm font-medium whitespace-nowrap text-white disabled:opacity-50 dark:bg-primary-50 dark:text-zinc-900"
@@ -808,9 +949,10 @@ export default function ShrinkDownloadDialog({
                 서버가 하므로 그 PC 의 도우미와 무관하다.
 
                 🔵 2026-12-10 에 **그대로 남겼다.** 목록의 단추는 [연락서에 저장]이 되어
-                폴더를 고르게 됐지만, 이 단추는 **여러 장을 줄여서** `DATA` 에 넣는 유일한
-                길이다(고르기 창이 파일 하나 전용이라 그 길은 아직 한 장뿐이다). 지우면
-                오늘 되던 일이 안 되게 된다.
+                자리를 고르게 됐지만, 이 단추는 **[줄여서 받기]로 연 창**의 것이라 그 길과
+                무관하다 — 여기서 지우면 「줄여서 받다가 역시 `DATA` 에도 넣기」가 안 되게
+                된다. 🔴 고를 자리가 없으므로 결과 문장도 그대로
+                contactFolderDataSaveNotice 다(말할 자리 이름이 없다).
               */}
               {contactFolderEnabled && (
                 <button
@@ -844,29 +986,9 @@ export default function ShrinkDownloadDialog({
             </>
           )}
         </div>
+          </>
+        )}
       </div>
     </div>
-
-    {/*
-      🔴 **[다음]을 누른 뒤에 선다** — 그리자마자 떠 있지 않다. 이 창 위에 겹쳐 뜨고(뒤에
-      나오므로 같은 z 에서도 위다), 고른 값을 돌려줄 뿐 제 손으로 아무것도 안 보낸다.
-      🔴 **[취소]면 요청이 한 번도 나가지 않는다** — 닫기만 하고 줄여받기 창은 그대로 남아
-      사람이 크기를 다시 정할 수 있다.
-
-      🔴 `relativePath` 에 **이번에 저장될 이름**을 준다(위 pickerFileName) — 그 창은 받은
-      값의 마지막 마디를 기본 이름으로 삼으므로, 원본 이름을 주면 줄인 사진의 꼬리가 빠진다.
-      🔵 그 창은 **파일 하나 전용**이라 여기 오는 것도 한 장뿐이다(위 purpose 주석).
-    */}
-    {picking && (
-      <ShareDocFolderPickerDialog
-        relativePath={pickerFileName}
-        onCancel={() => setPicking(false)}
-        onSave={(category, fileName) => {
-          setPicking(false);
-          void saveToContactFolder(category, fileName);
-        }}
-      />
-    )}
-    </>
   );
 }

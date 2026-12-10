@@ -160,10 +160,12 @@ describe("연락서 폴더 — 원본으로 지킨다", () => {
   test("🔴 폴더를 만드는 자리는 `makeOneFolder` 하나다 — 넷이 전부 그리로 들어온다 (조각 11 · 2026-11-26)", () => {
     const helper = blockAt(code, code.indexOf("async function makeOneFolder("));
     assert.ok(helper.includes("await mkdir(target);"), "도우미가 mkdir 을 부르지 않는다");
-    // 연락서 폴더 · DATA · 분류 폴더 · 사람이 적은 폴더 — 🔴 **넷을 만들지만 부르는 자리는
-    // 셋**이다(정의 한 줄을 뺀 수). 2026-11-26 에 는 겹은 분류 폴더와 **같은 openSubfolder**
-    // 를 지나므로 이 수가 한 개도 안 늘었다 — 늘었다면 누가 따로 만들고 있는 것이다.
-    assert.equal(code.match(/\bmakeOneFolder\(/g)?.length, 4, "폴더를 만드는 자리가 셋이 아니다");
+    // 연락서 폴더 · DATA · 분류 폴더 · 사람이 적은 폴더 · 🔴 **[새 폴더]**(2026-12-10) —
+    // 다섯을 만들지만 **부르는 자리는 넷**이다(정의 한 줄을 뺀 수). 2026-11-26 에 는 겹은
+    // 분류 폴더와 **같은 openSubfolder** 를 지나므로 그때는 한 개도 안 늘었고, 2026-12-10
+    // 에 사람이 이름을 적어 만드는 길이 생기며 **하나** 늘었다 — 더 늘었다면 누가 따로
+    // 만들고 있는 것이다.
+    assert.equal(code.match(/\bmakeOneFolder\(/g)?.length, 5, "폴더를 만드는 자리가 넷이 아니다");
     // 🔴 EEXIST 를 삼키는 자리도 여기 하나다 — 자리가 **폴더인지 파일인지**는 부르는 쪽이 가린다.
     assert.ok(helper.includes('shareFolderErrorCode(error) === "EEXIST"'), "EEXIST 를 도우미가 가리지 않는다");
   });
@@ -174,6 +176,9 @@ describe("연락서 폴더 — 원본으로 지킨다", () => {
       // 🔴 조각 11 — 분류 폴더 이름의 **타입**만 가져온다(이름표를 읽는 일은 domain 이 한다).
       "@/lib/domain/attachment-category",
       "@/lib/domain/contact-folder-naming",
+      // 🔴 2026-12-10 — 사람이 고른 **자리**의 규칙(마디 하나인가 · 두 겹인가 · 쓸 수 있는
+      //    이름인가). 통로도 같은 함수로 보고, 이 모듈이 **제 손으로 한 번 더** 본다.
+      "@/lib/domain/contact-folder-place",
       "@/lib/domain/share-folder-naming",
       "node:fs/promises",
       "node:path",
@@ -236,9 +241,10 @@ describe("연락서 폴더 — 원본으로 지킨다", () => {
   });
 
   test("🔴 던지지 않는다 — 밖으로 나가는 것은 status 뿐이고, 사유에 경로를 담지 않는다", () => {
-    // 내보내는 함수는 여섯뿐이다 — 설정 읽기 · 찾기 · 만들기 · 꽂기(분류 폴더) ·
-    // 꽂기(`DATA` — 조각 12) · 꽂기(`공통` — 2026-10-06).
-    // 🔴 **지우기 · 이름 바꾸기를 내보내지 않는다.**
+    // 내보내는 함수는 여덟이다 — 설정 읽기 · 찾기 · 만들기 · 꽂기(분류 폴더) ·
+    // 꽂기(`DATA` — 조각 12) · 꽂기(`공통` — 2026-10-06), 그리고 🔴 **2026-12-10 에 둘**:
+    // 사람이 고른 자리에 꽂기 · 사람이 이름을 적어 **폴더 하나 만들기**.
+    // 🔴 **지우기 · 이름 바꾸기는 여전히 한 글자도 안 내보낸다** — 는 것은 「만든다」뿐이다.
     const exported = [...source.matchAll(/^export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/gm)]
       .map((match) => match[1])
       .sort();
@@ -246,10 +252,20 @@ describe("연락서 폴더 — 원본으로 지킨다", () => {
       "copyIntoContactFolder",
       "copyIntoContactFolderCommonFolder",
       "copyIntoContactFolderDataFolder",
+      "copyIntoContactFolderPlace",
       "createContactFolder",
+      "createContactFolderSubfolder",
       "findContactFolder",
       "resolveContactFolderArchiveRoot",
     ]);
+    // 🔴 **지우기 · 옮기기를 내보내지 않는다**(맨 위 시험이 코드 글자로도 본다).
+    for (const gone of ["delete", "remove", "rename", "move"]) {
+      assert.equal(
+        exported.some((name) => name.toLowerCase().includes(gone)),
+        false,
+        `지우기 · 옮기기를 내보낸다: ${gone}`
+      );
+    }
 
     // 네 가지 상태가 모두 있다.
     for (const status of ['status: "disabled"', 'status: "failed"']) {

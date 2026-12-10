@@ -1290,6 +1290,8 @@ function DatabaseFilesScreen({
       ) : (
         <StoredAttachmentList
           attachments={attachments}
+          /* 🔴 [연락서에 저장]의 고르기 창이 그 건의 연락서 폴더 안을 읽는다(2026-12-10). */
+          repairCaseId={resolved.id}
           canManage={canManage}
           onDeleteMany={setPendingDeletes}
           isBusy={isMutating}

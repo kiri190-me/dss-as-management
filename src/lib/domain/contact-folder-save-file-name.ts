@@ -1,6 +1,6 @@
 import { contactFolderCopyFileName } from "./contact-folder-naming";
 import { MAX_FILE_NAME_LENGTH, isSafeFileNameString } from "./local/attachments/filename";
-import { isIgnoredShareFolderEntryName } from "./share-folder-naming";
+import { insertShareFolderFileNameSuffix, isIgnoredShareFolderEntryName } from "./share-folder-naming";
 
 /**
  * ============================================================================
@@ -160,6 +160,63 @@ export function contactFolderSaveFileNameToSend(typed: string, relativePath: str
   const name = typeof typed === "string" ? typed.trim() : "";
   if (name === "") return null;
   return name === contactFolderSaveFileNameDefault(relativePath) ? null : name;
+}
+
+/**
+ * ============================================================================
+ * 🔴 **한 이름을 여러 장에 나눠 준다** — ` (1)` · ` (2)` (2026-12-10 쓰는 분)
+ * ============================================================================
+ *   「여러파일을 선택한 상태에서 파일 이름을 적는다면 (1), (2)처럼 붙도록 해줘.」
+ *
+ * 2026-12-10 아침까지 여러 장을 고른 길에는 고르기 창이 서지 않았다(창이 파일 하나
+ * 전용이었다). 창이 탐색기 모양이 되면서 **여러 장도 창을 지난다** — 그때 이름 칸에 한
+ * 이름을 적으면 그 이름이 N 장에 공통으로 간다.
+ *
+ * ── 🔴 **세는 법 — 첫 장부터 `(1)` 이다** (2026-12-10 쓰는 분이 띄워 보고 바로잡았다) ──
+ * 처음에는 「첫 장은 적은 이름 그대로, 둘째부터 ` (1)`」로 지었다. 쓰는 분이 화면을 보고
+ * 말 그대로 바로잡았다:
+ *
+ *   「파일이름을 **[연습]**이라고 하고 **4개**의 파일을 저장하면
+ *     **[연습 (1)], [연습 (2)], [연습 (3)], [연습 (4)]** 로 저장되야 해.」
+ *
+ * 🔴 **번호 없는 `연습` 은 한 장도 안 생긴다.** 네 장이면 (1)~(4) 다 — 사람이 보기에
+ * 「넷을 넣었고 넷에 번호가 붙었다」가 되어야 하고, 하나만 번호가 없으면 **그 한 장이
+ * 무엇인지** 설명할 수 없다.
+ *  · 🔴 **한 장이면 한 글자도 안 붙는다**(`total <= 1`). 쓰는 분이 「**여러파일을 선택한
+ *    상태에서**」라고 말한 그 조건이고, 한 장에 `연습 (1)` 이 서면 **왜 (1)인지 알 수
+ *    없다**(창이 파일 하나 전용이던 때의 동작이기도 하다).
+ *  · 🔴 **이름을 안 적었으면(`null`) 번호도 없다.** 그때는 장마다 **제 원본 이름**으로
+ *    가므로 겹칠 일이 없고, 겹치면 디스크 쪽 번호가 비켜 간다(아래 다른 뜻의 번호).
+ *
+ * ── 🔴 **이미 있는 번호와 뜻이 다르다** ────────────────────────────────
+ * contact-folder-naming.ts 의 `numberedContactFolderFileName` 도 ` (n)` 을 붙이지만, 그것은
+ * **서로 다른 원본이 우연히 같은 이름일 때 비켜 가는** 번호다(디스크를 보고, 비어 있는
+ * 번호를 찾고, **1 이면 그대로 두고** 2 부터 붙인다). 🔴 **그래서 그 함수를 쓸 수 없다** —
+ * 거기에 1 을 넘기면 `연습` 이 나와 첫 장에 번호가 안 붙는다. 🔴 **그 함수를 고치지도
+ * 않는다**: 「비켜 가기」는 번호 1 을 **비어 있는 첫 자리**로 쓰고 있고(디스크에 그 이름이
+ * 없으면 그대로 쓴다), 그 뜻을 바꾸면 공유폴더 세 곳의 번호 모양이 함께 흔들린다.
+ * 🔴 **끼우는 자리**(확장자 앞)만 한 벌을 함께 쓴다
+ * (share-folder-naming.ts 의 insertShareFolderFileNameSuffix).
+ *
+ * ── 🔴 **번호를 붙인 뒤에도 겹칠 수 있다** ──────────────────────────────
+ * 공유폴더에 이미 `연습 (1).jpg` 가 있으면? 🔴 **디스크를 보는 것은 여전히 꽂는 함수**이고,
+ * 그 위에서 「비켜 가기」가 한 번 더 돈다 — `연습 (1) (2).jpg` 가 선다. 보기 좋지는 않지만
+ * **덮어쓰지 않는다**는 것이 이 모듈의 불변식이고(연락서 폴더에는 직원이 손으로 넣은
+ * 파일이 섞여 있다), 그 합성이 실제로 그렇게 도는지를
+ * contact-folder-save-file-name.test.ts 가 값으로 잰다.
+ * ============================================================================
+ */
+export function contactFolderSaveFileNameForIndex(
+  fileName: string | null,
+  index: number,
+  total: number
+): string | null {
+  if (fileName === null || fileName === "") return null;
+  // 🔴 **한 장이면 안 붙인다** — 쓰는 분이 말한 「여러파일을 선택한 상태에서」다.
+  if (!Number.isInteger(total) || total <= 1) return fileName;
+  const order = Number.isInteger(index) && index >= 0 ? index + 1 : 1;
+  // 🔴 **첫 장이 `(1)`** 이다 — 번호 없는 이름은 한 장도 안 생긴다(위 머리말).
+  return insertShareFolderFileNameSuffix(fileName, ` (${order})`);
 }
 
 /**

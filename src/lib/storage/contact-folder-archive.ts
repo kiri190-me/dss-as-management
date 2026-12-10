@@ -12,6 +12,7 @@ import {
   CONTACT_FOLDER_MAX_NUMBERED_COPIES,
   contactFolderCategoryFolderName,
   contactFolderCopyFileName,
+  contactFolderFileMaxNameLengthAtDepth,
   contactFolderName,
   contactFolderUploadFolderName,
   numberedContactFolderFileName,
@@ -19,11 +20,17 @@ import {
   type ContactFolderMatch,
   type ContactFolderNamingInput,
 } from "@/lib/domain/contact-folder-naming";
+import {
+  CONTACT_FOLDER_PLACE_MAX_DEPTH,
+  checkContactFolderNewFolderName,
+  isContactFolderPlaceSegment,
+} from "@/lib/domain/contact-folder-place";
 import { normalizeShareFolderNameForCompare } from "@/lib/domain/share-folder-naming";
 import {
   ShareFolderFailure,
   ShareFolderTimeout,
   assertInsideShareFolderRoot,
+  listShareFolderDirents,
   listShareFolderNames,
   requireExistingShareFolderRoot,
   shareFolderErrorCode,
@@ -60,6 +67,14 @@ import {
  * 「없으면 만들고 · 있으면 쓰고 · 같은 이름의 파일이 막으면 한 겹 위로 비켜 간다」가 두
  * 겹에서 한 글자도 다르지 않다. 🔴 `recursive` 가 없으므로 **차례가 곧 규율**이다 —
  * 분류 폴더를 먼저 만들고, 그 다음에 그 안을 만든다.
+ *
+ * 🔴 **2026-12-10** — 만드는 폴더가 다섯이 되었다: **사람이 이름을 적어 만드는 폴더**가
+ * 늘었다(탐색기형 고르기 창의 [새 폴더] — createContactFolderSubfolder). 🔴 **그래도
+ * `mkdir` 을 부르는 자리는 `makeOneFolder` 하나 그대로다.** 이 저장소가 공유폴더에
+ * **임의 이름 · 임의 자리**로 폴더를 만드는 길은 그것이 처음이라, 울타리 다섯(걸어서만
+ * 내려가기 · `..` 끊기 · 깊이 두 겹 · 이름 거절형 · 만드는 방식 그대로)을 그 함수 머리말에
+ * 또렷이 적어 두었다. 🔴 **지우기 · 옮기기는 여전히 한 글자도 없다** — 는 것은 「만든다」
+ * 하나뿐이다.
  *
  * 🔴 **2026-10-06** — 꽂는 자리가 하나 늘었다: 접수할 때 그 수리품 **종류의 공통 서류**가
  * 들어가는 `공통/` 이다(copyIntoContactFolderCommonFolder). 🔴 **새로 만든 길이 아니라
@@ -326,6 +341,175 @@ async function makeDataFolder(root: string, folder: string): Promise<void> {
   } catch {
     // 삼킨다 — 위 머리말의 「곁다리」.
   }
+}
+
+/**
+ * ============================================================================
+ * 🔴 **사람이 이름을 적어 만드는 폴더** — 연락서 폴더 안의 [새 폴더] (2026-12-10)
+ * ============================================================================
+ * 2026-12-10 아침까지 이 저장소가 공유폴더에 만든 폴더는 **전부 이름이 정해진 것**이었다 —
+ * 연락서 폴더(인수번호로 짓는다) · `DATA` · `공통` · 분류 이름표. 사람이 적은 글자로
+ * **아무 자리에** 폴더를 만드는 길은 여기가 처음이다. 그래서 울타리를 또렷이 적어 둔다:
+ *
+ *  ① 🔴 **자리는 걸어서만 간다.** 받은 마디를 경로로 **이어 붙이지 않고**, 자리마다
+ *     `readdir` 로 「거기 **보이는 폴더 줄**인가」를 보고 한 칸씩 내려간다
+ *     (storage/contact-folder-entries.ts 가 읽을 때 쓰는 그 규율 그대로다).
+ *     `readdir(withFileTypes)` 의 `isDirectory()` 는 링크를 따라가지 않으므로
+ *     **바로가기(정션 · 심볼릭 링크)는 폴더로 치지 않는다** — 공유폴더 밖을 가리킬 수 있다.
+ *  ② 🔴 **`..` 는 디스크를 보기 전에 끊는다.** `assertInsideShareFolderRoot` 로는 **모자란다** —
+ *     그 함수가 보는 것은 「공유폴더 **루트** 안인가」이고, `…/../D260911 …` 은 루트 안이면서
+ *     **남의 수리 건 폴더**다. 그래서 마디마다 domain 의 isContactFolderPlaceSegment 를
+ *     지난다(통로도 같은 함수로 본다 — 한쪽이 빠져도 디스크에 닿지 않게).
+ *  ③ 🔴 **깊이 두 겹**(CONTACT_FOLDER_PLACE_MAX_DEPTH). 서버가 **값으로** 막는다 — 화면만
+ *     막으면 주소로 뚫린다.
+ *  ④ 🔴 **이름은 거절형으로 본다**(checkContactFolderNewFolderName — 길이 20 · 경로 글자 ·
+ *     금지 글자 · 목록이 감추는 이름). 바꿔서 만들지 않는다: 사람이 적은 이름과 디스크에
+ *     선 이름이 달라지면 안 된다.
+ *  ⑤ 🔴 **만드는 방식은 `makeOneFolder` 그대로**다 — `recursive` 없이 · 모드를 주지 않고 ·
+ *     `EEXIST` 는 실패가 아니다. 🔴 모드(권한)를 **일부러 안 준다**: 운영은 NAS 마운트라
+ *     폴더의 주인 · 권한이 마운트 옵션으로 정해지고, 코드가 `mode` 를 주면 그 자리에서만
+ *     다른 권한의 폴더가 선다. 지금 도는 자리(연락서 폴더 · `DATA` · 분류 폴더)와 **한
+ *     글자도 다르지 않게** 만든다.
+ *
+ * 🔴 **연락서 폴더 자체는 만들지 않는다** — 없으면 `no-folder` 다(사본 꽂기와 같은 규율).
+ * 🔴 **이미 있으면 오류가 아니다** — `found` 로 끝난다(makeOneFolder 의 EEXIST 처리).
+ * 🔴 **지우지 않는다 · 옮기지 않는다** — 이 길이 더하는 능력은 「만든다」 하나뿐이다.
+ * ============================================================================
+ */
+
+const PARENT_MISSING_REASON = "폴더를 만들 자리를 찾을 수 없습니다(바로가기는 따라가지 않습니다).";
+const PLACE_INVALID_REASON = "폴더를 만들 자리가 올바르지 않습니다.";
+const NAME_TAKEN_BY_FILE_IN_PLACE_REASON = "그 자리에 같은 이름의 파일이 있어 폴더를 만들 수 없습니다.";
+
+export type CreateContactFolderSubfolderInput = {
+  /** 🔴 찾는 열쇠. 이것 하나로만 찾는다(이 모듈의 다른 길과 같다). */
+  intakeNumber: string;
+  /** 🔴 만들 자리 — 연락서 폴더 **안에서의** 마디들. 비면 연락서 폴더 바로 아래다. */
+  parentSegments: readonly string[];
+  /** 사람이 적은 폴더 이름. 🔴 **날것으로 받는다** — 거절도 다듬기도 아래에서 한다. */
+  folderName: string;
+  /** 공유폴더 루트. 주지 않으면 설정을 읽는다. 시험에서는 임시 폴더를 준다. */
+  root?: string | null;
+  /** 폴더를 **찾는** 동안의 기다리기 상한. 시험에서만 바꾼다. */
+  timeoutMs?: number;
+};
+
+export type ContactFolderSubfolderCreation =
+  /** 이번에 만들었다 — 🔴 감사 기록을 남길 자리는 여기 하나뿐이다. */
+  | { status: "created"; folderName: string }
+  /** 이미 있었다 — **만들지 않았다.** 오류가 아니다. */
+  | { status: "found"; folderName: string }
+  /** 🔴 연락서 폴더가 아직 없다 — **만들지 않는다.** */
+  | { status: "no-folder" }
+  /** 맞는 폴더가 여럿이다 — 🔴 어디에 만들지 앱이 고르지 않는다. */
+  | { status: "multiple"; folderNames: string[] }
+  | { status: "disabled" }
+  | { status: "failed"; reason: string };
+
+/**
+ * 연락서 폴더 안에 **폴더 하나**를 만든다. **던지지 않는다** — 모든 결과가 `{ status, … }` 다.
+ * 돌려주는 `folderName` 은 🔴 **디스크에 실제로 선 이름**(다듬기를 지난 뒤)이다.
+ */
+export async function createContactFolderSubfolder(
+  input: CreateContactFolderSubfolderInput
+): Promise<ContactFolderSubfolderCreation> {
+  const configured = input.root === undefined || input.root === null ? resolveContactFolderArchiveRoot() : input.root;
+  if (configured === null || configured.trim().length === 0) {
+    return { status: "disabled" };
+  }
+
+  const intakeNumber = typeof input.intakeNumber === "string" ? input.intakeNumber.trim() : "";
+  if (intakeNumber.length === 0) {
+    return { status: "failed", reason: INTAKE_NUMBER_MISSING_REASON };
+  }
+
+  // ── 🔴 디스크를 보기 전에 값부터 — 울타리 ② ③ ④ ────────────────────────
+  const parentSegments = Array.isArray(input.parentSegments) ? [...input.parentSegments] : [];
+  if (!parentSegments.every((segment) => isContactFolderPlaceSegment(segment))) {
+    return { status: "failed", reason: PLACE_INVALID_REASON };
+  }
+  // 🔴 만들고 나면 **한 겹 더** 깊어진다 — 그래서 부모는 상한보다 하나 얕아야 한다.
+  if (parentSegments.length + 1 > CONTACT_FOLDER_PLACE_MAX_DEPTH) {
+    return { status: "failed", reason: PLACE_INVALID_REASON };
+  }
+  const nameReason = checkContactFolderNewFolderName(input.folderName);
+  if (nameReason !== null) {
+    return { status: "failed", reason: nameReason };
+  }
+  // 🔴 거절을 지난 글자도 **다듬기를 지난다**(경로 예산 · 금지 글자가 한 자리에 있게).
+  //    위 거절형이 「다듬기가 글자를 바꾸면 거절」이므로 여기서 글자가 바뀔 일은 없다.
+  const folderName = contactFolderUploadFolderName(input.folderName);
+  if (folderName === null) {
+    return { status: "failed", reason: PLACE_INVALID_REASON };
+  }
+
+  const timeoutMs = typeof input.timeoutMs === "number" ? input.timeoutMs : CONTACT_FOLDER_LOOKUP_TIMEOUT_MS;
+  let located: { root: string; picked: ContactFolderMatch };
+  try {
+    // ── 어느 연락서 폴더인가 — 🔴 여기까지만 상한을 둔다(읽기만 한다) ────
+    located = await withShareFolderTimeout(look(configured, intakeNumber), timeoutMs);
+  } catch (error) {
+    if (error instanceof ShareFolderTimeout) {
+      return { status: "failed", reason: CONTACT_FOLDER_SLOW_REASON };
+    }
+    return {
+      status: "failed",
+      reason: error instanceof ShareFolderFailure ? error.reason : shareFolderReadFailureReason(error),
+    };
+  }
+
+  // 🔴 연락서 폴더가 없으면 **만들지 않는다.** 여럿이어도 앱이 고르지 않는다.
+  const { root, picked } = located;
+  if (picked.status === "not-found") return { status: "no-folder" };
+  if (picked.status === "multiple") return { status: "multiple", folderNames: picked.folderNames };
+
+  try {
+    // 🔴 만들기에는 상한을 두지 않는다 — 끊어도 mkdir 은 뒤에서 돌아 폴더는 생긴다
+    //    (createContactFolder 와 같은 판단. 그때 「실패했습니다」라고 답하면 감사 기록이
+    //    없는 폴더가 하나 남는다).
+    return await makeSubfolder(root, picked.folderName, parentSegments, folderName);
+  } catch (error) {
+    return {
+      status: "failed",
+      reason: error instanceof ShareFolderFailure ? error.reason : shareFolderWriteFailureReason(error),
+    };
+  }
+}
+
+async function makeSubfolder(
+  root: string,
+  folderName: string,
+  parentSegments: readonly string[],
+  newFolderName: string
+): Promise<ContactFolderSubfolderCreation> {
+  // 이을 때는 **디스크의 실제 이름**을 쓴다(look 이 돌려준 그대로).
+  let parent = path.join(root, folderName);
+  assertInsideShareFolderRoot(root, parent, OUTSIDE_ROOT_ON_CREATE);
+
+  // ── 🔴 울타리 ① — **걸어서** 내려간다. 보이는 폴더 줄일 때만 한 칸 ──────
+  for (const segment of parentSegments) {
+    const visible = await listShareFolderDirents(parent);
+    if (!visible.some((dirent) => dirent.isDirectory && dirent.name === segment)) {
+      throw new ShareFolderFailure(PARENT_MISSING_REASON);
+    }
+    parent = path.join(parent, segment);
+    assertInsideShareFolderRoot(root, parent, OUTSIDE_ROOT_ON_CREATE);
+  }
+
+  const target = path.join(parent, newFolderName);
+  assertInsideShareFolderRoot(root, target, OUTSIDE_ROOT_ON_CREATE);
+
+  // ── 🔴 울타리 ⑤ — 만드는 방식은 `makeOneFolder` 그대로다 ────────────────
+  if (await makeOneFolder(target)) {
+    return { status: "created", folderName: newFolderName };
+  }
+
+  // EEXIST — 🔴 **폴더면 오류가 아니다**(그대로 쓴다). 같은 이름의 **파일**이 자리를
+  //          막고 있으면 만들 수 없다 — 🔴 그 파일을 지우지도 옮기지도 않는다.
+  if (await isExistingDirectory(target)) {
+    return { status: "found", folderName: newFolderName };
+  }
+  throw new ShareFolderFailure(NAME_TAKEN_BY_FILE_IN_PLACE_REASON);
 }
 
 /**
@@ -605,6 +789,67 @@ export async function copyIntoContactFolderCommonFolder(
   return copyInto({ ...input, subfolderName: CONTACT_FOLDER_COMMON_FOLDER_NAME });
 }
 
+export type CopyIntoContactFolderPlaceInput = {
+  /** 🔴 찾는 열쇠. 이것 하나로만 찾는다(앞의 세 길과 같다). */
+  intakeNumber: string;
+  /**
+   * 🔴 사람이 **탐색기형 창에서 고른 자리** — 연락서 폴더 안에서의 마디들(두 겹까지).
+   * 비면 연락서 폴더 **바로 아래**다.
+   *
+   * 🔴 **다듬지 않는다.** 이 값은 사람이 고른 **디스크의 실제 폴더 이름**이거나 방금
+   * [새 폴더]로 만든 이름이다 — 다듬어서 이으면 **없는 폴더**가 된다(NFD · 공백 두 칸.
+   * domain/contact-folder-naming.ts 머리말의 「비교할 때와 이을 때가 다르다」).
+   * 대신 마디마다 **값 검사**를 지난다(isContactFolderPlaceSegment).
+   */
+  placeSegments: readonly string[];
+  /** 꽂을 이름의 바탕. 다듬어서 **사람이 읽는 이름**으로 꽂는다. */
+  originalFileName: string;
+  /** 꽂을 내용. 저장된 원본의 바이트이거나, 브라우저가 줄인 사진의 바이트다. */
+  bytes: Uint8Array;
+  /** 공유폴더 루트. 주지 않으면 설정을 읽는다. 시험에서는 임시 폴더를 준다. */
+  root?: string | null;
+  /** 폴더를 **찾는** 동안의 기다리기 상한. 시험에서만 바꾼다. */
+  timeoutMs?: number;
+};
+
+/**
+ * ============================================================================
+ * 🔴 **[연락서에 저장]** — 사람이 **고른 자리**에 꽂는다 (2026-12-10)
+ * ============================================================================
+ * 앞의 세 길(`DATA` · 분류 폴더 · `공통`)과 **다른 것은 꽂는 자리 하나뿐**이다 — 그 셋은
+ * 자리를 **코드가 정했고**(이름이 미리 있는 폴더), 이 길은 **사람이 탐색기형 창에서
+ * 골랐다.** 덮어쓰지 않기 · 내용이 같으면 안 쓰기 · NFC/NFD · 번호 비켜 가기 · 🔴 **연락서
+ * 폴더는 안 만들기**는 한 글자도 다르지 않다(같은 copyInto 를 지난다).
+ *
+ * 🔴 **하위 폴더 두 겹은 `openSubfolder` 가 그대로 연다** — 없으면 만들고 · 있으면 쓰고 ·
+ * 같은 이름의 **파일**이 막으면 한 겹 위로 비켜 가 그 사실을 결과에 싣는다. 2026-11-26 에
+ * 만들어 둔 그 규율을 **한 줄도 다시 쓰지 않았다**(그 칸의 주석이 「다음 조각이 바로 이
+ * 자리를 쓴다」고 적어 둔 그 자리다).
+ *
+ * 🔴 **파일 이름 상한이 겹 수를 따라 내려간다** — 겹 0 이면 95, 한 겹이면 74, 두 겹이면
+ * 53 자다. 셈은 domain 의 contactFolderFileMaxNameLengthAtDepth 머리말에 있다.
+ * ============================================================================
+ */
+export async function copyIntoContactFolderPlace(
+  input: CopyIntoContactFolderPlaceInput
+): Promise<ContactFolderCopy> {
+  const segments = Array.isArray(input.placeSegments) ? [...input.placeSegments] : [];
+  // 🔴 **디스크를 보기 전에** 값부터 — `..` · 구분자 · 감추는 이름 · 깊이(머리말의 울타리).
+  //    통로도 같은 함수로 보지만, 통로가 둘이고 늘 수 있어 여기서도 본다.
+  if (segments.length > CONTACT_FOLDER_PLACE_MAX_DEPTH) {
+    return { status: "failed", reason: PLACE_INVALID_REASON };
+  }
+  if (!segments.every((segment) => isContactFolderPlaceSegment(segment))) {
+    return { status: "failed", reason: PLACE_INVALID_REASON };
+  }
+  return copyInto({
+    ...input,
+    subfolderName: segments[0] ?? null,
+    uploadFolderName: segments[1] ?? null,
+    maxFileNameLength: contactFolderFileMaxNameLengthAtDepth(segments.length),
+  });
+}
+
 /**
  * 세 길(올리기 사본 · [DATA에 저장] · 종류 공통 서류)이 **함께 쓰는 몸통**. 꽂을 하위
  * 폴더 이름만 다르다. **던지지 않는다.**
@@ -618,6 +863,14 @@ async function copyInto(input: {
    * **이미 다듬어진** 값이다([DATA에 저장] · 종류 공통 서류는 늘 undefined 다).
    */
   uploadFolderName?: string | null;
+  /**
+   * 🔴 파일 이름의 **글자 수 상한**을 부르는 쪽이 정한다(2026-12-10). 안 주면 아래
+   * 갈림길 그대로다 — 폴더를 안 적으면 84, 적으면 63. 탐색기형 고르기 창만 이 칸을
+   * 주는데, 거기서는 **두 겹 다 사람이 만든 폴더**일 수 있어 예산이 다르기 때문이다
+   * (domain 의 contactFolderFileMaxNameLengthAtDepth). 🔴 **안 주면 2026-11-26 과 한
+   * 글자도 다르지 않다** — 앞의 세 길이 전부 그 길이다.
+   */
+  maxFileNameLength?: number;
   originalFileName: string;
   bytes: Uint8Array;
   root?: string | null;
@@ -641,9 +894,11 @@ async function copyInto(input: {
   const uploadFolderName = input.uploadFolderName ?? null;
   const fileName = contactFolderCopyFileName(
     input.originalFileName,
-    uploadFolderName === null
-      ? CONTACT_FOLDER_FILE_MAX_NAME_LENGTH
-      : CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER
+    // 🔴 부르는 쪽이 정했으면 그 값이다(탐색기형 고르기 창 — 위 maxFileNameLength 주석).
+    input.maxFileNameLength ??
+      (uploadFolderName === null
+        ? CONTACT_FOLDER_FILE_MAX_NAME_LENGTH
+        : CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER)
   );
   if (fileName === null) {
     return { status: "failed", reason: FILE_NAME_UNUSABLE_REASON };

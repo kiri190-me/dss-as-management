@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  CONTACT_FOLDER_ARCHIVE_ROOT_NAME_LENGTH,
   CONTACT_FOLDER_CATEGORY_MAX_NAME_LENGTH,
   CONTACT_FOLDER_FILE_MAX_NAME_LENGTH,
   CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER,
   CONTACT_FOLDER_MAX_NAME_LENGTH,
+  CONTACT_FOLDER_MAX_PATH_LENGTH,
   CONTACT_FOLDER_MAX_SYMPTOM_LENGTH,
+  CONTACT_FOLDER_PATH_BUDGET_FOR_FILE_NAME,
   CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH,
   contactFolderCopyFileName,
+  contactFolderFileMaxNameLengthAtDepth,
   contactFolderName,
   contactFolderUploadFolderName,
   matchesContactFolder,
@@ -405,6 +409,75 @@ describe("🔴 경로 예산 — 한 겹이 늘면 파일 이름 상한이 내�
         contactFolderCopyFileName(name, CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER),
         name
       );
+    }
+  });
+});
+
+describe("🔴 **경로 예산을 다시 역산한다** — 탐색기형 고르기 창 (2026-12-10)", () => {
+  /*
+    위 두 상한(84 · 63)은 **첫 겹이 분류 폴더**라는 전제에서 나왔다 — 그 이름은 이름표 표에서
+    오므로 10 자 아래로 묶여 있다. 탐색기형 창이 생기면서 **두 겹 다 사람이 만든 폴더**일 수
+    있게 됐고(상한 20 자), 그래서 숫자를 처음부터 다시 뽑았다.
+
+      고정 자리 = 루트(49) + `\`(1) + 연락서 폴더 이름(최대 72) + `\`(1) = 123
+      엑셀이 여는 전체 경로 한도 218 에서 빼면 겹 0 에 **95** 가 남고,
+      겹이 하나 늘 때마다 폴더 이름 20 + 구분자 1 = **21** 씩 줄어든다.
+
+    🔴 **숫자를 베끼지 않고 한도와 두 상한에서 뽑는지**를 여기서 못 박는다 — 루트가 깊어지는
+    날(또는 폴더 이름 상한이 바뀌는 날) 값이 **따라 움직여야** 한다.
+  */
+  test("겹 0 · 1 · 2 가 95 · 74 · 53 이다", () => {
+    assert.equal(contactFolderFileMaxNameLengthAtDepth(0), 95);
+    assert.equal(contactFolderFileMaxNameLengthAtDepth(1), 74);
+    assert.equal(contactFolderFileMaxNameLengthAtDepth(2), 53);
+  });
+
+  test("🔴 그 숫자가 **한도와 상한에서 나온다** — 글에 적힌 값을 베낀 것이 아니다", () => {
+    assert.equal(CONTACT_FOLDER_MAX_PATH_LENGTH, 218);
+    assert.equal(CONTACT_FOLDER_ARCHIVE_ROOT_NAME_LENGTH, 49);
+    // 고정 자리 = 루트 + `\` + 폴더 이름 + `\`
+    const fixed = CONTACT_FOLDER_ARCHIVE_ROOT_NAME_LENGTH + 1 + CONTACT_FOLDER_MAX_NAME_LENGTH + 1;
+    assert.equal(CONTACT_FOLDER_PATH_BUDGET_FOR_FILE_NAME, CONTACT_FOLDER_MAX_PATH_LENGTH - fixed);
+    for (const depth of [0, 1, 2, 3]) {
+      assert.equal(
+        contactFolderFileMaxNameLengthAtDepth(depth),
+        CONTACT_FOLDER_PATH_BUDGET_FOR_FILE_NAME - depth * (CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH + 1),
+        `겹 ${depth}`
+      );
+    }
+  });
+
+  test("🔵 **같은 식이 옛 두 숫자도 낸다** — 식을 바꾼 것이 아니라 첫 겹의 상한이 달라졌다", () => {
+    // 첫 겹을 분류 폴더(10 자)로 두면 95 − 11 = 84 이고, 거기에 20 자 한 겹을 더하면 63 이다.
+    assert.equal(
+      CONTACT_FOLDER_PATH_BUDGET_FOR_FILE_NAME - (CONTACT_FOLDER_CATEGORY_MAX_NAME_LENGTH + 1),
+      CONTACT_FOLDER_FILE_MAX_NAME_LENGTH
+    );
+    assert.equal(
+      CONTACT_FOLDER_FILE_MAX_NAME_LENGTH - (CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH + 1),
+      CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER
+    );
+    // 🔴 **옛 두 상한은 그대로다** — 분류 폴더로 꽂는 길 셋이 지금도 그 길이다.
+    assert.equal(CONTACT_FOLDER_FILE_MAX_NAME_LENGTH, 84);
+    assert.equal(CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER, 63);
+  });
+
+  test("🔴 **가장 긴 경로가 한도 안에 들어온다** — 겹마다 맞대어 센다", () => {
+    for (const depth of [0, 1, 2]) {
+      const longest =
+        CONTACT_FOLDER_ARCHIVE_ROOT_NAME_LENGTH +
+        1 +
+        CONTACT_FOLDER_MAX_NAME_LENGTH +
+        depth * (1 + CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH) +
+        1 +
+        contactFolderFileMaxNameLengthAtDepth(depth);
+      assert.equal(longest, CONTACT_FOLDER_MAX_PATH_LENGTH, `겹 ${depth}`);
+    }
+  });
+
+  test("이상한 깊이는 0 으로 친다 — 던지지 않는다", () => {
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.equal(contactFolderFileMaxNameLengthAtDepth(bad), CONTACT_FOLDER_PATH_BUDGET_FOR_FILE_NAME, String(bad));
     }
   });
 });
