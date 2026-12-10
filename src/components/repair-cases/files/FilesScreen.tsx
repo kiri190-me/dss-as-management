@@ -85,7 +85,7 @@ import InAppCamera from "./InAppCamera";
  * 저장](ShareDocContactFolderButton) · 줄여받기(ShrinkDownloadDialog)가 같은 읽개를 쓴다.
  */
 import { uploadPreview } from "./shrink-image";
-import StoredAttachmentList from "./StoredAttachmentList";
+import StoredAttachmentList, { CONTACT_FOLDER_SAVE_BUTTON_TEXT } from "./StoredAttachmentList";
 import AttachmentCardList from "./AttachmentCardList";
 import AttachmentEventTimeline from "./AttachmentEventTimeline";
 import AttachmentFilters from "./AttachmentFilters";
@@ -1223,14 +1223,20 @@ function DatabaseFilesScreen({
               이라 같은 이름의 남의 파일과 가릴 수 없다. 그래서 **줄 표시가 아니라 한 줄
               안내**다 — 없는 지식을 화면이 아는 척하면 그것이 더 나쁘다.
 
-              🔴 **가리키는 단추는 오늘 실제로 서 있는 것**이다([DATA에 저장] — 아래 저장된
-              파일 목록의 각 줄). 아직 없는 단추 이름을 적어 두면 사람이 그것을 찾는다.
+              🔴 **가리키는 단추는 오늘 실제로 서 있는 것**이다(아래 저장된 파일 목록의 각
+              줄). 아직 없는 단추 이름을 적어 두면 사람이 그것을 찾는다.
               🔵 공유폴더 기능이 꺼진 환경에서는 그 단추가 아예 안 그려지므로 이 줄도 안 낸다.
+
+              🔴 **이름을 여기 적지 않는다**(2026-12-10) — 그 단추의 글자를 상수로 받아
+              쓴다(StoredAttachmentList 의 CONTACT_FOLDER_SAVE_BUTTON_TEXT). 2026-12-10 에
+              [DATA에 저장]이 [연락서에 저장]으로 바뀌면서, 글자를 두 자리에 따로 적어
+              두면 **안내가 없는 단추를 가리키는** 날이 온다는 것이 드러났다. 그 어긋남은
+              오류 없이 화면에서만 보인다.
             */}
             {contactFolderEnabled && (
               <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">
                 올린 파일은 <strong>시스템에만</strong> 저장됩니다. 사내 공유폴더(연락서 폴더)에도 넣으려면
-                아래 저장된 파일 목록에서 <strong>[DATA에 저장]</strong>을 눌러 주세요.
+                아래 저장된 파일 목록에서 <strong>[{CONTACT_FOLDER_SAVE_BUTTON_TEXT}]</strong>을 눌러 주세요.
               </p>
             )}
 

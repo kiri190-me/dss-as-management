@@ -3,13 +3,34 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 
+import type { RepairCaseAttachmentListItem } from "@/lib/db/queries/attachments";
+import {
+  CONTACT_FOLDER_SAVED_POPUP_MESSAGE,
+  isContactFolderSaveFullySucceeded,
+} from "./contact-folder-copy-notice";
 import {
   contactFolderDataSaveUrl,
   saveEachToDataFolder,
   saveOneToDataFolder,
   type DataSaveFetch,
 } from "./contact-folder-data-save";
+import ShrinkDownloadDialog, {
+  SHRINK_DIALOG_CONTACT_FOLDER_HEADING,
+  SHRINK_DIALOG_DOWNLOAD_HEADING,
+  SHRINK_DIALOG_NEXT_TEXT,
+  SHRINK_DIALOG_NEXT_TITLE,
+  type ShrinkDialogPurpose,
+} from "./ShrinkDownloadDialog";
+import StoredAttachmentList, {
+  CONTACT_FOLDER_SAVE_BULK_TITLE,
+  CONTACT_FOLDER_SAVE_BUTTON_TEXT,
+  CONTACT_FOLDER_SAVE_ROW_TITLE,
+} from "./StoredAttachmentList";
 
 /**
  * ============================================================================
@@ -176,13 +197,65 @@ describe("보내는 방식 — 낱개로, 한 건씩 차례로", () => {
     assert.equal(recorder.bodies[0], blob);
   });
 
-  test("🔴 주소에 **파일 이름이 없다** — 이름은 서버가 짓는다", () => {
+  test("🔴 **안 고르고 안 적으면** 주소가 2026-10-05 과 한 글자도 다르지 않다", () => {
+    /*
+      🔴 2026-12-10 에 뒤집은 자리다. 예전 글은 「주소에 파일 이름이 없다 — 이름은 서버가
+      짓는다」였고 흐름 모듈에 `fileName` 이라는 낱말 자체를 **금지**했다. 쓰는 분이
+      「어떤 폴더에 저장할지 선택」과 그 창의 이름 칸을 바라면서 그 전제가 바뀌었다.
+
+      🔴 **약해지지 않게 두 쪽을 함께 잰다**: 여기서는 「안 고르고 안 적은 길」이 예전
+      주소 그대로임을, 바로 아래에서는 「고른 값이 실제로 실리는지」를 잰다. 그리고
+      **이름의 줄기와 꼬리는 여전히 서버가 짓는다**(통로 쪽 route-source.test.ts 가
+      shrunkFileName 을 못 박고, 확장자 되돌리기도 거기서 잰다).
+    */
     assert.equal(contactFolderDataSaveUrl("a1"), "/api/attachments/a1/contact-folder");
     assert.equal(contactFolderDataSaveUrl("a1", "500KB"), "/api/attachments/a1/contact-folder?shrunk=500KB");
-    // 주소를 짓는 자리에 파일 이름이 들어갈 칸이 없다.
-    assert.equal(/fileName/.test(flowCode), false, "흐름이 파일 이름을 보낸다");
+    // 🔴 `place` 를 **안 주거나 null** 이면 칸이 하나도 안 붙는다 — 그래야 통로가 `DATA` 다.
+    assert.equal(contactFolderDataSaveUrl("a1", undefined, null), "/api/attachments/a1/contact-folder");
     // id 와 이름표는 둘 다 감싸서 넣는다.
     assert.ok(contactFolderDataSaveUrl("a/b").includes("a%2Fb"), "id 를 그대로 이었다");
+  });
+
+  test("🔴 고른 자리가 **주소에 실린다** — `공통` 도 빈 칸이 아니라 또렷한 값이다", () => {
+    // 🔴 `공통`(null)을 빈 칸으로 보내면 통로가 `DATA` 로 읽는다 — 이 길에서 「칸 없음」은
+    //    공통이 아니라 `DATA` 이기 때문이다.
+    assert.equal(
+      contactFolderDataSaveUrl("a1", undefined, { category: null, fileName: null }),
+      "/api/attachments/a1/contact-folder?category=COMMON"
+    );
+    assert.equal(
+      contactFolderDataSaveUrl("a1", undefined, { category: "QUOTE_EXCEL", fileName: null }),
+      "/api/attachments/a1/contact-folder?category=QUOTE_EXCEL"
+    );
+    // 적은 이름은 `&name=` 으로. 줄임 이름표가 있으면 **그 뒤**에 선다.
+    assert.equal(
+      contactFolderDataSaveUrl("a1", "50pct", { category: "DATA", fileName: "파형 측정.jpg" }),
+      "/api/attachments/a1/contact-folder?shrunk=50pct&category=DATA&name=%ED%8C%8C%ED%98%95+%EC%B8%A1%EC%A0%95.jpg"
+    );
+    // 빈 글자는 「안 적었다」와 같다 — 칸을 안 붙인다.
+    assert.equal(
+      contactFolderDataSaveUrl("a1", undefined, { category: "CHECKLIST", fileName: "" }),
+      "/api/attachments/a1/contact-folder?category=CHECKLIST"
+    );
+  });
+
+  test("🔴 고른 자리가 **서버까지 간다** — 소스 글자가 아니라 실제로 나간 주소로 잰다", async () => {
+    const recorder = recordingFetch(() => okCopied("점검표.xlsx"));
+
+    await saveEachToDataFolder(
+      [{ id: "a" }],
+      async (item) => ({
+        attachmentId: item.id,
+        place: { category: "INSPECTION_REPORT", fileName: "2026 점검표.xlsx" },
+      }),
+      { fetchImpl: recorder.fetchImpl }
+    );
+
+    assert.deepEqual(recorder.urls, [
+      "/api/attachments/a/contact-folder?category=INSPECTION_REPORT&name=2026+%EC%A0%90%EA%B2%80%ED%91%9C.xlsx",
+    ]);
+    // 🔴 고른 자리를 실어도 **본문은 그대로**다 — 줄이지 않았으면 올릴 바이트가 없다.
+    assert.deepEqual(recorder.bodies, [undefined]);
   });
 
   test("던지지 않는다 — 네트워크가 끊겨도, 응답을 못 읽어도 note 하나로 끝난다", async () => {
@@ -266,13 +339,29 @@ describe("단추가 서는 자리", () => {
     assert.ok(bulk.slice(0, 900).includes("print:hidden"), "묶음 조작의 단추가 인쇄에 찍힌다");
   });
 
-  test("🔴 결과는 화면에 **남는** 알림이다 — 저장 팝업에 싣지 않는다", () => {
+  test("🔴 **결과 문장**은 화면에 남는 알림이다 — 저장 팝업에 싣지 않는다", () => {
+    /*
+      🔴 2026-12-10 에 뒤집은 자리다. 예전 글은 「저장 팝업이 이 길에 **아예 없다**」였고
+      `showSavePopup` 이라는 낱말을 금지했다. 쓰는 분이 「최종적으로 [저장]을 누르면
+      팝업들이 닫히고 [저장 되었습니다.] 팝업이 뜨도록」을 바라면서 그 전제가 바뀌었다.
+
+      🔴 **약해진 것이 아니다.** 저장 팝업에 가는 것은 **한 줄짜리 성공 알림**뿐이고,
+      읽어야 하는 것(어느 파일이 어디에 들어갔나 · 못 들어간 건 · 자리가 밀렸다)은
+      여전히 화면에 남는 알림이 말한다. 그 갈림은 바로 아래 ⑦ 블록이 값으로 잰다.
+    */
     assert.ok(listSource.includes("contactFolderDataSaveNotice(notes)"), "결과를 한 줄로 모으지 않는다");
     assert.ok(listSource.includes("data-contact-folder-data-save-notice"), "알림 칸이 없다");
     assert.ok(dialogSource.includes("data-contact-folder-data-save-notice"), "창에 알림 칸이 없다");
-    // 🔴 저장 팝업(0.5 초 뒤 닫힌다)은 이 길에 없다.
-    assert.equal(listSource.includes("showSavePopup"), false, "저장 팝업에 실었다");
-    assert.equal(dialogSource.includes("showSavePopup"), false, "저장 팝업에 실었다");
+    // 🔴 저장 팝업에 실리는 것은 **그 한 줄 상수**뿐이다 — 결과 문장이 아니다.
+    for (const source of [listSource, dialogSource]) {
+      const calls = source.match(/showSavePopup\(\{[^}]*\}\)/g) ?? [];
+      assert.equal(calls.length, 1, "저장 팝업을 부르는 자리가 하나가 아니다");
+      assert.equal(
+        calls[0],
+        "showSavePopup({ message: CONTACT_FOLDER_SAVED_POPUP_MESSAGE, redirectTo: null })",
+        "🔴 저장 팝업에 결과 문장을 실었다(0.5 초 뒤 사라진다)"
+      );
+    }
   });
 
   test("🔴 꽂은 뒤 공유폴더 구역을 **다시 읽는다** — 조각 10 이 만든 신호를 쓴다", () => {
@@ -292,5 +381,289 @@ describe("단추가 서는 자리", () => {
     // 🔴 루트 값(.env)은 화면으로 가지 않는다 — 참/거짓 하나뿐이다.
     assert.equal(filesPage.includes("CONTACT_FOLDER_ARCHIVE_DIR"), false, "루트 설정 이름이 페이지에 있다");
     assert.equal(listSource.includes("CONTACT_FOLDER_ARCHIVE_DIR"), false, "화면이 설정을 읽는다");
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 [연락서에 저장] — 이름 · 차례 · 끝맺음 (2026-12-10)
+ * ============================================================================
+ * 쓰는 분의 말 그대로의 흐름이다:
+ *
+ *   [연락서에 저장] → [줄여서 내려받기](취소/다음) → [연락서 폴더에 저장](취소/저장)
+ *                                                       ↓ 저장
+ *                                      팝업 **둘 다** 닫히고 「저장되었습니다.」
+ *
+ * ⚠️ 이 저장소의 화면 시험에는 DOM 이 없다(renderToStaticMarkup 뿐이고 jsdom 이 없다) —
+ * **누를 수가 없다.** 그래서 「눌렀을 때 무엇이 일어나는가」는 **그려진 결과**와 원본
+ * 글자로 가른다(이웃 share-doc-folder-picker-dialog.test.tsx 가 같은 까닭으로 같은 길을
+ * 쓴다). 보내는 값은 위 블록들이 **값으로** 잰다.
+ * ============================================================================
+ */
+
+const noopRouter = {
+  refresh: () => {},
+  push: () => {},
+  replace: () => {},
+  back: () => {},
+  forward: () => {},
+  prefetch: () => {},
+} as unknown as AppRouterInstance;
+
+function attachment(overrides: Partial<RepairCaseAttachmentListItem> = {}): RepairCaseAttachmentListItem {
+  return {
+    id: "att-1",
+    category: "INTAKE_PHOTO",
+    originalFileName: "외관.jpg",
+    storedPath: "2026/12/att-1.jpg",
+    previewPath: "2026/12/att-1.thumb.jpg",
+    mimeType: "image/jpeg",
+    fileSize: 3 * 1024 * 1024,
+    checksumSha256: "0".repeat(64),
+    malwareScanStatus: "CLEAN",
+    description: null,
+    uploadedById: "user-1",
+    uploadedByName: "홍길동",
+    uploadedAt: "2026-12-10T01:02:03.000Z",
+    ...overrides,
+  };
+}
+
+/** 저장된 파일 목록을 그린다 — 공유폴더 기능의 켜짐/꺼짐을 받아서. */
+function listMarkup(contactFolderEnabled: boolean): string {
+  return renderToStaticMarkup(
+    createElement(
+      AppRouterContext.Provider,
+      { value: noopRouter },
+      createElement(StoredAttachmentList, {
+        attachments: [attachment()],
+        canManage: true,
+        onDeleteMany: () => {},
+        isBusy: false,
+        contactFolderEnabled,
+      })
+    )
+  );
+}
+
+/** 줄여받기 창을 **그 쓰임으로** 그린다. */
+function dialogMarkup(purpose: ShrinkDialogPurpose): string {
+  return renderToStaticMarkup(
+    createElement(ShrinkDownloadDialog, {
+      items: [attachment()],
+      onClose: () => {},
+      purpose,
+      contactFolderEnabled: true,
+    })
+  );
+}
+
+describe("⑥ 🔴 단추 이름과 툴팁 — 그리고 **안내가 같은 이름을 가리키는가**", () => {
+  test("🔴 줄마다 서는 단추가 [연락서에 저장]이다 — 옛 이름이 화면에 없다", () => {
+    const html = listMarkup(true);
+    // 🔵 표본: 목록이 실제로 그려졌는가(단추를 못 찾아 공짜로 통과하지 않게).
+    assert.ok(html.includes("외관.jpg"), html.slice(0, 400));
+    assert.ok(html.includes(">내려받기</a>"), "목록을 잘못 그렸다");
+
+    assert.equal(CONTACT_FOLDER_SAVE_BUTTON_TEXT, "연락서에 저장");
+    assert.ok(html.includes(`>${CONTACT_FOLDER_SAVE_BUTTON_TEXT}</button>`), "단추 글자가 바뀌지 않았다");
+    // 🔴 **그려진 화면**에 옛 이름이 한 글자도 없다. 원본 글자로 재면 주석에 남은 낱말로
+    //    통과한다 — 실제로 그런 일이 있었다(upload-folder-name.test.ts 의 뒤집힌 줄).
+    assert.equal(html.includes("DATA에 저장"), false, "화면에 옛 이름이 남아 있다");
+  });
+
+  test("🔴 툴팁이 **지금 하는 일**을 말한다 — 줄마다와 묶음 조작이 서로 다르다", () => {
+    const html = listMarkup(true);
+    // 줄마다: 늘 한 장이라 폴더를 고를 수 있다.
+    assert.ok(html.includes(CONTACT_FOLDER_SAVE_ROW_TITLE), "줄의 툴팁이 없다");
+    assert.ok(CONTACT_FOLDER_SAVE_ROW_TITLE.includes("넣을 폴더를 고를 수 있고"), CONTACT_FOLDER_SAVE_ROW_TITLE);
+    // 묶음: 여러 장이면 폴더를 못 고른다는 사실을 **미리** 말한다.
+    assert.ok(html.includes(CONTACT_FOLDER_SAVE_BULK_TITLE), "묶음 조작의 툴팁이 없다");
+    assert.ok(CONTACT_FOLDER_SAVE_BULK_TITLE.includes("여러 장이면 DATA 폴더로"), CONTACT_FOLDER_SAVE_BULK_TITLE);
+    // 🔴 옛 툴팁(「… 공유폴더 DATA 에 넣습니다」)은 목록 화면에서 사라졌다.
+    assert.equal(html.includes("연락서 공유폴더 DATA 에 넣습니다"), false, "옛 툴팁이 남아 있다");
+    // 🔴 누르면 창이 뜬다는 사실을 보조기기에도 알린다.
+    assert.ok(html.includes('aria-haspopup="dialog"'), "창이 뜬다는 것을 안 알린다");
+  });
+
+  test("🔴 올리기 칸의 안내와 단추가 **한 상수**를 쓴다 — 둘을 같은 줄에서 센다", () => {
+    const html = listMarkup(true);
+    // 🔵 표본: 안내 줄을 제대로 집었는가.
+    assert.ok(filesScreen.includes("<strong>시스템에만</strong> 저장됩니다"), "안내 줄을 못 찾았다");
+    // 🔴 안내가 글자를 **베끼지 않고** 단추의 상수를 들여온다.
+    assert.ok(
+      filesScreen.includes("<strong>[{CONTACT_FOLDER_SAVE_BUTTON_TEXT}]</strong>"),
+      "🔴 안내가 단추 이름을 베껴 적는다 — 이름을 바꾸는 날 없는 단추를 가리킨다"
+    );
+    // 🔴 그 상수가 **실제로 그려지는 단추의 글자**다(같은 줄에서 둘을 함께 센다).
+    assert.ok(html.includes(`>${CONTACT_FOLDER_SAVE_BUTTON_TEXT}</button>`), "상수가 단추에 안 적힌다");
+  });
+
+  test("🔴 기능이 꺼져 있으면 그 단추가 **아예 없다**", () => {
+    const html = listMarkup(false);
+    assert.ok(html.includes("외관.jpg"), "목록을 잘못 그렸다");
+    assert.equal(html.includes(CONTACT_FOLDER_SAVE_BUTTON_TEXT), false, "꺼졌는데 단추가 있다");
+  });
+});
+
+describe("⑦ 🔴 차례 — 단추 → 줄여받기(취소/다음) → 폴더 고르기", () => {
+  test("🔴 그리자마자 **아무 창도 떠 있지 않다** — 단추를 눌러야 뜬다", () => {
+    const html = listMarkup(true);
+    assert.ok(html.includes("외관.jpg"), "목록을 잘못 그렸다");
+    assert.equal(html.includes('role="dialog"'), false, "창이 처음부터 떠 있다");
+    assert.equal(html.includes("data-share-doc-folder-picker"), false, "고르기 창이 처음부터 떠 있다");
+  });
+
+  test("🔴 [연락서에 저장]으로 연 창은 [취소] / [다음] 이다", () => {
+    const html = dialogMarkup("contact-folder");
+    // 🔵 표본: 창이 그려졌는가 · 고를 거리가 그대로인가.
+    assert.ok(html.includes(`>${SHRINK_DIALOG_CONTACT_FOLDER_HEADING}</h2>`), html.slice(0, 400));
+    assert.ok(html.includes("원본의 이 비율로 줄입니다"), "고를 거리가 사라졌다");
+
+    assert.ok(html.includes(">취소</button>"), "[취소]가 없다");
+    assert.ok(html.includes(`>${SHRINK_DIALOG_NEXT_TEXT}</button>`), "[다음]이 없다");
+    assert.ok(html.includes(SHRINK_DIALOG_NEXT_TITLE), "[다음]의 툴팁이 없다");
+    // 🔴 내려받기로 가는 단추가 **없다** — [연락서에 저장]을 누른 사람이 바란 것이 아니다.
+    assert.equal(html.includes(">줄여서 내려받기</button>"), false, "내려받기 단추가 섞였다");
+    assert.equal(html.includes(">DATA에 저장</button>"), false, "옛 단추가 섞였다");
+    // 🔴 창 이름도 「내려받기」가 아니다 — 안 내려받으면서 그렇게 적으면 거짓말이다.
+    assert.equal(html.includes(SHRINK_DIALOG_DOWNLOAD_HEADING), false, "창 이름이 내려받기로 남아 있다");
+    assert.equal(html.includes("내려받습니다"), false, "안내가 「내려받는다」고 말한다");
+    // 🔴 고르기 창은 **[다음]을 누른 뒤**에 뜬다 — 지금은 없다.
+    assert.equal(html.includes("data-share-doc-folder-picker"), false, "고르기 창이 처음부터 떠 있다");
+  });
+
+  test("🔵 [줄여서 받기]로 연 창은 **한 글자도 안 바뀌었다** — 두 길을 다 살린다", () => {
+    const html = dialogMarkup("download");
+    assert.ok(html.includes(`>${SHRINK_DIALOG_DOWNLOAD_HEADING}</h2>`), html.slice(0, 400));
+    assert.ok(html.includes(">줄여서 내려받기</button>"), "내려받기 단추가 사라졌다");
+    assert.ok(html.includes(">DATA에 저장</button>"), "여러 장을 줄여서 DATA 에 넣는 길이 사라졌다");
+    assert.ok(html.includes("연락서 공유폴더 DATA 에 넣습니다"), "그 단추의 툴팁이 바뀌었다");
+    assert.ok(html.includes("내려받는 것만</strong> 줄입니다"), "안내가 바뀌었다");
+    // 🔴 이쪽에는 [다음]이 없다 — 쓰임이 섞이면 안 된다.
+    assert.equal(html.includes(`>${SHRINK_DIALOG_NEXT_TEXT}</button>`), false, "[다음]이 섞였다");
+  });
+
+  test("🔴 [다음]은 **보내지 않는다** — 고르기 창을 열 뿐이고, 보내는 것은 그 창의 [저장]이다", () => {
+    // 창을 여는 자리와 보내는 자리가 **다른 함수**다(원본으로 잰다 — 누를 수가 없다).
+    assert.ok(dialogSource.includes("onClick={() => setPicking(true)}"), "[다음]이 창을 안 연다");
+    assert.ok(dialogSource.includes("<ShareDocFolderPickerDialog"), "줄여받기 창이 고르기 창을 안 띄운다");
+    assert.ok(
+      dialogSource.includes("void saveToContactFolder(category, fileName);"),
+      "고른 값을 받아 보내는 자리가 없다"
+    );
+    // 🔴 [취소]는 **닫기만** 한다 — 요청이 한 번도 나가지 않는다.
+    assert.ok(dialogSource.includes("onCancel={() => setPicking(false)}"), "[취소]가 다른 일을 한다");
+  });
+
+  test("🔴 사진이 아니면 줄여받기 창을 **건너뛴다** — 그 창은 JPG·PNG 전용이다", () => {
+    const flow = withoutComments(listSource);
+    const start = flow.indexOf("function startContactFolderSave(");
+    const body = flow.slice(start, flow.indexOf("async function saveToPickedFolder(", start));
+    assert.ok(body.length > 0, "시작 함수를 못 찾았다");
+    assert.ok(body.includes("isViewableImage(only.mimeType)"), "사진인지 안 가린다");
+    assert.ok(body.includes('setShrinkPurpose("contact-folder")'), "사진이 줄여받기 창으로 안 간다");
+    assert.ok(body.includes("setFolderPickTarget(only)"), "사진이 아닌 것이 고르기 창으로 안 간다");
+    // 목록 쪽에도 고르기 창이 **눌러야** 선다.
+    assert.ok(listSource.includes("{folderPickTarget !== null && ("), "고르기 창을 안 띄운다");
+  });
+
+  test("🔴 **여러 장이면 지금까지의 `DATA` 길 그대로다** — 창도 고르기도 없다", () => {
+    const flow = withoutComments(listSource);
+    const start = flow.indexOf("function startContactFolderSave(");
+    const body = flow.slice(start, flow.indexOf("async function saveToPickedFolder(", start));
+    assert.ok(body.includes("if (items.length > 1) {"), "여러 장을 가르지 않는다");
+    assert.ok(body.includes("void saveToDataFolder(items);"), "여러 장이 옛 길로 안 간다");
+    // 🔴 그 길은 `place` 를 **안 싣는다** — 칸이 없어야 통로가 `DATA` 로 읽는다.
+    const save = flow.slice(
+      flow.indexOf("async function saveToDataFolder("),
+      flow.indexOf("function startContactFolderSave(")
+    );
+    assert.ok(save.includes("async (item) => ({ attachmentId: item.id }),"), "옛 길이 달라졌다");
+    assert.equal(save.includes("place"), false, "🔴 여러 장 길에 고른 자리가 섞였다");
+  });
+});
+
+describe("⑧ 🔴 끝맺음 — 저장 팝업은 **온전히 성공했을 때만**", () => {
+  test("🔴 무엇을 성공으로 보는가 — 빈 목록 · 실패 · **자리 밀림**은 아니다", () => {
+    // 🔵 표본: 참이 되는 경우가 실제로 있는가.
+    assert.equal(isContactFolderSaveFullySucceeded([{ status: "copied", fileName: "a.jpg" }]), true);
+    assert.equal(
+      isContactFolderSaveFullySucceeded([
+        { status: "copied", fileName: "a.jpg" },
+        { status: "unchanged", fileName: "b.jpg" },
+      ]),
+      true
+    );
+    // 🔴 아무 일도 안 일어났는데 「저장되었습니다」가 뜨면 제일 나쁜 거짓말이다.
+    assert.equal(isContactFolderSaveFullySucceeded([]), false, "빈 목록이 성공이다");
+    // 🔴 일부만 성공 — 잃어버린 장을 0.5 초짜리 팝업으로 덮으면 아무도 모른다.
+    assert.equal(
+      isContactFolderSaveFullySucceeded([
+        { status: "copied", fileName: "a.jpg" },
+        { status: "failed", reason: "공유폴더가 느립니다" },
+      ]),
+      false,
+      "일부만 성공인데 성공이다"
+    );
+    for (const note of [
+      { status: "no-folder" } as const,
+      { status: "multiple" } as const,
+      { status: "failed", reason: "x" } as const,
+    ]) {
+      assert.equal(isContactFolderSaveFullySucceeded([note]), false, `실패가 성공이다: ${note.status}`);
+    }
+    // 🔴 **넣기는 넣었지만 고른 자리가 아니다** — 탐색기에서 치워야 풀리는 읽을 거리다.
+    assert.equal(
+      isContactFolderSaveFullySucceeded([
+        { status: "copied", fileName: "a.jpg", categoryFolderBlockedByFile: true },
+      ]),
+      false,
+      "자리가 밀렸는데 성공이다"
+    );
+  });
+
+  test("🔴 성공하면 **두 창이 다 닫히고** 저장 팝업이 뜬다 — 하나만 닫히면 더 나쁘다", () => {
+    const flow = withoutComments(dialogSource);
+    // ① 고르기 창은 [저장]을 누른 그 자리에서 닫힌다.
+    assert.ok(
+      /onSave=\{\(category, fileName\) => \{\s*setPicking\(false\);/.test(flow),
+      "🔴 고르기 창이 안 닫힌다"
+    );
+    // ② 줄여받기 창은 **온전히 성공했을 때** 닫힌다 — 같은 가지에서 팝업이 뜬다.
+    const ending = flow.slice(flow.indexOf("if (fullySucceeded) {"), flow.indexOf("const heading ="));
+    assert.ok(ending.length > 0, "성공 가지를 못 찾았다");
+    assert.ok(ending.includes("showSavePopup("), "🔴 성공 가지에 저장 팝업이 없다");
+    assert.ok(ending.includes("onClose();"), "🔴 성공 가지가 줄여받기 창을 안 닫는다");
+    // ③ 🔴 실패하면 창을 **안 닫는다** — 결과 한 줄을 읽고 다시 누를 수 있어야 한다.
+    assert.ok(flow.includes("if (!fullySucceeded) {"), "실패 가지가 없다");
+    assert.ok(
+      flow.indexOf("setDataSaveNotice(contactFolderPickedSaveNotice(") > flow.indexOf("if (!fullySucceeded) {"),
+      "🔴 결과 문장이 실패 가지 밖에 있다"
+    );
+  });
+
+  test("🔴 [취소]로 닫은 길과 **섞이지 않는다** — 둘을 같은 줄에서 센다", () => {
+    const flow = withoutComments(dialogSource);
+    // 🔵 표본: 닫는 길이 셋이다(× · [취소] · 고르기 창의 [취소]).
+    assert.equal((flow.match(/onClick=\{onClose\}/g) ?? []).length, 2, "닫는 단추가 둘이 아니다");
+    assert.ok(flow.includes("onCancel={() => setPicking(false)}"), "고르기 창의 [취소]가 없다");
+    // 🔴 그 세 길 어디에도 저장 팝업이 없다 — 팝업은 `fullySucceeded` 가지에만 있다.
+    assert.equal((flow.match(/showSavePopup\(/g) ?? []).length, 1, "저장 팝업을 부르는 자리가 둘 이상이다");
+    assert.ok(
+      flow.indexOf("showSavePopup(") > flow.indexOf("if (fullySucceeded) {"),
+      "🔴 저장 팝업이 성공 가지 밖에 있다"
+    );
+    // 목록 쪽(사진이 아닌 길)도 같다 — 성공일 때만, 아니면 화면에 남는 알림이다.
+    const listFlow = withoutComments(listSource);
+    assert.ok(listFlow.includes("if (isContactFolderSaveFullySucceeded(notes)) {"), "목록 쪽 갈림이 없다");
+    assert.equal((listFlow.match(/showSavePopup\(/g) ?? []).length, 1, "목록 쪽 팝업이 둘 이상이다");
+    assert.ok(listFlow.includes("onCancel={() => setFolderPickTarget(null)}"), "목록 쪽 [취소]가 다른 일을 한다");
+  });
+
+  test("🔴 팝업에 적히는 글자는 **한 줄짜리 상수** 하나다", () => {
+    assert.equal(CONTACT_FOLDER_SAVED_POPUP_MESSAGE, "저장되었습니다.");
+    // 🔴 결과 문장(파일 이름 · 사유가 든 것)은 그리로 가지 않는다.
+    assert.equal(CONTACT_FOLDER_SAVED_POPUP_MESSAGE.includes("폴더"), false, "팝업에 폴더 이름을 실었다");
   });
 });

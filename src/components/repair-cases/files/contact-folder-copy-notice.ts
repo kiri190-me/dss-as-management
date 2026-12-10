@@ -297,3 +297,69 @@ export function contactFolderShareDocSaveNotice(
     blocked: contactFolderSubfolderBlockedText(folderName),
   });
 }
+
+/**
+ * **[연락서에 저장]** — 저장된 첨부를 사람이 **고른 폴더**에 꽂았을 때의 결과(2026-12-10).
+ *
+ * 🔴 **말을 새로 짓지 않고 바로 위 함수를 그대로 부른다.** 들어가는 자리가 **같기**
+ * 때문이다 — 연락서 폴더 안의 열둘(`공통` + 서류 분류 열하나) 가운데 사람이 고른 한 곳이고,
+ * 꽂는 함수도 같다(copyIntoContactFolder · copyIntoContactFolderCommonFolder). 두 길이
+ * 서로 다른 말을 하면 같은 폴더에 들어간 두 파일을 사람이 **다른 기능의 결과**로 읽는다.
+ *
+ * 🔵 그런데도 이름을 따로 두는 까닭은 **부르는 자리가 다르기** 때문이다. 저쪽은 공유폴더에
+ * 이미 있던 서류를 가져오는 길이고(바이트가 브라우저를 안 지난다), 이쪽은 **시스템 창고의
+ * 첨부**를 꽂는 길이다(줄인 사진이면 바이트가 브라우저에서 온다). 화면이 `…ShareDoc…` 을
+ * 부르고 있으면 다음 사람이 「이 목록이 공유폴더 서류였나」 하고 멈춘다.
+ *
+ * 🔴 `DATA` 로 가는 옛 길([DATA에 저장] — 여러 장을 고른 경우)은 **여전히**
+ * contactFolderDataSaveNotice 를 쓴다. 그 길은 폴더를 고르지 않으므로 말할 폴더 이름이 없다.
+ */
+export function contactFolderPickedSaveNotice(
+  notes: readonly ContactFolderCopyNote[],
+  folderName: string = CONTACT_FOLDER_COMMON_FOLDER_NAME
+): ContactFolderCopyNotice | null {
+  return contactFolderShareDocSaveNotice(notes, folderName);
+}
+
+/**
+ * ============================================================================
+ * 🔴 **저절로 닫히는 저장 팝업을 띄워도 되는가** (2026-12-10)
+ * ============================================================================
+ * 쓰는 분이 「팝업에서 최종적으로 [저장]을 누르면 팝업들이 닫히고 [저장 되었습니다.]
+ * 팝업이 뜨도록」을 바랐다. 그 팝업(showSavePopup)은 **0.5 초 뒤 저절로 닫히는 성공
+ * 전용**이다 — 읽어야 하는 문장을 거기 실으면 다 읽기 전에 사라진다(NoticePopup 머리말에
+ * 이 저장소가 실제로 겪은 일로 적혀 있다).
+ *
+ * 그래서 「온전히 성공」을 **여기 한 자리**에서 가른다. 참이 되는 조건이 셋이다:
+ *  · 🔴 **한 건이라도 있어야 한다.** 빈 목록은 참이 아니다 — 아무 일도 안 일어났는데
+ *    「저장되었습니다」가 뜨면 그것이 제일 나쁜 거짓말이다.
+ *  · 🔴 **전부** `copied` · `unchanged` 여야 한다. 하나라도 못 들어갔으면 **읽어야 하는
+ *    일**이다 — 여러 장 가운데 몇 장만 들어간 것을 0.5 초짜리 팝업으로 덮으면 잃어버린
+ *    장을 아무도 모른다.
+ *  · 🔴 **자리가 밀리지 않았어야 한다.** 같은 이름의 **파일**이 하위 폴더 자리를 막으면
+ *    파일은 한 겹 위에 들어간다 — 넣기는 넣었지만 **사람이 고른 자리가 아니다.** 그
+ *    사실은 탐색기에서 그 파일을 치워야 풀리므로 읽어야 하는 일이고, 그 문장은 위
+ *    buildNotice 가 이미 짓는다(…BLOCKED_TEXT).
+ *
+ * 🔴 **결과 문장(위 세 함수)을 저장 팝업에 싣지 않는다.** 저장 팝업에 가는 것은 아래
+ * 한 줄뿐이고, 사실 전부는 화면에 남는 알림이 말한다.
+ * ============================================================================
+ */
+export function isContactFolderSaveFullySucceeded(notes: readonly ContactFolderCopyNote[]): boolean {
+  if (notes.length === 0) return false;
+  return notes.every(
+    (note) =>
+      (note.status === "copied" || note.status === "unchanged") &&
+      note.categoryFolderBlockedByFile !== true &&
+      note.uploadFolderBlockedByFile !== true
+  );
+}
+
+/**
+ * 저장 팝업에 적는 **한 줄**. 🔴 쓰는 분의 말 그대로다(「[저장 되었습니다.] 팝업이
+ * 뜨도록」) — 띄어쓰기만 맞췄다(`저장 되었습니다` → `저장되었습니다`).
+ *
+ * 🔴 **여기 말고 다른 데 적지 않는다.** 띄우는 자리가 둘이고(줄여받기 창 · 저장된 파일
+ * 목록) 두 자리가 서로 다른 글자를 띄우면 같은 일이 두 가지로 보인다.
+ */
+export const CONTACT_FOLDER_SAVED_POPUP_MESSAGE = "저장되었습니다.";

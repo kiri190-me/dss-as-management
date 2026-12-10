@@ -10,6 +10,7 @@ import {
   averagePerImageBytes,
   parseTargetBytes,
 } from "../../../lib/domain/image-shrink";
+import { SHRINK_DIALOG_DOWNLOAD_HEADING } from "./ShrinkDownloadDialog";
 
 /**
  * ============================================================================
@@ -404,9 +405,15 @@ describe("🔴 화면 글자가 「줄인다」고 거짓말하지 않는다", (
   });
 
   test("진행과 실행 단추가 하려는 일을 말한다", () => {
+    /*
+      🔴 2026-12-10 — 이 두 줄의 **글자가 바뀌었다**(약해진 것이 아니다). 같은 창이
+      두 가지로 쓰이게 되면서(내려받기 · 연락서 폴더에 넣기) 「받는다」가 **쓰임까지**
+      따라가야 했다. 내려받기 쪽 글자는 **한 글자도 안 바뀌었고**, 그 사실을 아래
+      ⑦ 블록이 **그려 보고** 다시 잰다(원본 글자가 아니라 markup 으로).
+    */
     assert.ok(
-      screen.includes('{mode === "original" ? "받는 중…" : "줄이는 중…"} {progress.total}장 중'),
-      "진행 글자가 「줄이는 중」으로 남아 있다"
+      screen.includes('{mode === "original" ? purpose === "contact-folder" ? "넣는 중…" : "받는 중…" : "줄이는 중…"}'),
+      "진행 글자가 쓰임을 안 따라간다"
     );
     assert.ok(
       screen.includes(
@@ -416,10 +423,17 @@ describe("🔴 화면 글자가 「줄인다」고 거짓말하지 않는다", (
     );
   });
 
-  test("🔵 창 이름은 그대로다 — 이 창을 여는 단추가 [줄여서 받기]다", () => {
-    // 이름을 바꾸면 단추와 창이 서로 다른 이름이 되어 같은 창인지 알 수 없어진다.
-    // 대신 위처럼 **갈래를 따라 달라지는 글자**만 고쳤다.
-    assert.ok(screen.includes('aria-label="줄여서 내려받기"'), "창 이름이 바뀌었다");
-    assert.ok(screen.includes(">줄여서 내려받기</h2>"), "제목이 바뀌었다");
+  test("🔵 내려받기로 열면 창 이름이 그대로다 — 그 창을 여는 단추가 [줄여서 받기]다", () => {
+    /*
+      🔴 2026-12-10 — 「창 이름은 그대로다」를 **쓰임마다**로 뒤집었다. 이름을 바꾸면
+      단추와 창이 서로 다른 이름이 되어 같은 창인지 알 수 없어진다 — 그 까닭은
+      [줄여서 받기]로 여는 길에 그대로 살아 있다. 다만 [연락서에 저장]으로 열면
+      **내려받지 않으므로** 「줄여서 내려받기」가 거짓말이 된다.
+      🔴 그래서 글자를 원본에서 세지 않고 **그려 보고** 잰다(아래 ⑦).
+    */
+    assert.equal(SHRINK_DIALOG_DOWNLOAD_HEADING, "줄여서 내려받기");
+    assert.ok(screen.includes("const heading ="), "머리말을 쓰임으로 가르는 자리가 없다");
+    assert.ok(screen.includes("aria-label={heading}"), "창 이름과 제목이 같은 값이 아니다");
+    assert.ok(screen.includes(">{heading}</h2>"), "제목이 그 값을 안 쓴다");
   });
 });

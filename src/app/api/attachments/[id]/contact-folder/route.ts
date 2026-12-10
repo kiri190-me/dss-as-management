@@ -11,21 +11,56 @@ import {
   isAttachmentOwnerAccessAllowed,
   resolveAttachmentOwnerAccess,
 } from "@/lib/domain/attachment-download-policy";
+import {
+  checkContactFolderSaveFileName,
+  contactFolderSaveFileName,
+} from "@/lib/domain/contact-folder-save-file-name";
+import {
+  readContactFolderSaveTarget,
+  type ContactFolderSaveTarget,
+} from "@/lib/domain/contact-folder-save-targets";
 import { isShrinkLabel, shrunkFileName } from "@/lib/domain/image-shrink";
 import { getAttachmentForDownload } from "@/lib/db/queries/attachment-download";
 import { getRepairCaseContactFolderKeyById } from "@/lib/db/queries/repair-cases";
 import { recordContactFolderFileSaved } from "@/lib/db/mutations/contact-folders";
 import {
+  copyIntoContactFolder,
+  copyIntoContactFolderCommonFolder,
   copyIntoContactFolderDataFolder,
   resolveContactFolderArchiveRoot,
+  type ContactFolderCopy,
 } from "@/lib/storage/contact-folder-archive";
 import { getAttachmentStorage } from "@/lib/storage/local-fs-adapter";
 
 /**
  * ============================================================================
- * POST /api/attachments/{id}/contact-folder — **[DATA에 저장]** (연락서 조각 12)
+ * POST /api/attachments/{id}/contact-folder — **[연락서에 저장]** (연락서 조각 12)
  * ============================================================================
- * 저장된 파일을 그 건의 연락서 공유폴더 **`DATA` 폴더**에 꽂는다.
+ * 저장된 파일을 그 건의 연락서 공유폴더에 꽂는다.
+ *
+ * ── 🔴 **꽂을 자리를 사람이 고른다** (2026-12-10) ───────────────────────
+ * 2026-10-05 부터 이 통로는 **`DATA` 폴더 하나**에만 꽂았고 단추 이름도 [DATA에 저장]
+ * 이었다. 쓰는 분이 「[DATA에 저장]을 [연락서에 저장]으로 바꿔주고 … [연락서 폴더에
+ * 저장]이 뜨면서 어떤 폴더에 저장할지 선택할 수 있도록 해줘」를 바랐다. 그래서 칸 둘이
+ * 늘었다 — 🔴 **둘 다 안 오면 2026-10-05 와 한 글자도 다르지 않다.**
+ *  · `?category=` — 고른 폴더. **칸이 아예 없으면 `DATA`** 다. 🔴 「모르면 공통」이
+ *    아니다: 이웃 통로(share-docs/contact-folder)는 2026-10-08 부터 `공통` 이 기본이지만
+ *    이 길의 기본은 처음부터 `DATA` 였고, 기본값을 옮기면 **단추 하나 안 눌러도 지금껏
+ *    들어가던 자리가 달라진다.** 값이 왔으면 고를 수 있는 것인지 **통로가 제 손으로**
+ *    가린다(domain/contact-folder-save-targets.ts) — 주소는 아무 웹페이지나 만든다.
+ *  · `?name=` — 창에서 적은 파일 이름. **칸이 없으면 아래 「서버가 짓는 이름」 그대로**다.
+ *    쓸 수 있는 글자인지는 domain 의 checkContactFolderSaveFileName 이 **디스크를 보기
+ *    전에** 가른다(경로 글자 `/` · `\` · `..` · 제어문자 · 목록이 감추는 이름).
+ *
+ * 🔴 **꽂는 함수를 새로 쓰지 않았다** — 셋 다 이미 있던 것이다(`DATA` ·
+ * 분류 폴더 · `공통`). 세 길이 같은 몸통(copyInto)을 지나므로 덮어쓰지 않기 · 내용이
+ * 같으면 안 쓰기 · NFC/NFD · 번호 비켜 가기 · 🔴 **연락서 폴더는 안 만들기**가 한 글자도
+ * 다르지 않다.
+ *
+ * 🔴 **통로를 새로 내지 않고 이 통로를 늘렸다.** 읽는 대상(이 첨부) · 문턱(VIEW 표) ·
+ * 휴지통 · 검사 차단 · 크기 상한 · 사진 확인 · 감사 기록이 **한 글자도 달라지지 않기**
+ * 때문이다. 다른 것은 「어느 하위 폴더에 꽂는가」 하나뿐이고, 그것을 위해 150 줄짜리
+ * 안전 사슬을 두 벌로 만들면 둘이 갈라지는 날 **뒤엣것만** 고쳐진다.
  *
  * ── 🔴 왜 내려받기가 아닌가 ─────────────────────────────────────────────
  * 사용자는 「내려받을 때 기본으로 `DATA` 에 저장되게」를 바랐지만 **웹페이지는 브라우저의
@@ -48,17 +83,22 @@ import { getAttachmentStorage } from "@/lib/storage/local-fs-adapter";
  *   3) 🔴 **휴지통 · 검사 차단은 내려받기와 같은 판정 함수가 가린다**
  *      (decideAttachmentDownload) — 휴지통 첨부는 여기서도 나가지 않는다.
  *
- * ── 🔴 `DATA` 는 만들고, 연락서 폴더는 만들지 않는다 ────────────────────
+ * ── 🔴 하위 폴더는 만들고, 연락서 폴더는 만들지 않는다 ──────────────────
  * 까닭은 storage/contact-folder-archive.ts 의 copyIntoContactFolderDataFolder 머리말에
  * 있다(요약: `DATA` 는 우리가 이름까지 정해 둔 자리이고 조각 11 전 폴더에는 없다.
- * 연락서 폴더는 사람이 [폴더 만들고 열기]로 만든다 — 없으면 `no-folder`).
+ * 연락서 폴더는 사람이 [폴더 만들고 열기]로 만든다 — 없으면 `no-folder`). 고른 분류
+ * 폴더 · `공통` 도 **같은 규율**이다 — 없으면 그때 만들고, 같은 이름의 **파일**이 자리를
+ * 막고 있으면 연락서 폴더 바로 아래로 비켜 가며 그 사실을 응답에 싣는다.
  *
  * ── 🔴 줄인 사진은 **브라우저가 만든 바이트**를 받는다 ──────────────────
  * 줄이기는 브라우저가 한다(원본이 안 상한다). `?shrunk=50pct` 가 붙으면 **본문이 그
  * 바이트 자체**다 — 올리기 통로와 같은 모양이고 multipart 를 쓰지 않는다. 다만:
- *  · 🔴 **파일 이름은 서버가 짓는다** — 줄기는 DB 의 원본 파일명, 꼬리는 줄여받기와
- *    **같은 함수**(domain/image-shrink.ts 의 shrunkFileName)다. 클라이언트가 이름을
- *    통째로 보내지 않는다.
+ *  · 🔴 **파일 이름의 줄기와 꼬리는 서버가 짓는다** — 줄기는 DB 의 원본 파일명, 꼬리는
+ *    줄여받기와 **같은 함수**(domain/image-shrink.ts 의 shrunkFileName)다. 클라이언트가
+ *    이름을 통째로 보내지 않는다. 🔵 2026-12-10 의 `?name=` 은 **그 뒤에 서는 다른
+ *    물건**이다 — 사람이 창에 적은 이름이고, 거절형 검사를 지난 뒤에도 **확장자는 서버가
+ *    지은 이름의 것**으로 되돌아간다(contactFolderSaveFileName). 그래서 줄인 사진이 PNG
+ *    이름으로 공유폴더에 서는 일이 없다.
  *  · 🔴 이름표는 모양을 좁혀 받는다(isShrinkLabel).
  *  · 🔴 **크기 상한**을 건다(첨부 상한과 같은 20MB). 줄인 사진이라 작겠지만 받는 쪽이
  *    열려 있으면 안 된다 — 상한을 넘으면 그 자리에서 끊는다.
@@ -95,6 +135,10 @@ type FailureCode =
   | "DELETED"
   | "SCAN_BLOCKED"
   | "NOT_REPAIR_CASE_FILE"
+  /** 🔴 고를 수 없는 폴더를 보냈다 — 화면에 없는 값이다(디스크를 보기 전에 끝난다). */
+  | "INVALID_CATEGORY"
+  /** 🔴 쓸 수 없는 파일 이름을 적었다 — 경로 글자 · 제어문자 · 목록이 감추는 이름이다. */
+  | "INVALID_FILE_NAME"
   | "INVALID_SHRINK_LABEL"
   | "NOT_AN_IMAGE"
   | "EMPTY_BODY"
@@ -227,6 +271,31 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   const key = await getRepairCaseContactFolderKeyById(repairCaseId);
   if (!key) return fail(404, "NOT_FOUND", CASE_GONE_REASON);
 
+  // ── 🔴 어느 폴더에 꽂을 것인가 — **디스크를 보기 전**이다 ───────────────
+  //    🔴 칸이 **아예 없으면 `DATA`** 다(2026-10-05 부터의 동작 그대로). 여기서
+  //    readContactFolderSaveTarget 에 `null` 을 그대로 넘기지 않는 까닭이 그것이다 —
+  //    그 함수는 「칸이 없으면 `공통`」으로 읽는데(이웃 통로의 규율), 이 길에서 그렇게
+  //    읽으면 단추를 그대로 쓰던 사람의 파일이 조용히 다른 폴더로 간다.
+  //    🔴 값이 왔으면 **목록 안인지 통로가 제 손으로** 본다. 「모르면 DATA」로 삼키지
+  //    않는다 — 삼키면 틀린 값을 보낸 쪽이 그 사실을 영영 모르고, 사람은 고른 적 없는
+  //    폴더에서 파일을 찾는다.
+  const rawCategory = request.nextUrl.searchParams.get("category");
+  const picked: ContactFolderSaveTarget | null =
+    rawCategory === null ? null : readContactFolderSaveTarget(rawCategory);
+  if (rawCategory !== null && picked === null) {
+    return fail(400, "INVALID_CATEGORY", "고를 수 없는 폴더입니다.");
+  }
+
+  // ── 🔴 어떤 이름으로 꽂을 것인가 — 역시 디스크를 보기 전이다 ────────────
+  //    칸이 없으면 아래에서 **서버가 짓는 이름** 그대로다. 쓸 수 없는 글자를 적었으면
+  //    400 이고, 🔴 사람에게 보일 까닭은 domain 이 적어 준 **그대로** 나간다 — 창이 같은
+  //    함수로 같은 글귀를 보여 주므로 둘이 갈라지지 않는다.
+  const requestedFileName = request.nextUrl.searchParams.get("name");
+  const fileNameReason = checkContactFolderSaveFileName(requestedFileName);
+  if (fileNameReason !== null) {
+    return fail(400, "INVALID_FILE_NAME", fileNameReason);
+  }
+
   // ── 무엇을 꽂는가 — 저장된 원본이거나, 브라우저가 줄인 사진이다 ────────
   const shrunk = request.nextUrl.searchParams.get("shrunk");
   let bytes: Uint8Array;
@@ -274,12 +343,23 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     fileName = shrunkFileName(attachment.originalFileName, shrunk);
   }
 
+  // 🔴 사람이 적은 이름은 **여기서 한 번 더** 걸러진다(창 · 위 검사에 이어 세 겹째).
+  //    쓸 수 없으면 서버가 지은 이름 그대로 간다 — 던지지도, 사람이 적은 적 없는 이름을
+  //    지어내지도 않는다(domain 머리말). 🔴 확장자는 **서버가 지은 이름**의 것을 지킨다 —
+  //    줄인 사진이면 그 이름이 이미 `.jpg` 이므로, 사람이 `.png` 로 적어도 되돌아간다.
+  const savedFileName = contactFolderSaveFileName(requestedFileName, fileName);
+
   // ── 꽂는다 — 🔴 덮어쓰지 않는다 · 내용이 같으면 안 쓴다 · NFC/NFD ──────
-  const result = await copyIntoContactFolderDataFolder({
-    intakeNumber: key.intakeNumber,
-    originalFileName: fileName,
-    bytes,
-  });
+  //    🔴 **같은 재료를 세 길에 그대로 넘긴다** — 다른 것은 하위 폴더 하나뿐이고, 그
+  //    셋은 전부 이미 있던 함수다(저장 모듈이 한 몸통을 지난다). 바이트를 세 번 적지
+  //    않는 것도 같은 까닭이다(바이트가 가는 자리가 늘면 원본 시험이 걸린다).
+  const copyInput = { intakeNumber: key.intakeNumber, originalFileName: savedFileName, bytes };
+  const result: ContactFolderCopy =
+    picked === null
+      ? await copyIntoContactFolderDataFolder(copyInput)
+      : picked.kind === "category"
+        ? await copyIntoContactFolder({ ...copyInput, category: picked.category })
+        : await copyIntoContactFolderCommonFolder(copyInput);
 
   if (result.status === "copied") {
     // 🔴 **이번에 새로 꽂았을 때만** 기록한다. 실패하면 사실대로 알린다 — 다시 눌러도
@@ -292,6 +372,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         fileName: result.fileName,
         fileSize: bytes.byteLength,
         ...(shrunk === null ? {} : { shrunkLabel: shrunk }),
+        // 🔴 **사람이 폴더를 고른 길에서만** 적는다(2026-12-10). 고르지 않은 길은
+        //    꽂을 자리가 `DATA` 하나로 정해져 있어 적을 것이 없고, 그 길의 기록 모양이
+        //    한 글자도 달라지지 않아야 한다. 적는 값은 **디스크에 실제로 선 폴더
+        //    이름**이다 — 같은 이름의 파일이 자리를 막아 한 겹 위로 비켜 갔으면 `null`
+        //    이고, 그때 파일은 연락서 폴더 바로 아래에 있다.
+        ...(picked === null ? {} : { savedFolderName: result.categoryFolderName }),
       });
     } catch (error) {
       console.error("[contact-folder-save] 감사 기록을 남기지 못했다", {
@@ -305,13 +391,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   return NextResponse.json({ contactFolderCopy: toNote(result) }, { status: 200 });
 }
 
-/** 저장 모듈의 결과를 **응답에 실어도 되는 모양**으로 줄인다(경로 · 폴더 이름을 뺀다). */
-function toNote(result: Awaited<ReturnType<typeof copyIntoContactFolderDataFolder>>): ContactFolderCopyNote {
+/**
+ * 저장 모듈의 결과를 **응답에 실어도 되는 모양**으로 줄인다(경로 · 폴더 이름을 뺀다).
+ * 🔴 세 길(`DATA` · 분류 폴더 · `공통`)이 **같은 모양**으로 답하므로 줄이는 자리도 하나다.
+ */
+function toNote(result: ContactFolderCopy): ContactFolderCopyNote {
   if (result.status === "copied" || result.status === "unchanged") {
     return {
       status: result.status,
       fileName: result.fileName,
-      // 🔴 `DATA` 자리를 같은 이름의 **파일**이 막아 폴더 바로 아래로 비켜 갔는가.
+      // 🔴 꽂으려던 하위 폴더 자리를 같은 이름의 **파일**이 막아 폴더 바로 아래로 비켜 갔는가.
       categoryFolderBlockedByFile: result.categoryFolderBlockedByFile,
     };
   }

@@ -2,23 +2,42 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
+import {
+  CONTACT_FOLDER_SAVE_FILE_NAME_HIDDEN_REASON,
+  CONTACT_FOLDER_SAVE_FILE_NAME_PATH_REASON,
+  checkContactFolderSaveFileName,
+} from "@/lib/domain/contact-folder-save-file-name";
+import { readContactFolderSaveTarget } from "@/lib/domain/contact-folder-save-targets";
+
 /**
  * ============================================================================
- * POST /api/attachments/{id}/contact-folder — **[DATA에 저장]**의 규율 (조각 12)
+ * POST /api/attachments/{id}/contact-folder — **[연락서에 저장]**의 규율 (조각 12)
  * ============================================================================
  * 이 저장소는 라우트를 직접 부르지 않는다(세션 · DB · 스트림이 필요하다). 그래서 이
  * 통로에서 **바뀌면 안 되는 것**을 원본 글자로 본다:
  *
  *  · 🔴 **권한이 조회보다 앞** — 내려받기와 **같은 문턱**(VIEW 표)이다
  *  · 🔴 **휴지통 첨부는 거절** — 내려받기와 **같은 판정 함수**가 가린다
- *  · 🔴 **`DATA` 에 꽂는다** — 분류 폴더가 아니다(올리기와 자리가 다르다)
+ *  · 🔴 **칸이 없으면 `DATA`** — 2026-10-05 부터의 자리가 기본값이다
  *  · 🔴 **연락서 폴더를 만들지 않는다** — 만들기 함수를 부르지 않는다
  *  · 🔴 **ZIP 이 없다** — 묶는 것은 브라우저 제약 때문이고 이 길에는 그 제약이 없다
  *  · 🔴 **한 번에 첨부 하나** — 몰아 보내는 칸이 없다
  *  · 🔴 **지우기 · 옮기기 · 덮어쓰기가 한 글자도 없다**
- *  · 🔴 **파일 이름을 클라이언트가 보내지 않는다** — 서버가 짓는다(줄여받기와 같은 함수)
+ *  · 🔴 **파일 이름의 줄기와 꼬리를 클라이언트가 짓지 않는다** — 서버가 짓는다
  *  · 🔴 **크기 상한**이 있고 content-length 만 믿지 않는다
  *  · 🔴 응답 · 로그에 **경로 · 루트**가 없다
+ *
+ * ── 🔴 2026-12-10 — **꽂을 자리를 사람이 고른다** ──────────────────────────
+ * 통로를 새로 내지 않고 **이 통로를 늘렸다**(통로 머리말에 까닭이 있다 — 읽는 대상 ·
+ * 문턱 · 휴지통 · 상한 · 감사가 한 글자도 다르지 않아서다). 그래서 이 시험도 늘렸다:
+ *  · 🔴 `?category=` 가 **아예 없으면 `DATA`** — 단추를 그대로 쓰던 사람의 파일이 조용히
+ *    다른 폴더로 가면 안 된다. 🔴 값이 왔으면 **목록 안인지 통로가 제 손으로** 본다.
+ *  · 🔴 `?name=` 은 **디스크를 보기 전에** 거절형 검사를 지난다(경로 글자 · 제어문자 ·
+ *    목록이 감추는 이름). 확장자는 **서버가 지은 이름**의 것으로 되돌아간다.
+ *  · 🔴 감사에 **어디에 꽂혔는지**가 남는다 — 자리가 열둘로 갈렸기 때문이다.
+ * 🔴 아래 「분류 폴더 쪽 길이 섞였다」를 뒤집었다 — 그 금지는 「이 통로는 `DATA` 전용」을
+ * 못 박은 것이었고, 2026-12-10 결정이 그 전제를 바꿨다. **약하게 만든 것이 아니라**
+ * 「칸이 없으면 `DATA`」를 재는 쪽으로 옮겼다(아래 ④ ⑤).
  *
  * 꽂기 자체(덮어쓰지 않기 · NFC/NFD · `DATA` 만들기)는
  * lib/storage/contact-folder-data-copy.test.ts 가, 화면 쪽 흐름은
@@ -41,7 +60,7 @@ function exportedNames(source: string): string[] {
     .sort();
 }
 
-describe("[DATA에 저장] 통로 — 원본으로 지킨다", () => {
+describe("[연락서에 저장] 통로 — 원본으로 지킨다", () => {
   test("🔴 Next 가 정한 이름만 export 한다 — POST · runtime · dynamic 뿐", () => {
     assert.deepEqual(exportedNames(route), ["POST", "dynamic", "runtime"]);
     assert.ok(route.includes('export const runtime = "nodejs";'));
@@ -83,23 +102,106 @@ describe("[DATA에 저장] 통로 — 원본으로 지킨다", () => {
     assert.ok(postBody.includes("if (!decision.allowed) {"), "판정 결과를 쓰지 않는다");
     // 🔴 라우트가 스스로 휴지통을 가리지 않는다 — if 를 흩어 두면 판정이 둘이 된다.
     assert.equal(/if\s*\(\s*attachment\.isDeleted\s*\)/.test(postBody), false, "판정을 라우트가 또 한다");
-    // 판정보다 **먼저** 꽂는 길이 없다.
+    /*
+      판정보다 **먼저** 꽂는 길이 없다.
+
+      🔴 2026-12-10 — 꽂는 자리가 셋이 되면서(`DATA` · 분류 폴더 · `공통`) **글자 하나로
+      찾던 것**을 셋을 다 잡는 모양으로 바꿨다. 「첫 꽂기」를 찾되 세 이름을 다 받는다 —
+      하나만 보면 나머지 둘이 판정 앞으로 올라가도 조용히 통과한다.
+    */
+    const COPY_CALL = /copyIntoContactFolder(?:DataFolder|CommonFolder)?\(/;
     const decide = postBody.indexOf("decideAttachmentDownload({");
-    const copy = postBody.indexOf("copyIntoContactFolderDataFolder({");
-    assert.ok(decide >= 0 && copy >= 0);
+    const copy = postBody.search(COPY_CALL);
+    assert.ok(decide >= 0, "판정을 안 부른다");
+    assert.ok(copy >= 0, "꽂는 함수를 안 부른다");
     assert.ok(decide < copy, "🔴 판정 전에 꽂는다");
+    // 🔵 표본이 비어 공짜로 통과하지 않게 — 꽂는 자리가 **셋 다** 있는가.
+    for (const call of [
+      "copyIntoContactFolderDataFolder(",
+      "copyIntoContactFolder(",
+      "copyIntoContactFolderCommonFolder(",
+    ]) {
+      assert.ok(code.includes(call), `꽂는 길이 하나 빠졌다: ${call}`);
+    }
   });
 
-  test("🔴 `DATA` 에 꽂는다 — 분류 폴더가 아니고, 연락서 폴더를 만들지 않는다", () => {
+  test("🔴 **칸이 없으면 `DATA`** — 고른 값이 왔을 때만 갈라지고, 폴더는 안 만든다", () => {
+    /*
+      🔴 2026-12-10 에 뒤집은 자리다. 예전 글은 「분류 폴더 쪽 길과 섞이지 않는다」였고
+      `copyIntoContactFolder(` 를 **금지**했다 — 이 통로가 `DATA` 전용이라는 전제였다.
+      쓰는 분이 「어떤 폴더에 저장할지 선택할 수 있도록」을 바라면서 그 전제가 바뀌었다.
+
+      🔴 느슨해지지 않게 **반대쪽을 같은 자리에서 잰다**: 칸이 아예 없을 때 `DATA` 로
+      간다는 사실(= readContactFolderSaveTarget 에 `null` 을 그대로 넘기지 않는다)이다.
+      그 한 줄이 무너지면 단추를 그대로 쓰던 사람의 파일이 `공통` 으로 조용히 옮겨 간다.
+    */
     assert.ok(code.includes("copyIntoContactFolderDataFolder"), "DATA 에 꽂는 함수를 안 쓴다");
-    // 🔴 분류 폴더 쪽 길(올리기)과 섞이지 않는다.
-    for (const forbidden of ["copyIntoContactFolder(", "contactFolderCategoryFolderName", "attachmentCategoryLabels"]) {
-      assert.equal(code.includes(forbidden), false, `분류 폴더 쪽 길이 섞였다: ${forbidden}`);
+    assert.ok(
+      code.includes("rawCategory === null ? null : readContactFolderSaveTarget(rawCategory)"),
+      "🔴 칸이 없을 때 `DATA` 로 가는 갈림이 사라졌다"
+    );
+    assert.ok(
+      code.includes("picked === null") && code.includes("copyIntoContactFolderDataFolder(copyInput)"),
+      "🔴 고르지 않은 길이 `DATA` 가 아니다"
+    );
+    // 🔴 이름표 · 폴더 이름을 통로가 **제 손으로 짓지 않는다** — domain 한 자리에서 온다.
+    for (const forbidden of ["contactFolderCategoryFolderName", "attachmentCategoryLabels"]) {
+      assert.equal(code.includes(forbidden), false, `통로가 폴더 이름을 짓는다: ${forbidden}`);
     }
     // 🔴 폴더를 만드는 길이 없다 — 연락서 폴더는 사람이 [폴더 만들고 열기]로 만든다.
     for (const forbidden of ["createContactFolder", "recordContactFolderCreated", "mkdir"]) {
       assert.equal(code.includes(forbidden), false, `폴더를 만든다: ${forbidden}`);
     }
+  });
+
+  test("🔴 고른 폴더는 **통로가 제 손으로** 가린다 — 목록 밖 · 경로 탈출은 거절", () => {
+    // ① 통로가 그 울타리를 **부르는가**(원본으로).
+    assert.ok(code.includes("readContactFolderSaveTarget("), "울타리를 안 부른다");
+    assert.ok(code.includes('fail(400, "INVALID_CATEGORY"'), "목록 밖을 거절하지 않는다");
+    // 🔴 디스크를 보기 **전**이다 — 값이 틀렸으면 읽을 까닭이 없다.
+    const guard = code.indexOf("readContactFolderSaveTarget(");
+    const read = code.indexOf("getAttachmentStorage().read(");
+    assert.ok(guard >= 0 && read >= 0);
+    assert.ok(guard < read, "🔴 값을 가리기 전에 디스크를 읽는다");
+
+    // ② 그 울타리가 **실제로 무는가**(값으로). 🔵 먼저 통과해야 하는 것부터 잰다.
+    assert.deepEqual(readContactFolderSaveTarget("QUOTE_EXCEL"), {
+      kind: "category",
+      category: "QUOTE_EXCEL",
+    });
+    assert.deepEqual(readContactFolderSaveTarget("COMMON"), { kind: "common" });
+    for (const outside of [
+      "INTAKE_PHOTO", // 🔴 창에 없는 **사진 분류** — 분류 코드이기는 하다
+      "QUOTE", // 2026-12-10 에 창에서 내린 분류
+      "../DATA",
+      "..",
+      "/etc/passwd",
+      "DATA/../../..",
+      "data",
+      "견적서",
+    ]) {
+      assert.equal(readContactFolderSaveTarget(outside), null, `거절하지 않는다: ${outside}`);
+    }
+  });
+
+  test("🔴 적은 파일 이름도 **디스크를 보기 전에** 가른다 — 확장자는 서버 것으로 돌아온다", () => {
+    // ① 통로가 두 함수를 쓰는가.
+    assert.ok(code.includes("checkContactFolderSaveFileName(requestedFileName)"), "거절 검사를 안 한다");
+    assert.ok(code.includes('fail(400, "INVALID_FILE_NAME", fileNameReason)'), "까닭을 그대로 안 돌려준다");
+    assert.ok(
+      code.includes("contactFolderSaveFileName(requestedFileName, fileName)"),
+      "🔴 확장자를 지키는 자리를 안 지난다 — 줄인 사진이 PNG 이름으로 선다"
+    );
+    const nameGuard = code.indexOf("checkContactFolderSaveFileName(");
+    assert.ok(nameGuard >= 0 && nameGuard < code.indexOf("getAttachmentStorage().read("), "🔴 디스크가 먼저다");
+
+    // ② 그 검사가 **실제로 무는가**(값으로). 🔵 통과해야 하는 것부터.
+    assert.equal(checkContactFolderSaveFileName("점검표.xlsx"), null);
+    assert.equal(checkContactFolderSaveFileName(null), null, "안 적었는데 거절한다");
+    assert.equal(checkContactFolderSaveFileName("../../etc/passwd"), CONTACT_FOLDER_SAVE_FILE_NAME_PATH_REASON);
+    assert.equal(checkContactFolderSaveFileName("..\\창고\\x.jpg"), CONTACT_FOLDER_SAVE_FILE_NAME_PATH_REASON);
+    assert.equal(checkContactFolderSaveFileName("a/b.jpg"), CONTACT_FOLDER_SAVE_FILE_NAME_PATH_REASON);
+    assert.equal(checkContactFolderSaveFileName("~$점검표.xlsx"), CONTACT_FOLDER_SAVE_FILE_NAME_HIDDEN_REASON);
   });
 
   test("🔴 묶지 않는다 · 한 번에 첨부 하나다", () => {
@@ -148,6 +250,19 @@ describe("[DATA에 저장] 통로 — 원본으로 지킨다", () => {
     const audit = code.indexOf("recordContactFolderFileSaved({");
     const guard = code.lastIndexOf('result.status === "copied"', audit);
     assert.ok(guard >= 0 && guard < audit, "🔴 unchanged 에도 기록을 남긴다");
+
+    /*
+      🔴 2026-12-10 — **어디에 꽂혔는지**가 기록에 남는다. 자리가 열둘로 갈렸으므로
+      안 적으면 「이 파일이 왜 거기 있나」에 답할 수 없다. 🔴 적는 값은 **디스크에 실제로
+      선 하위 폴더 이름**이고(`result.categoryFolderName`), 고객 정보가 섞인 **연락서 폴더
+      이름**이 아니다 — 그쪽은 여전히 안 적는다(아래 응답 쪽 단언과 같은 규율).
+      🔴 **고른 길에서만** 붙는다 — 안 고른 길의 기록 모양이 한 글자도 안 달라져야 한다.
+    */
+    assert.ok(
+      code.includes("...(picked === null ? {} : { savedFolderName: result.categoryFolderName })"),
+      "🔴 어디에 꽂혔는지를 안 남기거나, 안 고른 길에도 칸이 붙는다"
+    );
+    assert.equal(code.includes("folderName: result.folderName"), false, "🔴 연락서 폴더 이름을 기록에 실었다");
 
     // 응답 · 로그에 경로 · 루트가 없다.
     assert.equal(code.includes("CONTACT_FOLDER_ARCHIVE_DIR"), false, "루트 설정 이름이 통로에 있다");

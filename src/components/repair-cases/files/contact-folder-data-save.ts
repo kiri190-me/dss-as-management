@@ -1,11 +1,21 @@
 "use client";
 
+import {
+  CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE,
+  type ContactFolderSaveTargetCategory,
+} from "@/lib/domain/contact-folder-save-targets";
 import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact-folder-copy-notice";
 
 /**
  * ============================================================================
- * [DATA에 저장] — 고른 파일을 그 건의 `DATA` 폴더에 꽂게 한다 (연락서 조각 12)
+ * [연락서에 저장] — 고른 파일을 그 건의 연락서 폴더에 꽂게 한다 (연락서 조각 12)
  * ============================================================================
+ * 🔵 파일 이름이 `…data-save` 인 것은 2026-10-05 의 단추 이름([DATA에 저장])에서 왔다.
+ * 그 길은 **지금도 그대로 살아 있고**(여러 장을 고른 경우 — 아래 `place` 주석), 2026-12-10
+ * 에 **사람이 고른 폴더로 가는 길**이 같은 통로에 더해졌다. 파일 이름을 바꾸지 않은 까닭은
+ * 바꾸면 이 모듈을 가리키는 시험 · 주석 열 몇 자리가 함께 흔들리기 때문이고, 통로가
+ * **한 곳**이라 모듈도 한 곳이어야 하기 때문이다.
+ *
  * 사용자는 「내려받을 때 기본으로 `DATA` 에 저장되게」를 바랐지만 **웹페이지는 브라우저의
  * 저장 위치를 지정할 수 없다**(보안). 그래서 **서버가 직접 꽂는다** — 「받아서 탐색기로
  * 옮기기」 두 걸음이 한 번 누르기가 된다(2026-10-05 승인).
@@ -30,13 +40,54 @@ import { readContactFolderCopyNote, type ContactFolderCopyNote } from "./contact
  * ============================================================================
  */
 
-/** 통로 주소. `shrunk` 가 붙으면 본문이 **브라우저가 줄인 사진의 바이트**다. */
-export function contactFolderDataSaveUrl(attachmentId: string, shrunkLabel?: string): string {
+/**
+ * 🔴 **어느 폴더에 · 어떤 이름으로** 넣을지 (2026-12-10 — [연락서에 저장]의 고르기 창).
+ *
+ * 🔴 이 값을 **아예 안 주면**(`undefined` · `null`) 주소에 칸이 하나도 안 붙고, 그러면
+ * 통로가 2026-10-05 그대로 `DATA` 에 꽂는다. 여러 장을 고른 길이 그 길이다 — 그 창은 파일
+ * 하나 전용이라 여러 장에 폴더 · 이름을 물을 자리가 없다(다음 조각 몫).
+ */
+export type ContactFolderSavePlace = {
+  /**
+   * 🔴 `null` 은 **`공통`** 이다 — 창의 기본 선택이고, 「안 골랐다」가 아니다. 그래서
+   * 주소에는 빈 칸이 아니라 또렷한 값(`COMMON`)이 실린다: 이 통로에서 **칸이 없다**는
+   * 것은 `DATA` 를 뜻하므로, 공통을 빈 칸으로 보내면 엉뚱한 폴더로 간다.
+   */
+  category: ContactFolderSaveTargetCategory | null;
+  /**
+   * 🔴 `null` 이면 **서버가 지은 이름 그대로**다 — 창이 그렇게 가려 준다(손대지 않았거나
+   * 비웠을 때. domain/contact-folder-save-file-name.ts 의 contactFolderSaveFileNameToSend).
+   * 🔴 이 모듈은 **받은 값을 그대로 싼다** — 다듬지도 판정하지도 않는다. 쓸 수 있는
+   * 이름인지는 창이 한 번, **서버가 제 손으로** 한 번 더 본다.
+   */
+  fileName: string | null;
+};
+
+/**
+ * 통로 주소. `shrunk` 가 붙으면 본문이 **브라우저가 줄인 사진의 바이트**다.
+ *
+ * 🔴 `place` 를 안 주면 **2026-10-05 와 한 글자도 다르지 않은 주소**가 나온다 — 그래야
+ * 「아무것도 안 고른 사람의 요청」이 달라지지 않았음을 값으로 잴 수 있다.
+ */
+export function contactFolderDataSaveUrl(
+  attachmentId: string,
+  shrunkLabel?: string,
+  place?: ContactFolderSavePlace | null
+): string {
   const url = `/api/attachments/${encodeURIComponent(attachmentId)}/contact-folder`;
-  return shrunkLabel === undefined ? url : `${url}?shrunk=${encodeURIComponent(shrunkLabel)}`;
+  const params = new URLSearchParams();
+  if (shrunkLabel !== undefined) params.set("shrunk", shrunkLabel);
+  if (place !== undefined && place !== null) {
+    // 🔴 `공통` 도 또렷한 값으로 보낸다(위 `category` 주석) — 빈 칸은 `DATA` 라는 뜻이다.
+    params.set("category", place.category ?? CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE);
+    // 빈 글자도 「안 적었다」와 같은 뜻이다 — 칸을 붙여 봐야 통로가 똑같이 읽는다.
+    if (place.fileName !== null && place.fileName !== "") params.set("name", place.fileName);
+  }
+  const query = params.toString();
+  return query === "" ? url : `${url}?${query}`;
 }
 
-/** 한 건을 꽂으라는 부탁. 🔴 **파일 이름을 보내지 않는다** — 이름은 서버가 짓는다. */
+/** 한 건을 꽂으라는 부탁. */
 export type DataSaveRequest = {
   attachmentId: string;
   /**
@@ -45,6 +96,13 @@ export type DataSaveRequest = {
    * 원본**을 읽어 꽂는다(원본은 그대로다).
    */
   shrunk?: { label: string; body: Blob };
+  /**
+   * 🔴 사람이 고른 자리(2026-12-10). **안 주면 `DATA`** — 2026-10-05 부터의 길 그대로다.
+   * 🔴 파일 이름의 **줄기와 꼬리는 여전히 서버가 짓는다**(`shrunk` 의 이름표가 그 꼬리다).
+   * 여기 실리는 이름은 그 위에 사람이 **창에서 직접 적은** 것이고, 확장자는 서버가 지은
+   * 이름의 것으로 되돌아간다(통로 머리말).
+   */
+  place?: ContactFolderSavePlace | null;
 };
 
 type DataSaveResponse = {
@@ -80,10 +138,13 @@ export async function saveOneToDataFolder(
 ): Promise<ContactFolderCopyNote> {
   let response: DataSaveResponse;
   try {
-    response = await fetchImpl(contactFolderDataSaveUrl(request.attachmentId, request.shrunk?.label), {
-      method: "POST",
-      ...(request.shrunk === undefined ? {} : { body: request.shrunk.body }),
-    });
+    response = await fetchImpl(
+      contactFolderDataSaveUrl(request.attachmentId, request.shrunk?.label, request.place),
+      {
+        method: "POST",
+        ...(request.shrunk === undefined ? {} : { body: request.shrunk.body }),
+      }
+    );
   } catch {
     return { status: "failed", reason: NETWORK_FAILED_REASON };
   }

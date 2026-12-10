@@ -33,11 +33,16 @@ import {
   hasActiveFilters,
   type AttachmentListFilters,
 } from "@/lib/domain/attachment-list-filters";
+import {
+  contactFolderSaveTargetLabel,
+  type ContactFolderSaveTargetCategory,
+} from "@/lib/domain/contact-folder-save-targets";
 import type { ImageOrientation } from "@/lib/domain/image-orientation";
 import type { RepairCaseAttachmentListItem } from "@/lib/db/queries/attachments";
 import AttachmentViewer, { attachmentFingerprintSuffix } from "./AttachmentViewer";
 import { saveRotatedAttachment } from "./rotate-image";
-import ShrinkDownloadDialog from "./ShrinkDownloadDialog";
+import ShareDocFolderPickerDialog from "./ShareDocFolderPickerDialog";
+import ShrinkDownloadDialog, { type ShrinkDialogPurpose } from "./ShrinkDownloadDialog";
 import {
   decideAutoPreviewBackfill,
   formatPreviewBackfillProgress,
@@ -51,8 +56,12 @@ import {
 } from "@/lib/hooks/useShiftRangeSelection";
 import { fetchAttachmentBlob, saveBlobAs, uploadPreview } from "./shrink-image";
 import { createStoredZip, uniqueEntryNames } from "./zip-store";
+import { showSavePopup } from "@/components/common/SavePopup";
 import {
+  CONTACT_FOLDER_SAVED_POPUP_MESSAGE,
   contactFolderDataSaveNotice,
+  contactFolderPickedSaveNotice,
+  isContactFolderSaveFullySucceeded,
   type ContactFolderCopyNotice,
 } from "./contact-folder-copy-notice";
 import { saveEachToDataFolder, type DataSaveProgress } from "./contact-folder-data-save";
@@ -96,16 +105,33 @@ type StoredAttachmentListProps = {
   isBusy: boolean;
   /**
    * 🔴 사내 공유폴더(연락서 폴더) 기능이 **켜져 있는가**(조각 12). 꺼져 있으면
-   * [DATA에 저장]을 **아예 그리지 않는다** — 눌러도 막히는 단추를 내밀지 않는다.
+   * [연락서에 저장]을 **아예 그리지 않는다** — 눌러도 막히는 단추를 내밀지 않는다.
    * 🔴 값은 **서버가** 정한다(파일 관리 페이지) — 화면은 설정을 읽지 않는다.
    *
    * 🔴 **Windows 인지는 보지 않는다.** 꽂는 일은 서버가 하므로 그 PC 의 도우미와
    * 무관하다(공유폴더 줄의 [열기]와 다른 점이다).
    */
   contactFolderEnabled?: boolean;
-  /** `DATA` 에 꽂은 뒤 — 공유폴더 구역을 다시 읽게 한다(조각 10 이 만든 신호). */
+  /** 연락서 폴더에 꽂은 뒤 — 공유폴더 구역을 다시 읽게 한다(조각 10 이 만든 신호). */
   onSavedToContactFolder?: () => void;
 };
+
+/**
+ * ============================================================================
+ * 🔴 **[연락서에 저장]** — 단추에 적히는 글자 (2026-12-10)
+ * ============================================================================
+ * 2026-10-05 부터 [DATA에 저장]이었다. 쓰는 분이 「[DATA에 저장]을 [연락서에 저장]으로
+ * 바꿔주고」를 바랐고, 같은 날 **꽂을 폴더를 고르는 길**이 생겨 이름이 더는 `DATA` 하나를
+ * 가리키지 않는다.
+ *
+ * 🔴 **글자를 상수로 뽑은 까닭**은 올리기 칸의 노란 안내가 이 단추를 **이름으로 가리키기**
+ * 때문이다(FilesScreen — 「아래 저장된 파일 목록에서 [연락서에 저장]을 눌러 주세요」).
+ * 두 자리에 글자를 따로 적어 두면 이름을 바꾸는 날 한쪽만 고쳐지고, 화면이 **없는 단추**를
+ * 가리킨다 — 그것은 오류 없이 화면에서만 드러난다. 상수 하나를 둘이 함께 쓰면 그런 날이
+ * 아예 오지 않는다.
+ * ============================================================================
+ */
+export const CONTACT_FOLDER_SAVE_BUTTON_TEXT = "연락서에 저장";
 
 type ViewKind = "list" | "gallery";
 
@@ -398,11 +424,16 @@ function ImagePreviewButton({
 }
 
 /**
- * 줄마다 서는 **[DATA에 저장]** — 그 파일 하나를 이 건의 연락서 폴더 `DATA` 에 꽂는다
- * (연락서 조각 12).
+ * 줄마다 서는 **[연락서에 저장]** — 그 파일 하나를 이 건의 연락서 폴더에 꽂는다
+ * (연락서 조각 12 · 2026-12-10 에 이름과 흐름이 바뀌었다).
+ *
+ * 🔴 **누르면 곧바로 꽂지 않는다**(2026-12-10). 사진이면 「얼마로 넣을까」를 묻는 창이 먼저
+ * 서고, 거기서 [다음]을 누르면 **넣을 폴더를 고르는 창**이 선다. 사진이 아니면 줄일 것이
+ * 없으므로 폴더 고르기로 바로 간다 — 줄여받기 창은 JPG·PNG 전용이라(그 창의 `items` 주석)
+ * CSV 를 거기 넣으면 「사진 1장」이라고 적힌 화면이 뜬다.
  *
  * 🔴 **[내려받기]를 대신하지 않는다 — 길을 하나 더 내는 것이다.** 내려받기는 그대로
- * 있고, 이 단추는 「받아서 탐색기로 옮기기」 두 걸음을 한 번 누르기로 줄인다.
+ * 있고, 이 단추는 「받아서 탐색기로 옮기기」 두 걸음을 줄인다.
  *
  * 🔴 `<a>` 가 아니라 `<button>` 이다 — 가는 곳이 있는 것이 아니라 서버에게 꽂아 달라고
  * 하는 것이다. 🔴 `print:hidden` — 공유폴더는 그때그때 달라지는 바깥 사정이라 종이에
@@ -412,7 +443,18 @@ function ImagePreviewButton({
  * 격자). 🔴 **Windows 가 아니어도 보인다** — 꽂는 일은 서버가 하므로 그 PC 의 도우미와
  * 무관하다.
  */
-function DataFolderSaveButton({
+export const CONTACT_FOLDER_SAVE_ROW_TITLE =
+  "이 파일을 이 건의 연락서 폴더에 넣습니다 — 넣을 폴더를 고를 수 있고, 사진이면 줄일 크기를 먼저 정합니다";
+
+/**
+ * 묶음 조작 줄의 같은 단추. 🔴 **여러 장이면 폴더를 못 고른다는 사실을 미리 말한다** —
+ * 고르기 창이 파일 하나 전용이라서다(startContactFolderSave 머리말). 안 적어 두면 여러
+ * 장을 골라 누른 사람이 뜨지 않는 창을 기다린다.
+ */
+export const CONTACT_FOLDER_SAVE_BULK_TITLE =
+  "고른 파일을 이 건의 연락서 폴더에 넣습니다 — 한 장이면 넣을 폴더를 고를 수 있고, 여러 장이면 DATA 폴더로 들어갑니다";
+
+function ContactFolderSaveButton({
   item,
   onSave,
   disabled,
@@ -429,10 +471,14 @@ function DataFolderSaveButton({
       onClick={() => onSave([item])}
       disabled={disabled}
       // 한 화면에 같은 말이 여럿이라 무엇을 넣는지 이름으로 밝힌다(이웃 단추와 같은 방식).
-      aria-label={`${item.originalFileName} DATA에 저장`}
+      aria-label={`${item.originalFileName} ${CONTACT_FOLDER_SAVE_BUTTON_TEXT}`}
+      // 🔴 누르면 **창이 먼저 뜬다**는 사실까지 적는다 — 곧바로 꽂히는 줄 알고 눌렀다가
+      //    창을 만나면 「잘못 눌렀나」 싶어 닫는다(2026-11-18 의 가리킴 단추와 같은 판단).
+      title={CONTACT_FOLDER_SAVE_ROW_TITLE}
+      aria-haspopup="dialog"
       className={`print:hidden ${className}`}
     >
-      DATA에 저장
+      {CONTACT_FOLDER_SAVE_BUTTON_TEXT}
     </button>
   );
 }
@@ -529,6 +575,20 @@ export default function StoredAttachmentList({
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   /** 줄여서 받을 대상. 비어 있지 않으면 창이 떠 있다. */
   const [shrinkTargets, setShrinkTargets] = useState<RepairCaseAttachmentListItem[]>([]);
+  /**
+   * 🔴 그 창을 **무엇으로 열었는가**(2026-12-10). 같은 창이 두 가지로 쓰인다 —
+   * [줄여서 받기] · 크게 보기에서 열면 「내려받기」이고, [연락서에 저장]에서 열면
+   * 「연락서 폴더에 넣기」다. 🔴 창을 닫을 때 **기본값으로 되돌린다** — 안 되돌리면 다음에
+   * [줄여서 받기]로 연 창이 [다음] 단추를 달고 뜬다.
+   */
+  const [shrinkPurpose, setShrinkPurpose] = useState<ShrinkDialogPurpose>("download");
+  /**
+   * 🔴 **넣을 폴더를 고르는 중인 파일**(2026-12-10) — 사진이 아니라 줄여받기 창을 건너뛴
+   * 길이다. 사진은 그 창이 제 손으로 같은 고르기 창을 띄운다(ShrinkDownloadDialog).
+   * 🔴 한 장이다 — 그 창이 파일 하나 전용이라(relativePath 가 단수다) 여러 장은 아래
+   * startContactFolderSave 가 지금까지의 `DATA` 길로 보낸다.
+   */
+  const [folderPickTarget, setFolderPickTarget] = useState<RepairCaseAttachmentListItem | null>(null);
   /** 여러 개를 묶는 중 — 파일을 하나씩 받아 오므로 진행을 보여 준다. */
   const [bundleProgress, setBundleProgress] = useState<{ current: number; total: number } | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
@@ -831,7 +891,10 @@ export default function StoredAttachmentList({
   }
 
   /**
-   * 🔴 **[DATA에 저장]** — 그 건의 연락서 폴더 `DATA` 에 서버가 꽂는다 (조각 12).
+   * 🔴 **`DATA` 로 바로** — 그 건의 연락서 폴더 `DATA` 에 서버가 꽂는다 (조각 12).
+   *
+   * 🔵 2026-12-10 부터 이 길로 오는 것은 **여러 장을 고른 경우**뿐이다(아래
+   * startContactFolderSave). 한 장짜리 길은 폴더를 고른다.
    *
    * 🔴 **묶지 않는다.** 여러 개를 내려받을 때 ZIP 으로 묶는 것은 브라우저가 연속
    * 내려받기를 막기 때문인데(zip-store.ts), 이 길은 내려받기가 아니라 서버가 꽂는
@@ -857,6 +920,90 @@ export default function StoredAttachmentList({
       // 🔴 꽂은 뒤에는 공유폴더 구역을 다시 읽는다 — 일부만 들어갔어도, 하나도 못
       //    들어갔어도 부른다(다시 읽어서 달라질 것이 없을 뿐이고, 읽기가 실패해도 위
       //    알림은 그대로 남는다 — 조각 10 의 신호).
+      onSavedToContactFolder?.();
+    }
+  }
+
+  /**
+   * ==========================================================================
+   * 🔴 **[연락서에 저장]을 누르면 일어나는 일** (2026-12-10)
+   * ==========================================================================
+   * 쓰는 분의 말 그대로의 차례다 — 「누르면 [줄여서 내려받기] 팝업으로 이어지는데 …
+   * [다음]을 누르면 [연락서 폴더에 저장]이 뜨면서 어떤 폴더에 저장할지 선택」.
+   *
+   * 갈림길이 **셋**이고, 전부 「고르기 창이 **파일 하나 전용**」이라는 한 가지 사실에서
+   * 나온다(ShareDocFolderPickerDialog 의 `relativePath` 가 단수이고 이름 칸도 하나다):
+   *
+   *  ① **여러 장** → 🔵 지금까지와 **한 글자도 다르지 않게** `DATA` 로 바로 간다.
+   *     창도 고르기도 없다. 다른 둘을 재 보고 고른 결과다:
+   *      · 한 이름을 여러 장에 주면 둘째부터 ` (2)` 가 붙어 **적은 이름과 다른 이름**이
+   *        서는데, 그 사실을 알릴 자리가 그 창에 없다(그 창은 다음 조각 몫이라 못 고친다).
+   *      · 「첫 장에만 적용」은 **화면이 말하지 않는 규칙**을 하나 만드는 일이다.
+   *      · 못 누르게 막으면 **오늘 되던 일**(여러 장을 `DATA` 에 넣기)이 안 되게 된다.
+   *     🔴 그래서 단추의 `title` 이 **여러 장이면 `DATA` 로 간다**는 사실을 미리 말한다.
+   *     다음 조각이 탐색기형 창을 여러 장까지 받게 만들면 이 갈림길이 없어진다.
+   *  ② **사진 한 장** → 줄여받기 창(`purpose="contact-folder"`) → [다음] → 고르기 창.
+   *  ③ **사진이 아닌 한 장** → 🔴 줄여받기 창을 **건너뛴다.** 그 창은 JPG·PNG 전용이라
+   *     (그 창의 `items` 주석) CSV·PDF 를 넣으면 「사진 1장 · 원본 한 장 평균」이 적힌
+   *     화면이 뜨고, 비율로 줄이려 들면 캔버스가 그 바이트를 못 읽는다. 줄일 것이 없으니
+   *     곧바로 「어디에 넣을까」를 묻는 것이 맞다.
+   * ==========================================================================
+   */
+  function startContactFolderSave(items: RepairCaseAttachmentListItem[]) {
+    if (items.length === 0) return;
+    // ① 여러 장 — 지금까지의 길 그대로다(위 머리말).
+    if (items.length > 1) {
+      void saveToDataFolder(items);
+      return;
+    }
+    const only = items[0];
+    // ② 사진 한 장 — 얼마로 넣을지 먼저 정한다. 폴더는 그 창이 [다음]에서 묻는다.
+    if (isViewableImage(only.mimeType)) {
+      setShrinkPurpose("contact-folder");
+      setShrinkTargets([only]);
+      return;
+    }
+    // ③ 사진이 아닌 한 장 — 줄일 것이 없다.
+    setFolderPickTarget(only);
+  }
+
+  /**
+   * 🔴 **고른 자리에 꽂는다**(2026-12-10) — 위 ③ 의 끝이다. 사진 쪽(②)은 줄여받기 창이
+   * 제 안에서 같은 일을 한다(거기서는 바이트를 줄여 함께 보낸다).
+   *
+   * 🔴 바로 위 saveToDataFolder 와 **다른 것은 `place` 하나**다 — 한 건씩 차례로 · 묶지
+   * 않기 · 끝나면 무조건 다시 읽히기가 한 글자도 다르지 않다. 🔴 **말은 갈라진다**:
+   * 어느 폴더에 넣었는지를 문장이 가리켜야 사람이 그 폴더를 연다.
+   */
+  async function saveToPickedFolder(
+    item: RepairCaseAttachmentListItem,
+    category: ContactFolderSaveTargetCategory | null,
+    fileName: string | null
+  ) {
+    setDataSaveNotice(null);
+    setDataSaveProgress({ current: 0, total: 1 });
+    try {
+      const notes = await saveEachToDataFolder(
+        [item],
+        async (one) => ({ attachmentId: one.id, place: { category, fileName } }),
+        { onProgress: setDataSaveProgress }
+      );
+      /**
+       * 🔴 **온전히 성공했을 때만 저장 팝업**(2026-12-10 — 쓰는 분의 「[저장 되었습니다.]
+       * 팝업이 뜨도록」). 그 팝업은 0.5 초 뒤 저절로 닫히는 성공 전용이라, 못 들어간 건이
+       * 있거나 **고른 자리가 아닌 데** 들어갔을 때 그리로 보내면 읽어야 하는 사실이 덮인다.
+       * 가르는 판정은 이 화면이 하지 않는다 — isContactFolderSaveFullySucceeded 한 자리다.
+       *
+       * 🔴 성공이면 화면에 남는 알림을 **안 남긴다.** 두 길(이 자리와 줄여받기 창)이 같은
+       * 모양으로 끝나야 하는데, 저쪽은 성공하면 창이 닫혀 알림이 함께 사라진다.
+       */
+      if (isContactFolderSaveFullySucceeded(notes)) {
+        showSavePopup({ message: CONTACT_FOLDER_SAVED_POPUP_MESSAGE, redirectTo: null });
+      } else {
+        setDataSaveNotice(contactFolderPickedSaveNotice(notes, contactFolderSaveTargetLabel(category)));
+      }
+    } finally {
+      setDataSaveProgress(null);
       onSavedToContactFolder?.();
     }
   }
@@ -1040,7 +1187,12 @@ export default function StoredAttachmentList({
         */}
         <button
           type="button"
-          onClick={() => setShrinkTargets(selectedViewable)}
+          onClick={() => {
+            // 🔴 이 길은 **내려받기**다 — 창의 쓰임을 되돌려 둔다(2026-12-10). 안 되돌리면
+            //    바로 전에 [연락서에 저장]으로 열었던 쓰임이 남아 [다음] 단추가 뜬다.
+            setShrinkPurpose("download");
+            setShrinkTargets(selectedViewable);
+          }}
           disabled={isBusy || selectedViewable.length === 0}
           title={
             selected.length > 0 && selectedViewable.length === 0
@@ -1052,8 +1204,14 @@ export default function StoredAttachmentList({
           줄여서 받기
         </button>
         {/*
-          🔴 **[DATA에 저장]** — 고른 것들을 그 건의 연락서 폴더 `DATA` 에 서버가 꽂는다
-          (조각 12). [묶어서 받기] 옆이지만 **묶지 않는다** — 낱개로 각각 간다.
+          🔴 **[연락서에 저장]** — 고른 것들을 그 건의 연락서 폴더에 서버가 꽂는다
+          (조각 12 · 2026-12-10 에 이름과 흐름이 바뀌었다). [묶어서 받기] 옆이지만
+          **묶지 않는다** — 낱개로 각각 간다.
+
+          🔴 **고른 장수에 따라 하는 일이 갈린다**(startContactFolderSave 머리말) — 한
+          장이면 넣을 폴더를 고르는 창으로 이어지고, 여러 장이면 지금까지처럼 `DATA` 로
+          바로 간다. 🔴 그 갈림을 `title` 이 **미리** 말한다: 여러 장을 골라 놓고 창을
+          기다리는 사람이 없어야 하고, 한 장을 골랐는데 창이 떠서 놀라는 사람도 없어야 한다.
 
           🔴 공유폴더 기능이 꺼져 있으면 **단추가 아예 없다.**
           🔴 Windows 가 아니어도 보인다 — 꽂는 일은 서버가 하므로 도우미와 무관하다.
@@ -1063,14 +1221,15 @@ export default function StoredAttachmentList({
         {contactFolderEnabled && (
           <button
             type="button"
-            onClick={() => void saveToDataFolder(selected)}
+            onClick={() => startContactFolderSave(selected)}
             disabled={isBusy || selected.length === 0 || dataSaveProgress !== null}
-            title="고른 파일을 이 건의 연락서 공유폴더 DATA 에 넣습니다"
+            title={CONTACT_FOLDER_SAVE_BULK_TITLE}
+            aria-haspopup="dialog"
             className="print:hidden rounded-md border border-zinc-300 px-2 py-1.5 text-xs font-medium whitespace-nowrap text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 sm:px-2.5 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             {dataSaveProgress
               ? `넣는 중… ${dataSaveProgress.current}/${dataSaveProgress.total}`
-              : "DATA에 저장"}
+              : CONTACT_FOLDER_SAVE_BUTTON_TEXT}
           </button>
         )}
         {canManage && (
@@ -1273,9 +1432,9 @@ export default function StoredAttachmentList({
                   </a>
                   {/* 🔴 내려받기 옆에 **하나 더** — 공유폴더 기능이 꺼져 있으면 없다(조각 12). */}
                   {contactFolderEnabled && (
-                    <DataFolderSaveButton
+                    <ContactFolderSaveButton
                       item={item}
-                      onSave={(items) => void saveToDataFolder(items)}
+                      onSave={startContactFolderSave}
                       disabled={isBusy || dataSaveProgress !== null}
                       className="rounded-md border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                     />
@@ -1387,9 +1546,9 @@ export default function StoredAttachmentList({
                 내려받기
               </a>
               {contactFolderEnabled && (
-                <DataFolderSaveButton
+                <ContactFolderSaveButton
                   item={item}
-                  onSave={(items) => void saveToDataFolder(items)}
+                  onSave={startContactFolderSave}
                   disabled={isBusy || dataSaveProgress !== null}
                   className="rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-medium text-zinc-700 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300"
                 />
@@ -1554,9 +1713,9 @@ export default function StoredAttachmentList({
                     내려받기
                   </a>
                   {contactFolderEnabled && (
-                    <DataFolderSaveButton
+                    <ContactFolderSaveButton
                       item={item}
-                      onSave={(items) => void saveToDataFolder(items)}
+                      onSave={startContactFolderSave}
                       disabled={isBusy || dataSaveProgress !== null}
                       className="shrink-0 whitespace-nowrap text-[11px] font-medium text-zinc-700 underline disabled:opacity-40 dark:text-zinc-300"
                     />
@@ -1722,7 +1881,12 @@ export default function StoredAttachmentList({
           items={viewable}
           initialIndex={viewerIndex}
           onClose={() => setViewerIndex(null)}
-          onShrinkDownload={(item) => setShrinkTargets([item])}
+          onShrinkDownload={(item) => {
+            // 🔴 크게 보기에서 오는 길도 **내려받기**다 — 쓰임을 되돌려 둔다(위 [줄여서
+            //    받기]와 같은 까닭). 2026-12-10 에 창이 두 가지로 쓰이게 되면서 생긴 줄이다.
+            setShrinkPurpose("download");
+            setShrinkTargets([item]);
+          }}
           /* 🔴 파일을 고칠 수 있는 사람에게만 길을 준다 — 없으면 단추가 없다. */
           onSaveOrientation={canManage ? saveOrientation : undefined}
         />
@@ -1731,10 +1895,39 @@ export default function StoredAttachmentList({
       {shrinkTargets.length > 0 && (
         <ShrinkDownloadDialog
           items={shrinkTargets}
-          onClose={() => setShrinkTargets([])}
+          onClose={() => {
+            setShrinkTargets([]);
+            // 🔴 닫을 때 **기본 쓰임으로 되돌린다** — 안 되돌리면 다음에 [줄여서 받기]로
+            //    연 창이 [다음] 단추를 달고 뜬다(열 때도 한 번 더 정하지만, 두 자리 가운데
+            //    한쪽만 남겨 두면 길이 하나 더 생기는 날 조용히 샌다).
+            setShrinkPurpose("download");
+          }}
+          /* 🔴 무엇으로 연 창인가 — [연락서에 저장]에서 오면 [다음]이 선다(2026-12-10). */
+          purpose={shrinkPurpose}
           /* 🔴 꺼져 있으면 그 창에도 [DATA에 저장]이 없다(조각 12). */
           contactFolderEnabled={contactFolderEnabled}
           onSavedToContactFolder={onSavedToContactFolder}
+        />
+      )}
+
+      {/*
+        🔴 **사진이 아닌 한 장**이 여기로 온다(startContactFolderSave ③). 사진은 줄여받기
+        창이 제 안에서 같은 창을 띄우므로 이 자리로 오지 않는다 — 한 화면에 고르기 창이
+        둘 뜨는 일은 없다(둘 다 「눌러야 뜬다」이고, 두 길이 서로를 배타로 가른다).
+
+        🔴 `relativePath` 에 **원본 파일 이름**을 준다. 이 길은 줄이지 않으므로 서버가 꽂을
+        이름이 곧 그 이름이고, 그 창은 받은 값의 마지막 마디를 기본 이름으로 삼는다.
+        🔴 **[취소]면 요청이 한 번도 나가지 않는다** — 닫기만 한다.
+      */}
+      {folderPickTarget !== null && (
+        <ShareDocFolderPickerDialog
+          relativePath={folderPickTarget.originalFileName}
+          onCancel={() => setFolderPickTarget(null)}
+          onSave={(category, fileName) => {
+            const item = folderPickTarget;
+            setFolderPickTarget(null);
+            void saveToPickedFolder(item, category, fileName);
+          }}
         />
       )}
     </div>

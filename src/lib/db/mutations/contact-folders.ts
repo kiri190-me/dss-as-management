@@ -80,7 +80,12 @@ export async function recordContactFolderCreated(input: {
  *  · `target_record_id` — 🔴 **수리 건 id**(폴더 기록과 같다. 폴더에는 id 가 없고,
  *    이 기록을 찾는 사람은 늘 수리 건에서 출발한다).
  *  · `new_value` — 첨부 id · 공유폴더에 **실제로 쓴 파일 이름** · 바이트 수, 그리고
- *    줄여서 꽂았으면 그 이름표. 🔴 루트 · 절대 경로 · 폴더 이름은 적지 않는다.
+ *    줄여서 꽂았으면 그 이름표. 🔴 루트 · 절대 경로 · **연락서 폴더 이름**은 적지 않는다
+ *    (그 이름에는 고객사명 · 모델 · S/N 이 들어 있다).
+ *  · 🔴 2026-12-10 — `savedFolderName` 한 칸이 늘었다. **연락서 폴더 안의 하위 폴더**
+ *    이름이고(`DATA` · `공통` · `견적서` …) 고객 정보가 섞이지 않는다. 꽂을 자리가
+ *    하나(`DATA`)였을 때는 적을 것이 없었지만, [연락서에 저장]이 생기면서 **열둘로
+ *    갈렸다** — 어디에 꽂혔는지를 안 적으면 「이 파일이 왜 거기 있나」에 답할 수 없다.
  *  · `previous_value` — 없다(없던 파일이 생긴 것이다).
  *
  * 🔴 **이번에 새로 꽂았을 때만 부른다.** 같은 내용이 이미 있어 쓰지 않은 경우
@@ -98,6 +103,16 @@ export async function recordContactFolderFileSaved(input: {
   fileSize: number;
   /** 줄여서 꽂았으면 그 이름표(`50pct` · `500KB`). 원본 그대로면 없다. */
   shrunkLabel?: string;
+  /**
+   * 🔴 연락서 폴더 **안의** 어느 하위 폴더에 섰는가(`DATA` · `공통` · `견적서` …).
+   * 디스크에 **실제로 선** 이름이다 — 같은 이름의 파일이 그 자리를 막아 한 겹 위로 비켜
+   * 갔으면 `null` 이 온다.
+   *
+   * 🔴 **사람이 폴더를 고른 길에서만 준다**(2026-12-10 [연락서에 저장]). 2026-10-05 의
+   * [DATA에 저장]과 접수 자동 복사는 꽂을 자리가 `DATA` 하나로 정해져 있어 적을 것이
+   * 없고, 그 길들의 기록 모양이 **한 글자도 달라지지 않아야** 한다.
+   */
+  savedFolderName?: string | null;
 }): Promise<void> {
   await db.transaction(async (tx) => {
     await insertAuditLog(tx, {
@@ -112,6 +127,9 @@ export async function recordContactFolderFileSaved(input: {
         fileName: input.fileName,
         fileSize: input.fileSize,
         ...(input.shrunkLabel === undefined ? {} : { shrunkLabel: input.shrunkLabel }),
+        // 🔴 칸을 안 준 길에는 **칸 자체가 붙지 않는다**(위 머리말). `null` 은 「막혀서
+        //    한 겹 위로 비켜 갔다」는 뜻이라 undefined 와 섞으면 안 된다.
+        ...(input.savedFolderName === undefined ? {} : { savedFolderName: input.savedFolderName }),
       },
     });
   });

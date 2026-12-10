@@ -274,14 +274,43 @@ describe("🔴 올린 것이 공유폴더에 **바로 가지 않는다**는 사�
   test("🔴 올리기 칸 안에 그 한 줄이 선다 — 공유폴더 기능이 켜진 환경에서만", () => {
     assert.ok(form.includes("{contactFolderEnabled && ("), "🔴 안내 줄이 설정과 안 묶였다");
     assert.ok(form.includes("<strong>시스템에만</strong> 저장됩니다"), "올린 뒤 어디에 있는지 안 적었다");
-    assert.ok(form.includes("<strong>[DATA에 저장]</strong>"), "눌러야 하는 단추를 안 알린다");
+    /*
+      🔴 2026-12-10 — 단추 이름이 [DATA에 저장] → [연락서에 저장]으로 바뀌면서 이 줄을
+      **더 단단하게** 뒤집었다. 예전에는 글자를 여기 적어 두고 「목록에도 그 글자가 있나」를
+      따로 쟀는데, 그렇게 재면 **목록의 주석 한 줄**만으로 통과한다(실제로 그랬다 —
+      이름을 바꾸고도 「DATA에 저장」이 주석에 남아 초록이었다).
+      이제 둘이 **같은 상수 하나**를 쓰고, 아래 시험이 그 사실을 **값과 함께** 잰다.
+    */
+    assert.ok(
+      form.includes("<strong>[{CONTACT_FOLDER_SAVE_BUTTON_TEXT}]</strong>"),
+      "🔴 안내가 단추 글자를 **베껴 적고 있다** — 이름을 바꾸는 날 한쪽만 고쳐진다"
+    );
   });
 
-  test("🔴 가리키는 단추가 **실제로 서 있는 것**이다 — 없는 이름을 적어 두지 않는다", () => {
-    // 🔴 「아직 없는 단추」를 안내하면 사람이 그것을 찾는다. [DATA에 저장]은 저장된 파일
-    //    목록의 각 줄에 지금 서 있고, 같은 설정(contactFolderEnabled)으로 그려진다.
+  test("🔴 가리키는 단추가 **실제로 서 있는 것**이다 — 같은 상수를 둘이 함께 쓴다", () => {
+    /*
+      🔴 「아직 없는 단추」를 안내하면 사람이 그것을 찾는다. 안내가 가리키는 단추는
+      저장된 파일 목록의 각 줄에 지금 서 있고, 같은 설정(contactFolderEnabled)으로
+      그려진다. 🔴 **글자를 원본에서 세지 않는다** — 주석에 적힌 낱말로 통과하기 때문이다.
+      그려 본 결과(markup)와 상수 값으로 잰다.
+    */
     const list = read("StoredAttachmentList.tsx");
-    assert.ok(list.includes("DATA에 저장"), "🔴 안내가 가리키는 단추가 목록에 없다");
+    // 🔵 표본: 목록을 제대로 읽고 있는가.
+    assert.ok(list.includes("파일명·설명 검색"), "목록을 잘못 읽었다");
+    // ① 안내가 **그 상수를 들여온다**(글자를 베끼지 않는다).
+    assert.ok(
+      /import StoredAttachmentList, \{[^}]*CONTACT_FOLDER_SAVE_BUTTON_TEXT[^}]*\}/.test(screen),
+      "🔴 안내가 단추 글자를 들여오지 않는다"
+    );
+    // ② 그 상수가 **실제로 단추에 적힌다** — 세 목록(표 · 카드 · 격자)이 같은 조각을 쓴다.
+    assert.ok(
+      list.includes("{CONTACT_FOLDER_SAVE_BUTTON_TEXT}\n    </button>"),
+      "🔴 줄마다 서는 단추가 그 글자를 안 쓴다"
+    );
+    assert.ok(
+      list.includes(": CONTACT_FOLDER_SAVE_BUTTON_TEXT}"),
+      "🔴 묶음 조작의 단추가 그 글자를 안 쓴다"
+    );
     assert.ok(
       screenCode.includes("contactFolderEnabled={contactFolderEnabled}"),
       "목록이 같은 설정을 안 받는다 — 안내와 단추가 서로 다른 때에 뜬다"
