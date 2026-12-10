@@ -62,8 +62,12 @@ describe("① 통로 주소 — 가리킨 자리는 `?path=` 로 가고 싸인�
   });
 
   test("🔴 고른 폴더는 `&category=` 로 간다 — 경로 칸을 건드리지 않는다", () => {
-    const url = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "QUOTE");
-    assert.ok(url.endsWith("&category=QUOTE"), url);
+    // 🔴 여기 적혀 있던 `"QUOTE"` 는 2026-12-10 에 고를 거리에서 나갔다(수리 건에서 거둔
+    //    다섯 중 하나 — domain/contact-folder-save-targets.ts). 이제 **타입이 받지
+    //    않으므로** 남아 있는 분류로 바꿔 적는다. 재는 것(고른 값이 `&category=` 로
+    //    실리는가)은 한 글자도 달라지지 않았다.
+    const url = shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "INSPECTION_REPORT");
+    assert.ok(url.endsWith("&category=INSPECTION_REPORT"), url);
     // 앞의 `?path=` 는 한 글자도 달라지지 않는다.
     assert.ok(url.startsWith(shareDocContactFolderSaveUrl(CASE_ID, SOURCE)), url);
     assert.equal(decodeURIComponent(url.split("?path=")[1].split("&category=")[0]), SOURCE);
@@ -78,8 +82,8 @@ describe("① 통로 주소 — 가리킨 자리는 `?path=` 로 가고 싸인�
         JSON.stringify(empty)
       );
       assert.equal(
-        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "QUOTE", empty),
-        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "QUOTE"),
+        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "INSPECTION_REPORT", empty),
+        shareDocContactFolderSaveUrl(CASE_ID, SOURCE, "INSPECTION_REPORT"),
         JSON.stringify(empty)
       );
     }

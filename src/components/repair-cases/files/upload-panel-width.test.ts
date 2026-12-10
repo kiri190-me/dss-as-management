@@ -157,17 +157,31 @@ describe("🔵 왜 넘쳤나 — 드롭다운에 실리는 이름을 값으로 �
   );
 
   test("이름은 공용 목록에서 온다 — 이 칸의 폭을 정하는 것이 그 목록이다", () => {
-    assert.ok(names.length >= 15, `수리 건이 쓰는 분류가 ${names.length}개뿐이다 — 목록을 잘못 집었다`);
+    // 🔴 2026-12-10 에 **열아홉에서 열넷**이 됐다 — 수리 건에서 다섯을 거뒀다
+    //    (domain/attachment-category.ts 의 REPAIR_CASE_RETIRED_CATEGORIES). 바닥값을
+    //    같이 내린 것은 목록이 실제로 줄어서이지, 「목록을 잘못 집었다」를 덜 잡으려는
+    //    것이 아니다 — 견적서 주인 목록(둘)이나 빈 목록은 여전히 여기서 걸린다.
+    assert.ok(names.length >= 14, `수리 건이 쓰는 분류가 ${names.length}개뿐이다 — 목록을 잘못 집었다`);
     assert.ok(zone.includes("REPAIR_CASE_UPLOAD_CATEGORIES.map("), "드롭다운이 공용 목록을 돌지 않는다");
     assert.ok(zone.includes("attachmentCategoryLabels[code]"), "이름을 다른 데서 가져온다");
   });
 
-  test("가장 긴 이름이 열 글자가 넘는다 — 폰 한 줄에서 이 칸이 넓어지는 까닭", () => {
+  test("🔴 가장 긴 이름이 **열 글자에서 여섯 글자로 줄었다**(2026-12-10) — 그래도 폭 고침은 그대로 둔다", () => {
+    // 🔴 **이 자리의 사실이 뒤집혔다.** 2026-11-18 에는 「가장 긴 이름이 열 글자가
+    // 넘는다」였고, 그 열 글자가 바로 「오실로스코프 데이터」였다. 2026-12-10 에 그
+    // 분류를 수리 건에서 거두면서 가장 긴 이름이 **여섯 글자**가 됐다 — 앞의 시험이
+    // 「짧아졌다면 이 시험의 까닭을 다시 적어라」라고 남겨 둔 그 날이 온 것이다.
+    //
+    // 🔴 **그렇다고 폭 고침(min-w-0 · max-w-full)을 걷지 않는다.** 넘친 까닭은 두
+    // 겹이었고(파일 머리말), 남은 한 겹인 `<input type="file">` 의 「파일 선택 선택된
+    // 파일 없음」은 브라우저가 제 손으로 그리는 글자라 이 목록과 아무 상관이 없다.
+    // 위 ①·② 가 그 클래스들이 그대로 있는지를 계속 잰다.
     const longest = names.reduce((left, right) => (right.length > left.length ? right : left));
-    assert.ok(
-      longest.length >= 10,
-      `가장 긴 분류 이름이 「${longest}」(${longest.length}자)다 — 짧아졌다면 이 시험의 까닭을 다시 적어라`
-    );
+    assert.equal(longest.length, 6, `가장 긴 분류 이름이 「${longest}」(${longest.length}자)다`);
+    // 🔴 줄어든 까닭을 **값으로** 못 박는다 — 열 글자짜리가 목록에서 나갔기 때문이다.
+    assert.equal(names.includes("오실로스코프 데이터"), false, "거둔 분류가 드롭다운으로 돌아왔다");
+    // 🔵 반대쪽 — 목록이 통째로 비어서 통과하는 일이 없게 남아 있는 이름 하나를 짚는다.
+    assert.ok(names.includes("검사 보고서"), `드롭다운에 실리는 이름: ${names.join(" · ")}`);
   });
 });
 

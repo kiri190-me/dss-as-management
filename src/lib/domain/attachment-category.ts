@@ -328,6 +328,52 @@ export function isRepairCaseOnlyCategory(category: AttachmentCategory): category
   return (REPAIR_CASE_ONLY_CATEGORIES as readonly AttachmentCategory[]).includes(category);
 }
 
+/**
+ * 수리 건 파일 탭에서 **거둔** 분류 (2026-12-10 개선요청) — 견적서 · 오실로스코프
+ * 데이터 · 로그 파일 · 펌웨어 · 회로도 다섯이다. 현장에서 수리 건에 이 다섯으로
+ * 올리는 일이 없어 고르는 칸만 길어지고 있었다.
+ *
+ * ── 🔴 왜 **넷째** 자리를 만들었나 ────────────────────────────────────────
+ * 위의 세 자리는 모두 **반대 방향**이다 — 주인이 아예 없거나(OWNERLESS), 한 주인에만
+ * 붙거나(PRODUCT_MODEL_ONLY · REPAIR_CASE_ONLY). 「수리 건에서만 빼고 나머지 주인은
+ * 그대로」를 적을 자리가 없었다.
+ *
+ * 다섯을 PRODUCT_MODEL_ONLY_CATEGORIES 에 더하면 **동작은 똑같다**(수리 건에서 빠지고
+ * 제품 모델에만 남는다). 그래도 그러지 않은 까닭은 뜻이다 — 그 목록은 「모델마다 한 벌
+ * 두는 **기본 자료**」라고 머리말에 적혀 있고, 시험이 그 뜻을 「파라미터 · 통전검사
+ * 둘뿐」으로 못박아 두었다(🔴 되돌리지 말 것이 거기 적혀 있다). 회로도는 기본 자료가
+ * 맞지만 견적서 · 로그 파일은 아니다. 뜻이 다른 것을 한 목록에 섞으면, 다음 사람이 그
+ * 머리말을 믿고 엉뚱한 줄을 되돌린다.
+ *
+ * ── 뜻은 하나뿐이다 — 「수리 건에서 **새로 고를 수 없다**」 ───────────────
+ * 값은 ATTACHMENT_CATEGORY_CODES 에도 DB enum 에도 그대로 있고, 이미 그 분류로 올라간
+ * 파일도 그대로다 — 목록 · 거르기 · 내려받기는 한 글자도 안 바뀐다. 스크린샷을 거둘 때
+ * 쓴 방법과 같다(위 OWNERLESS_ATTACHMENT_CATEGORIES). 막는 것은 **새로 들어오는 길**
+ * 하나이고, 화면의 선택지 · 올리기 통로의 거절 · createAttachmentRecord 의 마지막
+ * 방어선이 모두 아래 isAttachmentCategoryAllowedForOwner 를 본다.
+ *
+ * 🔴 **제품 모델 · 종류 서류함에서는 그대로 쓴다.** 2026-12-10 에 세어 보니 회로도만
+ * 해도 제품 모델 쪽에 7건(살아 있는 것 4건)이 붙어 있었다 — 거기서까지 빼면 그 자료에
+ * 닿을 길이 없어진다. 그래서 아래 함수는 **주인이 수리 건일 때만** 이 목록을 본다.
+ *
+ * 🔵 **다음에 같은 요청이 오면 이 배열에 한 줄을 더하는 일이다** — 함수는 다시 고치지
+ * 않는다(REPAIR_CASE_ONLY_CATEGORIES 가 통문증 하나에서 셋이 될 때 그랬듯이). 차례는
+ * ATTACHMENT_CATEGORY_CODES 의 차례를 따른다 — 목록이 길어져도 어디쯤인지 눈으로 찾게.
+ */
+export const REPAIR_CASE_RETIRED_CATEGORIES = [
+  "QUOTE",
+  "OSCILLOSCOPE_DATA",
+  "LOG_FILE",
+  "FIRMWARE",
+  "CIRCUIT_DIAGRAM",
+] as const satisfies readonly AttachmentCategory[];
+
+export type RepairCaseRetiredCategory = (typeof REPAIR_CASE_RETIRED_CATEGORIES)[number];
+
+export function isRepairCaseRetiredCategory(category: AttachmentCategory): category is RepairCaseRetiredCategory {
+  return (REPAIR_CASE_RETIRED_CATEGORIES as readonly AttachmentCategory[]).includes(category);
+}
+
 /** 이 분류를 이 주인의 첨부에 쓸 수 있는가. */
 export function isAttachmentCategoryAllowedForOwner(
   category: AttachmentCategory,
@@ -338,6 +384,9 @@ export function isAttachmentCategoryAllowedForOwner(
   if (isProductModelOnlyCategory(category)) return ownerKind === "PRODUCT_MODEL";
   // 접수 건 전용(통문증 · 수리 의뢰서)은 그 반대다 — 제품 모델 파일 화면에는 나오지 않는다.
   if (isRepairCaseOnlyCategory(category)) return ownerKind === "REPAIR_CASE";
+  // 2026-12-10 에 거둔 다섯은 **수리 건에서만** 빠진다 — 제품 모델(과 그것을 그대로 쓰는
+  // 종류 서류함)에서는 그대로 고를 수 있다(위 REPAIR_CASE_RETIRED_CATEGORIES).
+  if (ownerKind === "REPAIR_CASE" && isRepairCaseRetiredCategory(category)) return false;
   // 접수 건 · 제품 모델 — 주인 없는 분류(스크린샷)와 견적서 전용 두 칸만 빠진다.
   return !OWNERLESS_ATTACHMENT_CATEGORIES.includes(category) && !isQuoteAttachmentSlotCategory(category);
 }

@@ -196,6 +196,12 @@ export default function FilesScreen(props: {
  * 🔴 **「점검표」는 여기 있다**(2026-09-30 사용자). 모델 쪽 점검표가 빈 양식이라면
  * 여기 것은 그 건에서 실제로 채워 인쇄한 기록이다. 목록을 손으로 적지 않으므로
  * 이 화면은 고칠 것이 없었다.
+ *
+ * 🔴 **2026-12-10 에 다섯이 여기서 빠졌다** — 견적서 · 오실로스코프 데이터 · 로그 파일 ·
+ * 펌웨어 · 회로도(attachment-category.ts 의 REPAIR_CASE_RETIRED_CATEGORIES). 이때도
+ * 이 화면은 한 줄도 안 고쳤다 — 목록을 손으로 적지 않기 때문이다. 🔵 **이미 그 분류로
+ * 올라간 파일은 아래 목록·거르기에 그대로 보인다**(StoredAttachmentList 는 붙어 있는
+ * 파일에서 분류를 모은다). 빠진 것은 **새로 올릴 때 고르는 칸** 하나다.
  */
 const REPAIR_CASE_UPLOAD_CATEGORIES = attachmentCategoriesForOwner("REPAIR_CASE");
 

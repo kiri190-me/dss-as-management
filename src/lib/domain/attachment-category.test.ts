@@ -10,14 +10,17 @@ import {
   QUOTE_ATTACHMENT_FILES_PER_SLOT,
   QUOTE_ATTACHMENT_SLOT_CATEGORIES,
   REPAIR_CASE_ONLY_CATEGORIES,
+  REPAIR_CASE_RETIRED_CATEGORIES,
   attachmentCategoriesForOwner,
   attachmentCategoryLabels,
   isAttachmentCategory,
   isAttachmentCategoryAllowedForOwner,
+  isAttachmentCategoryAllowedForProductModelKind,
   isMalwareScanStatus,
   isProductModelOnlyCategory,
   isQuoteAttachmentSlotCategory,
   isRepairCaseOnlyCategory,
+  isRepairCaseRetiredCategory,
   liveQuoteAttachmentInSlot,
   malwareScanStatusLabels,
   quoteAttachmentIdsDisplacedBy,
@@ -206,11 +209,21 @@ test("🔴 파라미터 · 통전검사는 제품 모델에만 붙는다 — 수
     assert.equal(repairCaseChoices.includes(code), false, `수리 건 선택지에 ${code} 가 있다`);
     assert.equal(productModelChoices.includes(code), true, `모델 선택지에 ${code} 가 없다`);
   }
-  // 다른 분류는 하나도 안 움직였다 — 모델에만 있는 것이 정확히 이 **둘**뿐이어야 한다.
-  assert.deepEqual(
-    productModelChoices.filter((code) => !repairCaseChoices.includes(code)),
-    ["PARAMETER", "POWER_TEST"]
-  );
+  // 🔴 **2026-12-10 에 이쪽이 둘에서 일곱이 됐다.** 그날 수리 건 파일 탭에서 다섯을
+  // 거두면서(REPAIR_CASE_RETIRED_CATEGORIES — 견적서 · 오실로스코프 데이터 · 로그 파일 ·
+  // 펌웨어 · 회로도) 그 다섯도 「모델에만 있는 것」이 됐다. **뜻은 다르다** — 앞의 다섯은
+  // 수리 건에서 **쓰지 않기로 해 거둔** 것이고, 뒤의 둘은 모델마다 한 벌 두는 **기본
+  // 자료**라 수리 건에 애초에 붙지 않는 것이다. 그래서 목록도 둘로 나뉘어 있고, 이 줄은
+  // 「모델에만 있는 것」의 **합**을 잰다. 차례는 ATTACHMENT_CATEGORY_CODES 의 차례다.
+  assert.deepEqual(productModelChoices.filter((code) => !repairCaseChoices.includes(code)), [
+    "QUOTE",
+    "OSCILLOSCOPE_DATA",
+    "LOG_FILE",
+    "FIRMWARE",
+    "CIRCUIT_DIAGRAM",
+    "PARAMETER",
+    "POWER_TEST",
+  ]);
   // 반대 방향은 2026-10-01 에 비지 않게 됐다 — 수리 건 전용 통문증이 생겼다(아래 시험).
   // 2026-10-19 수리 의뢰서가 둘째로, 2026-11-26 DATA 가 셋째로 들어왔다. 빈 배열로
   // 두면 그 셋이 모델 화면에 새어 나가도 여기서 안 걸린다.
@@ -544,8 +557,8 @@ test("접수 건 · 제품 모델의 선택지는 정해진 것만 빠진 목록
   // 바뀌면 사람이 보는 고르는 차례가 바뀐다.
   //
   // 빼는 것은 주인 없는 스크린샷과 견적서 두 칸 — 그리고 접수 건에서는 모델 전용
-  // 둘이, 제품 모델에서는 수리 건 전용 둘이 더 빠진다(2026-09-30 · 2026-10-01 ·
-  // 2026-10-19).
+  // 둘과 **2026-12-10 에 거둔 다섯**이, 제품 모델에서는 수리 건 전용 셋이 더 빠진다
+  // (2026-09-30 · 2026-10-01 · 2026-10-19 · 2026-11-26 · 2026-12-10).
   const ownerless = ["SCREENSHOT", "SIGNED_QUOTE_PDF", "QUOTE_EXCEL"];
   // 🔴 **둘이다** — 점검표는 수리 건에도 붙으므로 여기 없다(2026-09-30 정정).
   const modelOnly = ["PARAMETER", "POWER_TEST"];
@@ -553,20 +566,103 @@ test("접수 건 · 제품 모델의 선택지는 정해진 것만 빠진 목록
   // 2026-10-19 수리 의뢰서가 둘째로, 2026-11-26 DATA 가 셋째로 들어왔다 — 이제
   // 수리 건 전용이 **셋**이고 모델 전용이 둘이라 **양쪽 수가 같지 않다.**
   const repairCaseOnly = ["PASS_SLIP", "REPAIR_REQUEST", "DATA"];
+  // 🔴 2026-12-10 — 넷째 갈래다. 수리 건에서 **거둔** 다섯이고, 모델 쪽에는 그대로
+  // 남으므로 위 modelOnly 와 **합치지 말 것**(둘은 까닭이 다르다 —
+  // attachment-category.ts 의 REPAIR_CASE_RETIRED_CATEGORIES 머리말).
+  const retiredFromRepairCase = ["QUOTE", "OSCILLOSCOPE_DATA", "LOG_FILE", "FIRMWARE", "CIRCUIT_DIAGRAM"];
 
   const shared = ATTACHMENT_CATEGORY_CODES.filter((code) => !ownerless.includes(code));
   const productModelExpected = shared.filter((code) => !repairCaseOnly.includes(code));
-  const repairCaseExpected = shared.filter((code) => !modelOnly.includes(code));
-  // 주인 없는 셋 + 그 주인에서 빠지는 것 — 모델은 3 + 3, 수리 건은 3 + 2 다.
+  const repairCaseExpected = shared.filter(
+    (code) => !modelOnly.includes(code) && !retiredFromRepairCase.includes(code)
+  );
+  // 주인 없는 셋 + 그 주인에서 빠지는 것 — 모델은 3 + 3, 수리 건은 3 + 2 + 5 다.
   assert.equal(productModelExpected.length, ATTACHMENT_CATEGORY_CODES.length - 6);
-  assert.equal(repairCaseExpected.length, ATTACHMENT_CATEGORY_CODES.length - 5);
+  assert.equal(repairCaseExpected.length, ATTACHMENT_CATEGORY_CODES.length - 10);
   assert.deepEqual(attachmentCategoriesForOwner("REPAIR_CASE"), repairCaseExpected);
   assert.deepEqual(attachmentCategoriesForOwner("PRODUCT_MODEL"), productModelExpected);
-  // 수리 건 파일 탭의 「견적서」(QUOTE) 분류는 그대로 남는다 — 견적서 주인 전용 두 칸과 다른 것이다.
-  assert.ok(attachmentCategoriesForOwner("REPAIR_CASE").includes("QUOTE"));
-  assert.ok(attachmentCategoriesForOwner("PRODUCT_MODEL").includes("QUOTE"));
+  // 🔴 **2026-12-10 에 뒤집힌 두 줄이다.** 여기에는 「수리 건 파일 탭의 「견적서」(QUOTE)
+  // 분류는 그대로 남는다 — 견적서 주인 전용 두 칸과 다른 것이다」가 적혀 있었고, 그날
+  // 사용자가 그 분류를 수리 건에서 거두면서 **사실이 반대가 됐다.** 지우지 않고 같은
+  // 강도로 뒤집어 둔다 — 초록 ✔ 옆의 글은 의심받지 않아서, 옛 설계가 적힌 채로 두면
+  // 다음 사람이 그것을 믿고 되돌린다.
+  //
+  // 🔴 **두 줄이 한 짝이다** — 수리 건에서 빠진 것과 모델에 남은 것을 함께 재지 않으면
+  // 둘 다에서 사라져도 이 시험이 통과한다(모델 쪽 회로도 자료가 그렇게 끊긴다).
+  assert.equal(
+    attachmentCategoriesForOwner("REPAIR_CASE").includes("QUOTE"),
+    false,
+    "견적서 분류가 수리 건 선택지로 돌아왔다"
+  );
+  assert.ok(attachmentCategoriesForOwner("PRODUCT_MODEL").includes("QUOTE"), "견적서 분류가 모델에서도 사라졌다");
   // 기타는 여전히 맨 끝이다.
   assert.equal(attachmentCategoriesForOwner("REPAIR_CASE").at(-1), "OTHER");
+});
+
+// ─────────────────────── 수리 건에서 거둔 다섯 (2026-12-10 개선요청)
+
+test("🔴 거둔 다섯은 **수리 건에서만** 빠진다 — 제품 모델 · 종류 서류함에는 그대로 있다", () => {
+  // 2026-12-10 사용자: 수리 건 상세 [파일관리]의 분류에서 견적서 · 오실로스코프 데이터 ·
+  // 로그 파일 · 펌웨어 · 회로도 다섯을 뺀다. **목록에서만** 뺀 것이라 값도 DB enum 도
+  // 이미 그 분류로 올라간 파일도 그대로다 — 스크린샷을 거둘 때 쓴 방법과 같다.
+  //
+  // 🔵 표본이 비어 공짜로 통과하지 않게 **무엇을 재는지부터** 못 박는다 — 다섯이고,
+  //    차례는 전체 분류 목록의 차례다(목록이 비면 아래 되풀이가 한 번도 안 돈다).
+  assert.deepEqual([...REPAIR_CASE_RETIRED_CATEGORIES], [
+    "QUOTE",
+    "OSCILLOSCOPE_DATA",
+    "LOG_FILE",
+    "FIRMWARE",
+    "CIRCUIT_DIAGRAM",
+  ]);
+  assert.equal(REPAIR_CASE_RETIRED_CATEGORIES.length, 5);
+
+  for (const code of REPAIR_CASE_RETIRED_CATEGORIES) {
+    assert.equal(isRepairCaseRetiredCategory(code), true, code);
+    // 🔴 **한 줄에서 양쪽을 잰다** — 수리 건에서 빠지고 제품 모델에는 남는다. 한쪽만
+    //    재면 둘 다에서 빠져도 통과하고, 그러면 모델에 붙어 있는 회로도 자료(2026-12-10
+    //    조사: 7건 · 살아 있는 것 4건)에 닿을 길이 없어진다.
+    assert.equal(isAttachmentCategoryAllowedForOwner(code, "REPAIR_CASE"), false, `${code} 가 수리 건에 남아 있다`);
+    assert.equal(isAttachmentCategoryAllowedForOwner(code, "PRODUCT_MODEL"), true, `${code} 가 모델에서도 빠졌다`);
+    // 종류 서류함은 모델 쪽 집합을 그대로 돌려 쓴다 — 거기서도 그대로 선다.
+    assert.equal(isAttachmentCategoryAllowedForProductModelKind(code), true, `${code} 가 종류 서류함에서 빠졌다`);
+    // 견적서 주인에는 원래 안 붙는다 — 거기 붙는 것은 결재 PDF · 수기 엑셀 두 칸뿐이다.
+    assert.equal(isAttachmentCategoryAllowedForOwner(code, "QUOTE"), false, code);
+
+    // 🔴 **값은 지우지 않았다.** 마이그레이션 없이 목록에서만 빼는 것이 이 조각의
+    //    전제였고, 값이 사라지면 이미 그 분류로 저장된 행의 분류가 읽히지 않는다.
+    assert.ok((ATTACHMENT_CATEGORY_CODES as readonly string[]).includes(code), `${code} 가 분류 목록에서 지워졌다`);
+    assert.ok(attachmentCategoryEnum.enumValues.includes(code), `${code} 가 DB enum 에서 지워졌다`);
+  }
+
+  // 화면이 그대로 map 하는 목록에서도 갈린다 — 한쪽에만 있으면 화면과 서버가 갈라진다.
+  const repairCaseChoices = attachmentCategoriesForOwner("REPAIR_CASE");
+  const productModelChoices = attachmentCategoriesForOwner("PRODUCT_MODEL");
+  for (const code of REPAIR_CASE_RETIRED_CATEGORIES) {
+    assert.equal(repairCaseChoices.includes(code), false, `수리 건 선택지에 ${code} 가 있다`);
+    assert.ok(productModelChoices.includes(code), `모델 선택지에서 ${code} 가 사라졌다`);
+  }
+  // 이름표는 한 글자도 안 건드렸다 — 이미 올라간 파일이 목록에서 그 이름으로 보인다.
+  assert.equal(attachmentCategoryLabels.QUOTE, "견적서");
+  assert.equal(attachmentCategoryLabels.CIRCUIT_DIAGRAM, "회로도");
+
+  // 🔴 **덩달아 따라 나간 이웃이 없다** — 수리 건에서만 빠진 것이 정확히 이 다섯이다.
+  //    (모델 전용 둘은 애초에 수리 건에 없던 것이라 따로 센다.)
+  const missingFromRepairCase = productModelChoices.filter((code) => !repairCaseChoices.includes(code));
+  assert.deepEqual(missingFromRepairCase, [...REPAIR_CASE_RETIRED_CATEGORIES, ...PRODUCT_MODEL_ONLY_CATEGORIES]);
+
+  // 🔴 네 목록은 서로 겹치지 않는다 — 겹치면 어느 뜻으로 읽어야 할지 알 수 없고,
+  //    「모델 전용」 쪽으로 새면 2026-09-30 의 결정이 조용히 뒤집힌다.
+  for (const code of REPAIR_CASE_RETIRED_CATEGORIES) {
+    assert.equal(isProductModelOnlyCategory(code), false, `${code} 가 모델 전용 목록으로 새어 들어갔다`);
+    assert.equal(isRepairCaseOnlyCategory(code), false, code);
+    assert.equal(isQuoteAttachmentSlotCategory(code), false, code);
+  }
+  // 거두지 않은 서류는 그대로 선다 — 다섯만 빠졌다는 반대쪽 증거다.
+  for (const code of ["INSPECTION_REPORT", "REPAIR_REPORT", "KYOSAN_DOCUMENT", "CHECKLIST"] as const) {
+    assert.equal(isRepairCaseRetiredCategory(code), false, code);
+    assert.ok(repairCaseChoices.includes(code), `수리 건 선택지에서 ${code} 가 사라졌다`);
+  }
 });
 
 // ─────────────────────────────────── 견적서 주인 (2026-09-15)

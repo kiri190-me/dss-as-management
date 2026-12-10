@@ -337,7 +337,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return fail(400, "INVALID_CATEGORY", "첨부 분류가 올바르지 않습니다.");
   }
   // 「스크린샷」은 어느 주인에게도 붙지 않는다(attachment-category.ts). 제품 모델 통로와
-  // 같은 자리 · 같은 응답이다.
+  // 같은 자리 · 같은 응답이다. 2026-12-10 부터는 **거둔 다섯**(견적서 · 오실로스코프
+  // 데이터 · 로그 파일 · 펌웨어 · 회로도)도 여기서 걸린다 — 화면에서 내린 것만으로는
+  // 모자라고(주소는 아무 웹페이지나 만든다), 그 다섯은 제품 모델 통로에서는 그대로
+  // 지나간다(REPAIR_CASE_RETIRED_CATEGORIES).
   if (!isAttachmentCategoryAllowedForOwner(category, "REPAIR_CASE")) {
     return fail(
       400,

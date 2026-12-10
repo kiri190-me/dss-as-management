@@ -32,8 +32,9 @@ import ShareDocFolderPickerDialog, {
  * 고른 뒤 [저장]을 눌러야 요청이 나간다. 못 박는 것:
  *
  *  · 🔴 **그리자마자 떠 있지 않다** — 단추를 눌러야 뜬다(그려진 결과로 잰다)
- *  · 🔴 열넷이 서고 **기본 선택이 `공통`** 이다(라디오가 하나만 켜져 있다 — 2026-11-18
- *    에는 열셋이었고 2026-11-26 에 `DATA` 가 들어와 하나 늘었다)
+ *  · 🔴 열둘이 서고 **기본 선택이 `공통`** 이다(라디오가 하나만 켜져 있다 — 2026-11-18
+ *    에는 열셋이었고 2026-11-26 에 `DATA` 가 들어와 열넷이 됐다가, 2026-12-10 에
+ *    견적서 · 회로도가 나가 **열둘**이 됐다)
  *  · 🔴 보일 글자는 **이름표 표**에서 온다 — 사진 분류 다섯은 한 칸도 없다
  *  · 🔴 창은 **제 손으로 아무것도 보내지 않는다**(fetch 도 통로 주소도 없다)
  *  · 🔴 [취소]는 **닫기만** 한다 — 요청이 한 번도 나가지 않는다
@@ -107,17 +108,18 @@ describe("① 🔴 창은 **눌러야** 뜬다 — 그리자마자 떠 있지 �
   });
 });
 
-describe("② 🔴 열넷이 서고 **기본 선택은 `공통`**", () => {
-  test("라디오가 열넷이고 켜져 있는 것은 하나 — 그 하나가 `공통` 이다", () => {
+describe("② 🔴 열둘이 서고 **기본 선택은 `공통`**", () => {
+  test("라디오가 열둘이고 켜져 있는 것은 하나 — 그 하나가 `공통` 이다", () => {
     // 🔴 2026-11-18 에는 열셋(공통 + 서류 열둘)이었다. 2026-11-26 에 분류 `DATA` 가
-    //    고를 거리 열셋째로 들어와 **열넷**이 됐다(domain/contact-folder-save-targets.ts).
+    //    들어와 열넷이 됐고, 2026-12-10 에 견적서 · 회로도가 나가 **열둘**이 됐다
+    //    (domain/contact-folder-save-targets.ts — 수리 건에서 거둔 다섯 중 둘이다).
     const html = dialogMarkup();
-    assert.equal(html.match(/type="radio"/g)?.length, 14, html);
+    assert.equal(html.match(/type="radio"/g)?.length, 12, html);
 
     // 🔴 켜진 칸을 **칸마다 쪼개어** 찾는다 — 속성 차례(checked 가 value 앞이다)에 기대면
     //    React 가 차례를 바꾸는 날 조용히 틀린다.
     const blocks = html.split('data-share-doc-folder-option="').slice(1);
-    assert.equal(blocks.length, 14, html);
+    assert.equal(blocks.length, 12, html);
     const checked = blocks
       .filter((block) => block.slice(0, block.indexOf("</label>")).includes('checked=""'))
       .map((block) => block.slice(0, block.indexOf('"')));
@@ -127,15 +129,15 @@ describe("② 🔴 열넷이 서고 **기본 선택은 `공통`**", () => {
     assert.equal(blocks[0].slice(0, blocks[0].indexOf('"')), CONTACT_FOLDER_SAVE_TARGET_COMMON_VALUE, "맨 위가 아니다");
   });
 
-  test("🔴 고를 거리의 글자가 **이름표 표 그대로**다 — 열셋이 다 있다", () => {
+  test("🔴 고를 거리의 글자가 **이름표 표 그대로**다 — 열하나가 다 있다", () => {
     const html = dialogMarkup();
-    assert.equal(CONTACT_FOLDER_SAVE_TARGET_CATEGORIES.length, 13);
+    assert.equal(CONTACT_FOLDER_SAVE_TARGET_CATEGORIES.length, 11);
     for (const category of CONTACT_FOLDER_SAVE_TARGET_CATEGORIES) {
       assert.ok(html.includes(`value="${category}"`), `${category} 칸이 없다`);
       assert.ok(html.includes(`>${attachmentCategoryLabels[category]}</span>`), `${category} 의 글자가 다르다`);
     }
     assert.ok(html.includes(">공통</span>"), html);
-    // 🔴 열셋째 `DATA` 는 **영문 그대로** 뜬다(2026-11-26). 위 되풀이가 이름표 표를
+    // 🔴 `DATA` 는 **영문 그대로** 뜬다(2026-11-26). 위 되풀이가 이름표 표를
     //    그대로 쓰므로 표가 통째로 한글로 바뀌어도 거기서는 안 걸린다 — 사람이 볼
     //    글자를 여기 한 줄 박아 둔다. 이 글자가 곧 탐색기의 폴더 이름이다.
     assert.ok(html.includes('value="DATA"'), "DATA 칸이 없다");
@@ -148,6 +150,30 @@ describe("② 🔴 열넷이 서고 **기본 선택은 `공통`**", () => {
       assert.equal(html.includes(`value="${category}"`), false, `${category} 가 들어왔다`);
       assert.equal(html.includes(attachmentCategoryLabels[category]), false, `${attachmentCategoryLabels[category]}`);
     }
+  });
+
+  test("🔴 **견적서 · 회로도도 한 칸도 없다** — 2026-12-10 에 내렸다", () => {
+    // 그날 수리 건 [파일관리]의 분류에서 다섯을 거두면서 이 창에서도 둘이 내려갔다
+    // (domain/attachment-category.ts 의 REPAIR_CASE_RETIRED_CATEGORIES).
+    const html = dialogMarkup();
+    // 🔵 표본이 비어 공짜로 통과하지 않게, 창이 그려졌다는 사실부터 잰다.
+    assert.ok(html.includes("data-share-doc-folder-option="), html);
+    for (const category of ["QUOTE", "CIRCUIT_DIAGRAM"] as const) {
+      assert.equal(html.includes(`value="${category}"`), false, `${category} 가 들어왔다`);
+      // 🔴 글자는 **칸의 글자 그대로**(`>견적서</span>`) 본다 — 그냥 「견적서」로 세면
+      //    옆에 그대로 남아 있는 「결재 견적서 PDF」 · 「수기 견적서 엑셀」에 걸려 이
+      //    시험이 **거짓으로 실패**한다. 그 둘은 견적서 주인에 붙는 다른 칸이고 내리지
+      //    않았다(위 「고를 거리의 글자」 되풀이가 그 둘이 **있다**는 쪽을 잰다).
+      assert.equal(
+        html.includes(`>${attachmentCategoryLabels[category]}</span>`),
+        false,
+        `${attachmentCategoryLabels[category]} 칸이 남아 있다`
+      );
+    }
+    // 🔴 반대쪽 — 이름이 닮은 견적서 두 칸은 **그대로 선다.** 한쪽만 재면 셋이 함께
+    //    사라져도 통과한다.
+    assert.ok(html.includes('value="SIGNED_QUOTE_PDF"'), html);
+    assert.ok(html.includes('value="QUOTE_EXCEL"'), html);
   });
 });
 
