@@ -736,41 +736,70 @@ describe("🔴 하위 폴더 안으로 — 길 표시 · 들어가기 · 돌아 
 
 /**
  * ============================================================================
- * 🔴 (나) 올린 뒤 바로 보인다 (조각 10)
+ * 🔴 (나) **꽂은 뒤** 바로 보인다 — 다시 읽기 (조각 10 · 2026-12-10 에 한쪽이 빠졌다)
  * ============================================================================
- * 올리기가 끝나면 이 구역을 **다시 읽는다**. 🔴 DB 첨부 목록을 갱신하는 방식(router.refresh)은
- * 한 글자도 바뀌지 않았고, 다시 읽기는 이 구역 안에서 끝난다 — 실패해도 올리기 결과 알림을
- * 건드릴 수 없다(건드릴 길이 없다).
+ * 공유폴더에 무언가를 꽂으면 이 구역을 **다시 읽는다**. 🔴 DB 첨부 목록을 갱신하는
+ * 방식(router.refresh)은 한 글자도 바뀌지 않았고, 다시 읽기는 이 구역 안에서 끝난다 —
+ * 실패해도 바깥의 결과 알림을 건드릴 수 없다(건드릴 길이 없다).
+ *
+ * ── 🔴 **2026-12-10 — 「올린 뒤」가 빠졌다** ────────────────────────────
+ * 조각 10 이 이 신호를 만든 까닭은 **올린 파일이 그 건의 연락서 폴더에도 한 벌 들어가서**
+ * 였다(조각 6 의 자동 사본). 쓰는 분이 그 자동 사본을 거뒀다 — 「[파일 올리기]로 올린
+ * 파일들이 바로 공유폴더에 저장되지 않도록 해줘.」 🔴 **그래서 올린 뒤에 다시 읽으면
+ * 달라질 것이 한 글자도 없다.** 느린 사내 공유폴더를 공짜로 한 번 더 긁고, 코드가
+ * 「방금 뭔가 들어갔다」고 말하게 된다.
+ *
+ * 🔴 **신호 자체는 그대로 산다** — 지금 올리는 자리는 **사람이 꽂은 셋**이다:
+ * [DATA에 저장](StoredAttachmentList) · 종류 쪽 [연락서 폴더에 저장] · 제품 모델 쪽
+ * [연락서 폴더에 저장]. 아래 첫 시험이 그 셋을 **세어서** 못 박는다 — 「없다」만 재면
+ * 신호가 통째로 죽은 날에도 초록이다.
  * ============================================================================
  */
-describe("🔴 올린 뒤 바로 보인다 — 다시 읽기", () => {
+describe("🔴 꽂은 뒤 바로 보인다 — 다시 읽기 (올리기는 2026-12-10 에 빠졌다)", () => {
   const uploadBody = filesScreen.slice(
     filesScreen.indexOf("async function handleUpload"),
     filesScreen.indexOf("  return (", filesScreen.indexOf("async function handleUpload"))
   );
 
-  test("올리기가 끝나면 DB 목록을 다시 받는 **그 자리에서** 공유폴더도 다시 읽는다", () => {
+  test("🔴 올린 뒤에는 다시 읽지 않는다 — 🔵 **DB 목록은 그대로 다시 받는다**", () => {
     assert.ok(uploadBody.length > 0, "handleUpload 를 찾지 못했다");
+    // 🔵 반대쪽 먼저 — 올린 뒤 DB 목록을 다시 받는 자리는 **그대로 있어야** 한다.
     const uploadedAt = uploadBody.indexOf("if (uploaded > 0) {");
     const refreshAt = uploadBody.indexOf("router.refresh();", uploadedAt);
-    const reloadAt = uploadBody.indexOf("setContactFolderReloadToken(");
     assert.ok(uploadedAt >= 0 && refreshAt >= 0, "올린 뒤 목록을 다시 받는 자리가 사라졌다");
-    assert.ok(reloadAt > refreshAt, "공유폴더 구역에 다시 읽으라고 알리지 않는다");
-    // 🔴 DB 목록 갱신 방식은 그대로다 — 화면에서 지어내지 않고 서버에서 다시 받는다.
     assert.ok(filesScreen.includes("const router = useRouter();"));
-    assert.equal(uploadBody.match(/setContactFolderReloadToken\(/g)?.length, 1, "여러 번 알린다");
-    assert.ok(filesScreen.includes("setContactFolderReloadToken((token) => token + 1);"));
+
+    // 🔴 그런데 공유폴더 구역에는 아무 말도 하지 않는다.
+    assert.equal(
+      uploadBody.includes("setContactFolderReloadToken("),
+      false,
+      "🔴 올린 뒤 공유폴더를 다시 읽는다 — 자동 사본이 없어져 달라질 것이 없다"
+    );
   });
 
-  test("🔴 올리기 결과 알림을 건드리지 않는다 — 알린 뒤에는 아무 말도 지우지 않는다", () => {
-    const reloadAt = uploadBody.indexOf("setContactFolderReloadToken(");
-    assert.ok(uploadBody.indexOf("showSavePopup({") < reloadAt, "알림보다 먼저 다시 읽으라고 한다");
-    // 알린 **뒤**(올리기 묶음이 끝날 때까지)에는 알림을 건드리는 곳이 없다. 그 뒤의
-    // `catch` 는 올리기 자체가 깨졌을 때의 길이고, 다시 읽기는 저 구역 안에서 끝난다.
-    const afterReload = uploadBody.slice(reloadAt, uploadBody.indexOf("} catch {", reloadAt));
-    assert.ok(afterReload.length > 0, "올리기 묶음의 끝을 찾지 못했다");
-    assert.equal(afterReload.includes("setStatusMessage("), false, "다시 읽으라고 한 뒤에 알림을 건드린다");
-    assert.equal(afterReload.includes("showSavePopup("), false, "다시 읽으라고 한 뒤에 팝업을 또 띄운다");
+  test("🔴 신호를 올리는 자리는 **사람이 꽂은 셋**이다 — 통째로 죽지 않았다", () => {
+    assert.ok(
+      filesScreen.includes("const [contactFolderReloadToken, setContactFolderReloadToken] = useState(0);"),
+      "신호 자체가 사라졌다"
+    );
+    // 🔴 세어서 못 박는다 — 선언 한 번 + 올리는 자리 셋.
+    assert.equal(
+      filesScreen.match(/setContactFolderReloadToken\(\(token\) => token \+ 1\)/g)?.length,
+      3,
+      "🔴 꽂은 뒤 다시 읽는 자리가 셋이 아니다 — [DATA에 저장] · 종류 · 제품 모델"
+    );
+    assert.equal(
+      filesScreen.match(/onSavedToContactFolder=\{\(\) => setContactFolderReloadToken/g)?.length,
+      3,
+      "꽂은 뒤 알려 주는 길이 셋이 아니다"
+    );
+    assert.ok(
+      filesScreen.includes("<ContactFolderSection repairCaseId={resolved.id} reloadToken={contactFolderReloadToken} />"),
+      "구역이 그 신호를 안 받는다"
+    );
+  });
+
+  test("🔴 다시 읽기가 바깥 알림을 건드리지 않는다 — 돌려주는 길이 없다", () => {
     // 🔴 구역이 올리기 화면 쪽으로 무언가를 돌려주는 길이 없다 — 받는 것은 값 둘뿐이다.
     assert.ok(
       sectionSource.includes("export default function ContactFolderSection({\n  repairCaseId,\n  reloadToken = 0,\n}: {"),

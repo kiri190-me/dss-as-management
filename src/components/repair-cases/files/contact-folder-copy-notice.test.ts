@@ -39,6 +39,17 @@ import {
 
 const filesScreen = readFileSync(new URL("./FilesScreen.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
+/**
+ * 주석을 뺀 코드 — 🔴 **2026-12-10 뒤로는 꼭 필요하다.** 그날 걷어낸 것들의 이름
+ * (`contactFolderCopy` · `copyNotice` · `contactFolderCopies`)이 **왜 걷어냈는지를 적은
+ * 주석에 그대로 인용돼 있어서**, 날것으로 세면 「아직 쓴다」로 읽힌다.
+ */
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+const filesScreenCode = withoutComments(filesScreen);
+
 const copied = (fileName: string): ContactFolderCopyNote => ({ status: "copied", fileName });
 
 describe("공유폴더 사본 — 올린 결과를 사실대로 말한다", () => {
@@ -272,55 +283,81 @@ describe("[DATA에 저장] — 말이 갈린다 (조각 12)", () => {
   });
 });
 
-describe("파일 관리 화면 — 공유폴더 줄을 어디에 내는가", () => {
-  test("🔴 저장 팝업이 아니라 화면에 남는 알림 칸으로 간다 — 팝업은 0.5 초 뒤 닫힌다", () => {
-    const upload = filesScreen.slice(filesScreen.indexOf("async function handleUpload("));
-    const notice = upload.indexOf("contactFolderCopyNotice(contactFolderCopies)");
-    const popup = upload.indexOf("showSavePopup({ message");
-    assert.ok(notice >= 0, "공유폴더 줄을 만들지 않는다");
-    assert.ok(popup >= 0, "저장 팝업이 사라졌다");
-    // 팝업에 넘기는 문장에는 공유폴더 줄이 섞이지 않는다.
-    assert.ok(upload.includes("showSavePopup({ message, redirectTo: null });"), "팝업에 실었다");
-    /*
-      🔴 2026-11-18 에 **같은 자리에 줄이 하나 더** 붙었다(아이폰 사진을 jpg 로 바꾸면
-      이름이 달라져, 그 사실을 알린다 — heic-upload.ts). 그래서 화면은 알림 칸에 보낼
-      줄들을 한 번 모은 뒤(extraNotices) 한 번에 보낸다.
-
-      🔴 **이 시험이 지키는 뜻은 그대로다** — 공유폴더 줄은 저장 팝업이 아니라 화면에
-      남는 알림 칸으로 간다. 모으는 자리에 `copyNotice` 의 글자가 들어가는지, 그 줄의
-      색(tone)을 여전히 공유폴더 결과가 정하는지를 그대로 본다. 단언을 약하게 하지
-      않으려고 **팝업 쪽에 그 글자가 안 실리는지**를 한 줄 더 넣었다.
-    */
+/**
+ * ============================================================================
+ * 🔴 **2026-12-10 — 올리기 길이 이 모듈을 더 이상 안 쓴다** (뒤집힌 절)
+ * ============================================================================
+ * 이 자리에는 「올린 결과의 공유폴더 줄을 저장 팝업이 아니라 화면 알림 칸으로 보낸다」와
+ * 「사본이 실패해도 올리기는 성공으로 센다」 두 시험이 있었다. 🔴 **잴 것이 사라졌다** —
+ * 쓰는 분이 올리기의 공유폴더 **자동 사본**을 거뒀고(「[파일 올리기]로 올린 파일들이
+ * 바로 공유폴더에 저장되지 않도록 해줘.」), 통로가 `contactFolderCopy` 칸을 아예 안
+ * 보낸다. 받을 것이 없으니 화면도 읽지 않고 말하지도 않는다.
+ *
+ * 🔴 **단언을 약하게 만든 것이 아니라 반대로 뒤집었다** — 아래 두 시험이 「안 읽는다 ·
+ * 안 말한다」를 재고, 🔵 **반대쪽**(저장 팝업 · 아이폰 사진 줄 · 실패 셈)이 그대로인지를
+ * 같은 줄에서 함께 센다. 그것들까지 쓸려 나가면 올리기 알림이 통째로 망가진다.
+ *
+ * 🔵 **이 모듈의 `contactFolderCopyNotice` 는 안 지웠다.** 2026-12-10 현재 부르는 화면이
+ * 없지만, 분류 폴더로 꽂는 말(「공유폴더에도 넣었습니다」)은 storage 쪽
+ * `copyIntoContactFolder` 의 짝이고 그 함수는 지금도 통로 셋이 쓴다. 위 절들이 그 말의
+ * 규율을 계속 잰다.
+ * ============================================================================
+ */
+describe("🔴 올리기 길 — 공유폴더 줄을 **안 읽고 안 말한다** (2026-12-10)", () => {
+  test("🔴 올린 결과에 공유폴더 줄이 없다 — 🔵 저장 팝업과 아이폰 사진 줄은 그대로다", () => {
+    const upload = filesScreenCode.slice(filesScreenCode.indexOf("async function handleUpload("));
+    // 🔵 **반대쪽 먼저.** 이것들이 없으면 함수를 잘못 잘라 낸 것이고 아래 「없다」가 공짜다.
+    assert.ok(upload.length > 1000, `잘라 낸 것이 너무 짧다 — ${upload.length}자`);
+    assert.ok(upload.includes("showSavePopup({ message, redirectTo: null });"), "저장 팝업이 사라졌다");
+    assert.ok(upload.includes("const extraNotices = ["), "알림 칸으로 보낼 줄을 모으는 자리가 사라졌다");
+    assert.ok(upload.includes("uploaded > 0 ? heicNotice : null"), "아이폰 사진 줄이 함께 사라졌다");
     assert.ok(
-      upload.includes("copyNotice?.text ?? null"),
-      "공유폴더 줄을 알림 칸으로 모으는 자리가 사라졌다"
-    );
-    assert.ok(
-      upload.includes(
-        'if (extraText) setStatusMessage({ type: copyNotice?.tone ?? "success", text: extraText });'
-      ),
+      upload.includes('if (extraText) setStatusMessage({ type: "success", text: extraText });'),
       "알림 칸으로 보내지 않는다"
     );
-    assert.ok(
-      !/showSavePopup\(\{[^}]*copyNotice/.test(upload),
-      "저장 팝업에 공유폴더 줄을 실었다 — 0.5 초 뒤 닫히는 자리다"
-    );
+
+    // 🔴 그리고 없어진 것 — 모으던 배열 · 만들던 줄 · 그 줄이 정하던 색까지.
+    for (const gone of ["contactFolderCopies", "contactFolderCopyNotice(", "copyNotice"]) {
+      assert.equal(upload.includes(gone), false, `🔴 올리기가 공유폴더 줄을 다시 만든다: ${gone}`);
+    }
   });
 
-  test("🔴 사본이 실패해도 올리기는 성공으로 센다 — ok 를 뒤집지 않는다", () => {
-    const uploadOne = filesScreen.slice(
-      filesScreen.indexOf("async function uploadOne("),
-      filesScreen.indexOf("function notePickedFiles(")
+  test("🔴 올리기 응답에서 그 칸을 안 읽는다 — 🔵 썸네일 매달기와 실패 셈은 그대로다", () => {
+    const uploadOne = filesScreenCode.slice(
+      filesScreenCode.indexOf("async function uploadOne("),
+      filesScreenCode.indexOf("function notePickedFiles(")
     );
-    assert.ok(uploadOne.includes("readContactFolderCopyNote(created)"), "사본 결과를 읽지 않는다");
-    assert.ok(uploadOne.includes("return { ok: true, previewUpload, contactFolderCopy:"), "사본 결과를 안 실어 보낸다");
-    // 🔴 응답을 받은 뒤 — 사본 결과를 읽는 그 자리 — 에는 실패로 돌리는 길이 없다.
-    const afterResponse = uploadOne.slice(
-      uploadOne.indexOf("const created ="),
-      uploadOne.indexOf("return { ok: true")
+    // 🔵 반대쪽 먼저 — 응답을 읽어 썸네일을 매다는 길은 그대로 있어야 한다.
+    assert.ok(uploadOne.includes("const created ="), "응답을 안 읽는다");
+    assert.ok(uploadOne.includes("uploadPreview(created.id, file)"), "썸네일 매달기가 사라졌다");
+    assert.ok(uploadOne.includes("return { ok: true, previewUpload };"), "성공 모양이 바뀌었다");
+    assert.ok(uploadOne.includes('return { ok: false, reason: "네트워크 문제" };'), "실패 셈이 사라졌다");
+
+    // 🔴 공유폴더 칸을 읽던 자리가 없다.
+    for (const gone of ["readContactFolderCopyNote", "contactFolderCopy"]) {
+      assert.equal(uploadOne.includes(gone), false, `🔴 올리기가 그 칸을 다시 읽는다: ${gone}`);
+    }
+  });
+
+  test("🔴 화면이 이 모듈에서 들여오는 것이 하나도 없다 — 🔵 다른 화면 넷은 그대로 쓴다", () => {
+    assert.equal(
+      /from "\.\/contact-folder-copy-notice"/.test(filesScreenCode),
+      false,
+      "🔴 FilesScreen 이 아직 이 모듈을 들여온다"
     );
-    assert.ok(afterResponse.length > 0, "읽는 자리를 못 찾았다");
-    assert.equal(/ok:\s*false/.test(afterResponse), false, "사본 때문에 실패로 돌렸다");
+    // 🔵 **모듈을 죽인 것이 아니다** — [DATA에 저장] · 가리킨 서류 저장 · 줄여받기가 쓴다.
+    for (const user of [
+      "StoredAttachmentList.tsx",
+      "ShareDocContactFolderButton.tsx",
+      "ShrinkDownloadDialog.tsx",
+      "share-doc-contact-folder-save.ts",
+    ]) {
+      const source = readFileSync(new URL(`./${user}`, import.meta.url), "utf8");
+      assert.ok(
+        source.includes("contact-folder-copy-notice"),
+        `🔴 쓰는 쪽이 함께 사라졌다: ${user}`
+      );
+    }
   });
 });
 

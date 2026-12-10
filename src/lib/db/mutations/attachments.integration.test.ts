@@ -3,7 +3,7 @@ import "../../../../scripts/load-env";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { and, eq, inArray, like } from "drizzle-orm";
@@ -31,6 +31,8 @@ import {
   buildProductModelAttachmentStoredPath,
 } from "@/lib/domain/attachment-path";
 import { MAX_ATTACHMENT_SIZE_BYTES } from "@/lib/domain/attachment-allowlist";
+import { attachmentCategoryLabels } from "@/lib/domain/attachment-category";
+import { copyIntoContactFolder } from "@/lib/storage/contact-folder-archive";
 import { createLocalFileSystemStorageAdapter } from "@/lib/storage/local-fs-adapter";
 import { AttachmentTooLargeError, type StorageAdapter } from "@/lib/storage/storage-adapter";
 import type { ValidatedCreateRepairCaseInput } from "@/lib/validation/repair-case-input";
@@ -39,7 +41,7 @@ import type { ValidatedCreateRepairCaseInput } from "@/lib/validation/repair-cas
  * ============================================================================
  * 첨부 저장 — 파일이 실제로 디스크에 놓이고, 그 기록이 DB에 남는가
  * ============================================================================
- * 확인하는 것은 네 축이다.
+ * 확인하는 것은 다섯 축이다.
  *
  *  1. **저장소 어댑터가 스트림을 제대로 다루는가** — 흘려보내며 센 크기와
  *     SHA-256이 실제 파일과 맞는가, 상한을 넘으면 끊고 임시 파일을 버리는가,
@@ -51,6 +53,8 @@ import type { ValidatedCreateRepairCaseInput } from "@/lib/validation/repair-cas
  *     표에 들어간 값**을 다시 확인한다.
  *  3. **행과 감사 로그가 같은 트랜잭션에서 함께 남는가** — FILE_UPLOAD.
  *  4. **목록 조회가 휴지통과 남의 건을 빼는가.**
+ *  5. 🔴 **올리기 길이 사내 공유폴더에 아무것도 안 쓰는가** (2026-12-10에 붙었다 —
+ *     맨 아래 절. 임시 폴더를 공유폴더 설정에 넣고 **파일 수를 세어** 본다).
  *
  * ── 디스크는 임시 폴더에 쓴다 ────────────────────────────────────────────
  * 운영/개발의 실제 저장 루트(UPLOADS_DIR)를 건드리지 않는다. 어댑터를
@@ -726,3 +730,173 @@ async function fileExists(absolutePath: string): Promise<boolean> {
     return false;
   }
 }
+
+// ──────────────── 5. 올리기 길은 사내 공유폴더에 아무것도 안 쓴다 (2026-12-10)
+
+/**
+ * ============================================================================
+ * 🔴 **올려도 공유폴더에 안 들어간다** — 글자가 아니라 **값으로** 잰다 (2026-12-10)
+ * ============================================================================
+ * 2026-10-05 ~ 2026-12-10 사이, 올리기 통로는 DB 기록 **직후 같은 요청 안에서** 그 건의
+ * 연락서 폴더에 사본을 꽂았다. 쓰는 분이 그것을 거뒀다 — 「[파일 올리기]로 올린 파일들이
+ * 바로 공유폴더에 저장되지 않도록 해줘.」
+ *
+ * ── 🔴 왜 **통로를 직접 부르지 않는가** ─────────────────────────────────
+ * 이 저장소는 세션이 걸린 Route Handler 를 시험에서 부르지 않는다(`readSession` 이
+ * next/headers 의 요청 문맥을 쓴다 — 그 통로의 route-source.test.ts 머리말이 그 사실을
+ * 적고 있고, 실제로 그렇게 부르는 시험이 저장소에 하나도 없다). 그래서 여기서는 통로가
+ * **DB 기록까지 실제로 하는 일 그대로**(2단계 writeTemp → 4단계 commit → 5단계
+ * createAttachmentRecord)를 돌리고, **그 사이에 공유폴더가 한 글자도 안 달라지는지**를
+ * 디스크를 세어 본다. 🔴 6단계가 사라졌다는 사실 자체는 글자로도 한 번 더 지킨다
+ * (app/api/repair-cases/*\/attachments/route-source.test.ts).
+ *
+ * ── 🔴 「아무 일도 안 일어났다」가 **공짜로 통과하지 않게** ──────────────
+ * 비어 있는 표본은 늘 통과한다. 그래서 세 가지를 먼저 못 박는다:
+ *  · ① 설정(CONTACT_FOLDER_ARCHIVE_DIR)이 시험 환경에서 **애초에 비어 있다** —
+ *    scripts/load-env.ts 가 지운다. 여기서 **임시 폴더로 채워 넣고** 끝나면 지운다.
+ *    🔴 실제 사내 공유폴더에는 한 번도 닿지 않는다.
+ *  · ② 그 설정으로 **진짜 연락서 폴더가 서 있다** — 이 건의 인수번호로 찾아진다.
+ *  · ③ 🔴 **세는 눈이 실제로 문다** — 같은 설정으로 `copyIntoContactFolder` 를 한 번
+ *    부르면 파일이 **늘어난다.** 안 늘면 재는 방법이 틀린 것이고, 그때는 올리기가
+ *    무슨 짓을 해도 이 시험이 초록이다.
+ * 그리고 올리기 쪽도 **진짜로 저장됐는지** 함께 본다 — 아무것도 안 하고 통과하면 뜻이 없다.
+ * ============================================================================
+ */
+describe("🔴 올리기 길은 사내 공유폴더에 아무것도 안 쓴다 (2026-12-10)", () => {
+  /** 🔴 OS 임시 폴더다. 실제 공유폴더(`\…`)가 아니다. */
+  let archiveRoot: string;
+  let shareCaseId: string;
+  let intakeNumber: string;
+  let folderName: string;
+  /** 2026-12-10 전에 사본이 들어가던 자리 — 연락서 폴더 안의 **분류 이름표** 폴더다. */
+  const categoryFolder = attachmentCategoryLabels.INTAKE_PHOTO;
+
+  /** 루트 아래 **모든** 항목(폴더 · 파일)을 정렬해 돌려준다. 한 겹만 세면 속는다. */
+  async function listAll(): Promise<string[]> {
+    const entries = await readdir(archiveRoot, { recursive: true });
+    return entries.map((entry) => String(entry).split(path.sep).join("/")).sort();
+  }
+
+  before(async () => {
+    // ① 시험 환경에서는 이 설정이 비어 있다 — 비어 있지 않으면 **실제 사내 서류함**을
+    //    가리키고 있다는 뜻이라, 아래를 한 줄도 돌리면 안 된다.
+    assert.equal(
+      process.env.CONTACT_FOLDER_ARCHIVE_DIR,
+      undefined,
+      "🔴 시험 환경에 실제 공유폴더 설정이 남아 있다 — scripts/load-env.ts 를 확인할 것"
+    );
+
+    archiveRoot = await mkdtemp(path.join(tmpdir(), "dss-attach-share-test-"));
+    shareCaseId = await createTestCase();
+    const [row] = await db
+      .select({ intakeNumber: repairCases.intakeNumber })
+      .from(repairCases)
+      .where(eq(repairCases.id, shareCaseId));
+    assert.ok(row?.intakeNumber, "인수번호를 못 읽었다");
+    intakeNumber = row.intakeNumber;
+
+    // ② 사람이 [폴더 만들고 열기]로 만들어 둔 연락서 폴더를 흉내 낸다(앱은 안 만든다).
+    //    🔴 고객사 · 모델은 가짜다 — 저장소가 공개다.
+    folderName = `${intakeNumber} AS-TEST-SHARE 점검요청`;
+    await mkdir(path.join(archiveRoot, folderName));
+
+    process.env.CONTACT_FOLDER_ARCHIVE_DIR = archiveRoot;
+  });
+
+  after(async () => {
+    // 🔴 설정을 꼭 되돌린다 — 남겨 두면 **이 파일 뒤에 도는 남의 시험**이 임시 폴더를
+    //    실제 공유폴더로 알고 쓴다(임시 폴더는 아래에서 지워진다).
+    delete process.env.CONTACT_FOLDER_ARCHIVE_DIR;
+    if (archiveRoot) await rm(archiveRoot, { recursive: true, force: true });
+  });
+
+  test("표본 ①②: 임시 폴더를 가리키고, 그 안에 이 건의 연락서 폴더가 서 있다", async () => {
+    assert.equal(process.env.CONTACT_FOLDER_ARCHIVE_DIR, archiveRoot);
+    // 🔴 OS 임시 폴더 안이다 — 사내 공유폴더가 아니다.
+    assert.ok(
+      path.resolve(archiveRoot).startsWith(path.resolve(tmpdir())),
+      `임시 폴더 밖을 가리킨다: ${archiveRoot}`
+    );
+    assert.deepEqual(await listAll(), [folderName], "연락서 폴더 하나만 있어야 한다");
+  });
+
+  test("🔴 표본 ③: **세는 눈이 문다** — 같은 설정으로 한 번 꽂으면 파일이 늘어난다", async () => {
+    const before = await listAll();
+    assert.deepEqual(before, [folderName], "앞선 시험이 자리를 어지럽혔다");
+
+    // 🔴 `root` 를 **안 준다** — 2026-12-10 전의 올리기 통로와 똑같이 설정을 읽게 한다.
+    const result = await copyIntoContactFolder({
+      intakeNumber,
+      category: "INTAKE_PHOTO",
+      originalFileName: "재개 확인.txt",
+      bytes: new Uint8Array(Buffer.from("probe", "utf8")),
+    });
+    assert.equal(result.status, "copied", `꽂히지 않았다: ${JSON.stringify(result)}`);
+
+    const after = await listAll();
+    assert.deepEqual(after, [
+      folderName,
+      `${folderName}/${categoryFolder}`,
+      `${folderName}/${categoryFolder}/재개 확인.txt`,
+    ]);
+    // 🔴 늘어난 것이 **분류 폴더와 그 안의 파일**이다 — 2026-12-10 전에 올리기가 만들던 그 모양.
+    assert.equal(after.length - before.length, 2, "재는 눈이 무는지 알 수 없다");
+
+    // 다음 시험이 깨끗한 자리에서 시작하도록 꽂은 것을 치운다(임시 폴더 안이다).
+    await rm(path.join(archiveRoot, folderName, categoryFolder), { recursive: true, force: true });
+    assert.deepEqual(await listAll(), [folderName], "치우지 못했다");
+  });
+
+  test("🔴 올리기 길을 끝까지 돌려도 공유폴더가 **한 글자도** 안 달라진다", async () => {
+    const before = await listAll();
+    assert.deepEqual(before, [folderName], "시작 자리가 깨끗하지 않다");
+
+    const bytes = new Uint8Array(Buffer.from("시각,전압\n0.000,1.230\n", "utf8"));
+
+    // 2단계 → 4단계: 임시 파일로 흘려보내고 최종 자리로 옮긴다.
+    const stored = await storeFile({ repairCaseId: shareCaseId, bytes, extension: "txt" });
+    // 5단계: 행 + 감사 로그(FILE_UPLOAD). 🔴 통로에서 이것 **다음**이 공유폴더 사본이었다.
+    const created = await insertRecord({
+      repairCaseId: shareCaseId,
+      attachmentId: stored.attachmentId,
+      storedPath: stored.storedPath,
+      size: stored.size,
+      sha256: stored.sha256,
+      originalFileName: "인수 사진.txt",
+    });
+
+    // 🔵 **진짜로 저장은 됐다.** 이 두 줄이 없으면 이 시험은 아무것도 안 하고 통과한다.
+    assert.ok(
+      await fileExists(path.join(storageRoot, stored.storedPath)),
+      "시스템 창고에 파일이 안 놓였다 — 그러면 아래 「공유폴더가 그대로」는 뜻이 없다"
+    );
+    const rows = await listAttachmentsForRepairCase(shareCaseId);
+    assert.ok(
+      rows.some((row) => row.id === created.id),
+      "DB 목록에 안 보인다 — 올리기 길이 안 돌았다"
+    );
+
+    // 🔴 그런데 공유폴더는 **시작과 똑같다.** 분류 폴더도 안 생겼고 파일도 없다.
+    assert.deepEqual(await listAll(), before, "🔴 올리기가 공유폴더에 무언가를 썼다");
+    assert.deepEqual(await listAll(), [folderName]);
+  });
+
+  test("🔴 설정이 **켜져 있어도** 그대로다 — 「꺼 뒀으니 안 쓴 것」이 아니다", async () => {
+    // 바로 위 시험과 같은 자리를 다시 재되, **설정이 살아 있다는 사실**을 먼저 못 박는다.
+    // 끄는 것으로 통과하면 설정을 켠 운영에서 그대로 사본이 생긴다.
+    assert.equal(process.env.CONTACT_FOLDER_ARCHIVE_DIR, archiveRoot, "설정이 꺼진 채로 쟀다");
+
+    const bytes = new Uint8Array(Buffer.from("%PDF-1.7\n두 번째 장", "utf8"));
+    const stored = await storeFile({ repairCaseId: shareCaseId, bytes, extension: "txt" });
+    await insertRecord({
+      repairCaseId: shareCaseId,
+      attachmentId: stored.attachmentId,
+      storedPath: stored.storedPath,
+      size: stored.size,
+      sha256: stored.sha256,
+      originalFileName: "두 번째 장.txt",
+    });
+
+    assert.deepEqual(await listAll(), [folderName], "🔴 둘째 장이 공유폴더에 들어갔다");
+  });
+});

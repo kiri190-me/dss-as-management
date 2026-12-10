@@ -10,23 +10,37 @@ import {
 
 /**
  * ============================================================================
- * POST /api/repair-cases/{id}/attachments — **차례**를 소스로 지킨다 (연락서 조각 6)
+ * POST /api/repair-cases/{id}/attachments — **차례**를 소스로 지킨다
  * ============================================================================
  * 이 저장소는 라우트를 직접 부르지 않는다(세션 · DB · 스트림이 필요하다). 그래서 이
  * 통로에서 **바뀌면 안 되는 차례**를 원본 글자로 본다.
  *
- * 2026-10-05 조각 6 이 이 통로에 **공유폴더 사본**을 덧붙였다. 덧붙인 것이지 끼워 넣은
- * 것이 아니라는 사실을 여기서 못 박는다:
- *  · 🔴 파일 이동(commit) → **DB(행 + 감사)** → **그 다음에** 공유폴더 — 이 차례다
- *  · 🔴 공유폴더 쪽이 무슨 일을 겪어도 **올리기는 201** 이다(그 함수에 `fail(` 이 없다)
- *  · 🔴 설정이 비면 **DB 도 디스크도 보지 않는다**
- *  · 🔴 이 통로는 공유폴더에 **폴더를 만들지 않는다 · 지우지 않는다**
- *  · 🔴 응답에 공유폴더 루트 · 절대 경로가 없다
- *  · 🔴 **로그에도** 오류를 통째로 찍지 않는다(조각 8) — fs 오류의 message 에는 전체
- *    경로가 들어 있어, 통째로 찍으면 운영 로그에 사내 폴더 구조가 남는다
+ * ── 🔴 **2026-12-10 — 설계가 뒤집혔다. 이 절은 통째로 반대가 됐다** ───────
+ * 2026-10-05 조각 6 부터 2026-12-10 까지, 이 통로는 DB 기록 **뒤에** 그 건의 연락서
+ * 폴더에 사본을 꽂았고 이 파일은 그 **덧붙인 차례**(commit → DB → 공유폴더)를 지켰다.
+ * 🔴 쓰는 분이 그 자동 복사를 거뒀다 — 「[파일 올리기]로 올린 파일들이 바로 공유폴더에
+ * 저장되지 않도록 해줘.」 그래서 **지키는 것이 반대**가 됐다:
+ *
+ *  · 🔴 파일 이동(commit) → **DB(행 + 감사)** → **곧바로 201** — 사이에 아무것도 없다
+ *  · 🔴 이 통로에서 공유폴더로 가는 길이 **한 가닥도 없다**(부르는 함수도 설정 이름도)
+ *  · 🔴 응답에 `contactFolderCopy` 칸이 없다
+ *  · 🔴 「폴더 이름 (선택)」을 받던 `?folder=` · INVALID_UPLOAD_FOLDER · 그 검사자가 없다
+ *  · 🔴 **나머지 관문은 한 글자도 안 풀렸다**(아래 둘째 절) — 그것이 이 조각의 울타리다
+ *
+ * 🔴 **「없다」만 세면 통로를 잘못 읽어도 공짜로 통과한다.** 그래서 아래 모든 절이
+ * **무엇을 읽고 있는지 먼저 못 박고** 없음을 센다.
+ *
+ * 🔵 함께 없어진 시험 둘을 적어 둔다 — 단언을 약하게 한 것이 아니라 **재던 대상이
+ * 사라졌다**: ① 사본 함수 안에 `fail(`/`throw` 가 없다(= 사본이 실패해도 201) ·
+ * ② 그 함수의 `console.error` 가 오류를 통째로 찍지 않는다(조각 8). 둘 다
+ * `copyToContactFolder` 한 함수만 보던 시험이고, 그 함수가 파일에서 사라졌다.
+ * 🔴 ② 의 규율(fs 오류 message 에 사내 폴더 경로가 들어 있다)은 공유폴더를 **지금도**
+ * 다루는 통로 셋이 각자 지키고 있다 — api/attachments/[id]/contact-folder ·
+ * api/repair-cases/[id]/share-docs/contact-folder · …/service-report/contact-folder.
  *
  * 꽂기 자체(덮어쓰지 않기 · NFC/NFD · 길이 상한)는 lib/storage/contact-folder-copy.test.ts 가,
- * 지우기 금지는 lib/storage/contact-folder-archive-source.test.ts 가 원본으로 본다.
+ * 지우기 금지는 lib/storage/contact-folder-archive-source.test.ts 가 원본으로 본다 —
+ * 🔴 그 셈은 한 글자도 안 바뀌었다(다른 통로 셋이 지금도 쓴다).
  * ============================================================================
  */
 
@@ -44,12 +58,13 @@ function withoutComments(source: string): string {
 }
 
 const code = withoutComments(route);
-/** 공유폴더 사본 함수 하나만 — 그 안의 규율이 POST 본문 때문에 흐려지지 않게. */
-const copyBody = code.slice(
-  code.indexOf("async function copyToContactFolder("),
-  code.indexOf("export async function POST(")
-);
 const postBody = code.slice(code.indexOf("export async function POST("));
+/**
+ * POST 바깥에 남은 것 — 2026-12-10 전에는 여기에 공유폴더 사본 함수(copyToContactFolder)와
+ * 그 결과 타입 둘이 있었다. 지금은 실패 코드 목록 · `fail()` · 길이 상수뿐이고,
+ * 아래 「한 가닥도 없다」 절이 **POST 바깥까지** 보려고 이 조각을 쓴다.
+ */
+const outsidePost = code.slice(0, code.indexOf("export async function POST("));
 
 function exportedNames(source: string): string[] {
   return [
@@ -75,100 +90,88 @@ describe("첨부 올리기 통로 — 차례를 소스로 지킨다", () => {
     }
   });
 
-  test("🔴 차례: 파일 이동 → DB(행 + 감사) → **그 다음에** 공유폴더 사본", () => {
+  test("🔴 차례: 파일 이동 → DB(행 + 감사) → **곧바로 201** (2026-12-10 뒤집힘)", () => {
     const commit = postBody.indexOf("await storage.commit(");
     const record = postBody.indexOf("await createAttachmentRecord(");
-    const share = postBody.indexOf("await copyToContactFolder(");
+    const respond = postBody.indexOf("return NextResponse.json(");
     assert.ok(commit >= 0, "파일 이동이 없다");
     assert.ok(record >= 0, "DB 기록이 없다");
-    assert.ok(share >= 0, "공유폴더 사본이 없다");
-    // 원래 있던 차례(4 → 5)는 그대로다.
+    assert.ok(respond >= 0, "응답을 안 만든다");
+    // 원래 있던 차례(4 → 5)는 그대로다 — 뒤집으면 디스크에 없는 깨진 기록이 생긴다.
     assert.ok(commit < record, "🔴 DB 가 파일 이동보다 앞이다");
-    // 🔴 이번 조각이 더한 차례 — 뒤집으면 주인 없는 사본이 사람의 서류함에 남는다.
-    assert.ok(record < share, "🔴 공유폴더 사본이 DB 보다 앞이다");
-  });
+    assert.ok(record < respond, "🔴 DB 기록보다 응답이 앞이다");
 
-  test("🔴 공유폴더 사본이 실패해도 올리기는 성공한다 — 그 자리에 `fail(` 도 `throw` 도 없다", () => {
-    assert.ok(copyBody.length > 0, "공유폴더 사본 함수가 없다");
-    assert.equal(/\bfail\(/.test(copyBody), false, "공유폴더 때문에 올리기를 거절한다");
-    assert.equal(/\bthrow\b/.test(copyBody), false, "던지면 201 이 깨진다");
-    assert.ok(copyBody.includes("} catch (error) {"), "감싸지 않았다 — 무엇이든 새어 나오면 안 된다");
-    // 사본을 부른 뒤에는 거절이 없다 — 그 줄 다음은 바로 201 이다.
-    const afterShare = postBody.slice(postBody.indexOf("await copyToContactFolder("));
-    assert.equal(/\bfail\(/.test(afterShare), false, "사본 뒤에 거절하는 길이 생겼다");
-    assert.ok(afterShare.includes("{ status: 201 }"), "201 로 끝나지 않는다");
-  });
-
-  test("🔴 설정이 비면 아무 일도 하지 않는다 — DB 도 디스크도 보지 않는다", () => {
-    const guard = copyBody.indexOf("resolveContactFolderArchiveRoot() === null");
-    const query = copyBody.indexOf("getRepairCaseContactFolderKeyById(");
-    const read = copyBody.indexOf("storage.read(");
-    assert.ok(guard >= 0, "설정 확인이 없다");
-    assert.ok(guard < query, "설정을 보기 전에 DB 를 읽는다");
-    assert.ok(guard < read, "설정을 보기 전에 파일을 읽는다");
-    assert.ok(copyBody.slice(guard).includes("return null;"), "꺼져 있어도 무언가 한다");
-  });
-
-  test("🔴 이 통로는 공유폴더에 폴더를 만들지 않는다 · 지우지 않는다", () => {
-    // 만들기(createContactFolder)는 사람이 [폴더 만들고 열기]를 누른 그때만 돈다.
-    assert.equal(code.includes("createContactFolder"), false, "🔴 올리기가 폴더를 만든다");
-    assert.equal(code.includes("recordContactFolderCreated"), false);
-    // 공유폴더를 다루는 것은 꽂기 하나뿐이다.
-    assert.deepEqual(
-      [...code.matchAll(/\b(copyIntoContactFolder|findContactFolder|createContactFolder)\b/g)]
-        .map((match) => match[1])
-        .filter((name, index, all) => all.indexOf(name) === index),
-      ["copyIntoContactFolder"]
+    /*
+      🔴 **DB 기록 뒤에 기다리는 일이 둘뿐이다.** 2026-12-10 전에는 셋이었고, 셋째가
+      공유폴더 사본(`await copyToContactFolder(`)이었다. 무엇이든 그 자리에 다시 끼어들면
+      여기서 걸린다 — 「없다」를 이름으로 세지 않고 **남은 것을 통째로** 적어 비교한다.
+      둘째는 기록이 실패했을 때 주인 없는 파일을 치우는 길이다(catch 안).
+    */
+    const awaitedAfterRecord = [...postBody.slice(record).matchAll(/await\s+([A-Za-z_$][\w$.]*)\(/g)].map(
+      (match) => match[1]
     );
-    // 공유폴더 쪽 파일시스템을 직접 부르지 않는다 — 모든 일은 storage 모듈을 거친다.
-    for (const forbidden of ["node:fs", "unlink", "rmdir", "rename(", "writeFile"]) {
+    assert.deepEqual(awaitedAfterRecord, ["createAttachmentRecord", "storage.delete"], postBody.slice(record));
+  });
+
+  test("🔴 이 통로에서 공유폴더로 가는 길이 **한 가닥도 없다** (2026-12-10)", () => {
+    // 먼저 「무엇을 읽고 있는가」 — 이 둘이 없으면 통로를 잘못 읽은 것이고, 아래 「없다」가
+    // 공짜로 통과한다.
+    assert.ok(postBody.includes("await storage.commit("), "시스템 창고에 놓는 자리를 못 찾았다");
+    assert.ok(postBody.includes("await createAttachmentRecord("), "DB 기록 자리를 못 찾았다");
+    // 🔴 POST 바깥도 본다 — 2026-12-10 전의 사본 함수가 거기 서 있었다.
+    assert.ok(outsidePost.includes("function fail("), "표본: POST 바깥을 못 잘랐다");
+
+    // 꽂기 · 찾기 · 만들기 · 루트 읽기 — 공유폴더를 다루는 이름이 하나도 없다.
+    for (const forbidden of [
+      "copyIntoContactFolder",
+      "findContactFolder",
+      "createContactFolder",
+      "recordContactFolderCreated",
+      "resolveContactFolderArchiveRoot",
+      "contact-folder-archive",
+      "getRepairCaseContactFolderKeyById",
+      "copyToContactFolder",
+      "intakeNumber",
+    ]) {
+      assert.equal(code.includes(forbidden), false, `🔴 공유폴더로 가는 길이 되살아났다: ${forbidden}`);
+    }
+    // 루트 설정 이름도, 공유폴더 쪽 파일시스템도 직접 부르지 않는다.
+    for (const forbidden of ["CONTACT_FOLDER_ARCHIVE_DIR", "node:fs", "unlink", "rmdir", "rename(", "writeFile"]) {
       assert.equal(code.includes(forbidden), false, `흔적: ${forbidden}`);
     }
   });
 
-  test("🔴 응답에 공유폴더 루트 · 절대 경로가 없다 — 나가는 것은 파일 이름과 짧은 사유뿐", () => {
-    assert.equal(code.includes("CONTACT_FOLDER_ARCHIVE_DIR"), false, "루트 설정 이름이 통로에 있다");
-    assert.equal(code.includes("relativePath"), false);
-    assert.equal(code.includes("uncPath"), false);
-    // 사유에 fs 오류의 message 를 쓰지 않는다 — 경로가 들어 있다.
-    assert.equal(/reason:\s*[A-Za-z_$][\w$]*\.message/.test(code), false, "오류 message 를 사유로 썼다");
-    assert.equal(copyBody.includes("String(error)"), false);
-    // 응답 칸은 상태와 파일 이름뿐이다.
-    const note = route.slice(route.indexOf("type ContactFolderCopyNote ="), route.indexOf("const CONTACT_FOLDER_COPY_CASE_GONE_REASON"));
-    assert.equal(/\bfolderName\b/.test(note), false, "폴더 이름까지 싣는다");
-    assert.equal(/\bpath\b/i.test(note), false, "경로를 담는 칸이 있다");
+  test("🔴 응답에 `contactFolderCopy` 칸이 없다 — 나가는 것은 첨부 기록 일곱 칸뿐", () => {
+    const body = postBody.slice(postBody.indexOf("return NextResponse.json("));
+    assert.ok(body.includes("{ status: 201 }"), "201 로 끝나지 않는다");
+    // 무엇을 읽고 있는가 — 늘 나가던 칸들이 그대로 있어야 아래 「없다」가 뜻을 갖는다.
+    for (const kept of ["id: created.id", "repairCaseId: target.id", "checksumSha256: written.sha256"]) {
+      assert.ok(body.includes(kept), `응답에서 사라졌다: ${kept}`);
+    }
+    assert.equal(body.includes("contactFolderCopy"), false, "🔴 공유폴더 사본 칸이 되살아났다");
+    assert.equal(/\bfileName\b/.test(body), false, "공유폴더에 쓴 이름이 응답에 실렸다");
+    assert.equal(/\bfolderName\b/i.test(body), false, "폴더 이름까지 싣는다");
+    assert.equal(/\bpath\b/i.test(body), false, "경로를 담는 칸이 있다");
   });
 
-  test("🔴 로그에도 오류를 통째로 찍지 않는다 — fs 오류의 message 에 전체 경로가 있다 (조각 8)", () => {
-    // 🔴 이 자리는 연락서 사본 쪽 하나뿐이다. 첨부 임시 저장 · 파일 이동 · 기록 생성의
-    //    기존 로그는 이 시험의 울타리 밖이다(copyBody 만 본다).
-    assert.ok(copyBody.includes("console.error("), "실패를 아무도 모르게 지나간다");
-    assert.equal(
-      /console\.error\([^;]*,\s*error\s*\)/.test(copyBody),
-      false,
-      "🔴 오류 객체를 통째로 찍는다 — message 에 사내 폴더 경로가 들어 있다"
-    );
-    for (const forbidden of ["error.message", "String(error)", "JSON.stringify(error)"]) {
-      assert.equal(copyBody.includes(forbidden), false, `로그에 ${forbidden} 가 들어간다`);
-    }
-    // 남기는 것은 오류 **이름**과 수리 건 id 뿐이다(조각 7 의 접수 후처리와 같은 모양).
-    assert.ok(copyBody.includes("error instanceof Error ? error.name :"), "오류 이름만 적는 모양이 아니다");
-    assert.ok(copyBody.includes("repairCaseId: input.repairCaseId,"), "어느 수리 건인지 적지 않는다");
-    // 사내 폴더 구조를 알려 주는 값들은 로그 자리에 없다.
-    for (const forbidden of ["storedPath", "CONTACT_FOLDER_ARCHIVE_DIR", "folderName"]) {
-      assert.equal(
-        copyBody.slice(copyBody.indexOf("console.error(")).includes(forbidden),
-        false,
-        `로그에 ${forbidden} 가 들어간다`
-      );
-    }
+  test("🔴 「폴더 이름 (선택)」을 받던 자리가 없다 — `?folder=` · 400 · 검사자 셋 다", () => {
+    // 무엇을 읽고 있는가 — 질의값을 읽는 자리 자체는 그대로 있다.
+    assert.ok(postBody.includes('searchParams.get("category")'), "분류를 안 읽는다");
+    assert.ok(postBody.includes('searchParams.get("fileName")'), "파일 이름을 안 읽는다");
+    assert.ok(postBody.includes('searchParams.get("description")'), "설명을 안 읽는다 — 이건 안 거뒀다");
+
+    assert.equal(code.includes('searchParams.get("folder")'), false, "🔴 `?folder=` 를 다시 읽는다");
+    assert.equal(code.includes("checkContactFolderUploadFolderName"), false, "🔴 검사자가 되살아났다");
+    assert.equal(code.includes("INVALID_UPLOAD_FOLDER"), false, "🔴 실패 코드가 되살아났다");
+    assert.equal(code.includes("uploadFolderName"), false, "🔴 폴더 이름을 다시 들고 다닌다");
   });
 
-  test("🔴 DB 에 「어느 파일이 어느 첨부의 사본인가」를 적지 않는다", () => {
-    // 공유폴더 사본 뒤에 DB 를 건드리는 길이 없다 — 그것을 적는 순간 지우기 동기화가 따라온다.
-    const afterShare = postBody.slice(postBody.indexOf("await copyToContactFolder("));
+  test("🔴 DB 기록 뒤에 DB 를 다시 건드리지 않는다", () => {
+    const record = postBody.indexOf("await createAttachmentRecord(");
+    assert.ok(record >= 0, "표본: DB 기록 자리를 못 찾았다");
+    const afterRecord = postBody.slice(postBody.indexOf("return NextResponse.json("));
     for (const forbidden of ["createAttachmentRecord", "db.", "update(", "insert("]) {
-      assert.equal(afterShare.includes(forbidden), false, `사본 뒤에 DB 를 건드린다: ${forbidden}`);
+      assert.equal(afterRecord.includes(forbidden), false, `응답을 만들면서 DB 를 건드린다: ${forbidden}`);
     }
   });
 });

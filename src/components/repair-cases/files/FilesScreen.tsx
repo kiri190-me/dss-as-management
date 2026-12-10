@@ -50,16 +50,13 @@ import {
   type HeicRename,
 } from "./heic-upload";
 import { convertHeicToJpeg } from "./heic-to-jpeg";
-/**
- * 올릴 때 **공유폴더에 만들 폴더 이름**을 적는 칸의 검사자(2026-11-26 사용자 요청).
- *
- * 🔴 이 자리는 두 번 뜻이 바뀌었다 — 「설명 (선택)」(~2026-11-18) → 「파일 이름 (선택)」
- * (2026-11-18) → 「폴더 이름 (선택)」(2026-11-26). 🔴 **파일 이름을 정하는 기능은
- * 없어졌다**(번호 (1)(2) · 확장자 붙이기가 함께 빠졌고, 올리는 파일은 고른 이름 그대로
- * 올라간다). 내력과 까닭은 전부 그쪽 머리말에 있다.
+/*
+ * 🔴 **2026-12-10 — 올릴 때 적던 「폴더 이름 (선택)」 칸이 없어졌다.** 여기 있던 두 줄
+ * (domain/contact-folder-upload-folder-name 의 검사자 · contact-folder-naming 의 글자 수
+ * 상한)이 그 칸과 함께 빠졌다. 그 칸은 **올린 파일을 공유폴더로 자동 복사할 때 어느 하위
+ * 폴더로 갈지**만 정하던 것인데, 그 자동 복사가 같은 날 없어졌다 — 까닭은 올리기 통로
+ * (api/repair-cases/[id]/attachments/route.ts) 머리말의 6절에 있다.
  */
-import { checkContactFolderUploadFolderName } from "@/lib/domain/contact-folder-upload-folder-name";
-import { CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH } from "@/lib/domain/contact-folder-naming";
 import type {
   RepairCaseAttachmentListItem,
   TrashedAttachmentListItem,
@@ -78,11 +75,15 @@ import {
   useShiftRangeSelection,
 } from "@/lib/hooks/useShiftRangeSelection";
 import InAppCamera from "./InAppCamera";
-import {
-  contactFolderCopyNotice,
-  readContactFolderCopyNote,
-  type ContactFolderCopyNote,
-} from "./contact-folder-copy-notice";
+/*
+ * 🔴 **2026-12-10 — 올리기 응답의 공유폴더 사본 결과를 읽던 셋이 빠졌다**
+ * (`contactFolderCopyNotice` · `readContactFolderCopyNote` · `ContactFolderCopyNote`).
+ * 통로가 더 이상 `contactFolderCopy` 칸을 안 보내므로 읽어도 늘 null 이고, 늘 null 인
+ * 읽개를 두면 다음 사람이 「아직 쓰는 줄」로 읽는다.
+ *
+ * 🔵 **그 모듈 자체는 그대로 산다** — [DATA에 저장](StoredAttachmentList) · [연락서 폴더에
+ * 저장](ShareDocContactFolderButton) · 줄여받기(ShrinkDownloadDialog)가 같은 읽개를 쓴다.
+ */
 import { uploadPreview } from "./shrink-image";
 import StoredAttachmentList from "./StoredAttachmentList";
 import AttachmentCardList from "./AttachmentCardList";
@@ -245,21 +246,19 @@ function DatabaseFilesScreen({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [category, setCategory] = useState<AttachmentCategory>("INTAKE_PHOTO");
-  /**
-   * 🔴 **공유폴더에 만들 폴더 이름**(2026-11-26 사용자 요청). 이 자리의 내력이 셋이다:
+  /*
+   * 🔴 **여기 `uploadFolder` state 가 있었다**(2026-11-26 ~ 2026-12-10). 이 자리는 세 번
+   * 뜻이 바뀌었고 2026-12-10 에 **아예 없어졌다**:
    *   · ~2026-11-18  「설명 (선택)」
    *   · 2026-11-18   「파일 이름 (선택)」 — 저장될 **파일** 이름을 정하고 (1)(2) 번호
-   *   · 2026-11-26   「폴더 이름 (선택)」 — 🔴 **지금**. 「적힌 폴더 이름으로 분류 폴더
-   *                  아래에 폴더를 만들고 파일은 그 안에 저장되도록 해줘.」
+   *   · 2026-11-26   「폴더 이름 (선택)」 — 공유폴더 사본이 들어갈 하위 폴더 한 겹
+   *   · 2026-12-10   **없음** — 「파일올리기 할 때 폴더이름 칸을 없애줘.」
    *
-   * 🔴 **파일 이름을 정하는 기능은 없어졌다** — 번호 (1)(2) · 확장자 붙이기와 함께 빠졌고,
-   * 올리는 파일은 **고른 이름 그대로** 올라간다(2026-11-18 이전과 같다).
+   * 🔴 **같은 날 없어진 자동 복사와 한 세트다.** 그 칸이 정하던 것은 올린 파일이 공유폴더로
+   * 자동 복사될 때의 하위 폴더뿐이었다 — 복사가 없어지면 적어도 아무 일이 안 일어난다.
    * 🔴 **설명 자체는 여전히 살아 있다** — 이미 적힌 설명은 목록·뷰어에 그대로 뜨고,
    * 올리기 통로도 지금껏처럼 `description` 질의값을 받는다(route.ts).
-   *
-   * 비워 두면 **지금까지와 똑같다** — 분류 폴더에 바로 들어간다.
    */
-  const [uploadFolder, setUploadFolder] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<StatusMessage | null>(null);
   /**
@@ -273,13 +272,21 @@ function DatabaseFilesScreen({
   /**
    * 🔴 공유폴더 구역에 보내는 **「다시 읽어라」 신호**(2026-10-05 사용자 요청).
    *
-   * 올린 파일은 그 건의 연락서 폴더에도 한 벌 들어간다(조각 6). 그런데 그 구역은 화면이 뜰
-   * 때 한 번만 읽어서, 올린 직후에는 **새로고침해야** 보였다. 아래 handleUpload 가 DB 목록을
-   * 다시 받아 오는(router.refresh) **바로 그 자리에서** 이 숫자를 하나 올린다.
+   * 그 구역은 화면이 뜰 때 한 번만 읽는다. 그래서 공유폴더에 **무언가를 꽂은 사람**이
+   * 새로고침 없이 그것을 볼 수 있도록, 꽂은 자리에서 이 숫자를 하나 올린다.
    *
+   * 🔴 **2026-12-10 에 올리는 쪽이 빠졌다.** 그전까지는 handleUpload 가 DB 목록을 다시 받아
+   * 오는(router.refresh) 바로 그 자리에서 이 숫자도 올렸다 — 올린 파일이 그 건의 연락서
+   * 폴더에도 한 벌 들어갔기 때문이다(조각 6). 그 자동 복사가 없어진 지금은 **올려도 공유폴더가
+   * 한 글자도 달라지지 않아서**, 다시 읽어 봐야 같은 목록을 한 번 더 받아 올 뿐이다. 느린
+   * 사내 공유폴더를 공짜로 한 번 더 긁는 것이고, 무엇보다 **코드가 「방금 뭔가 들어갔다」고
+   * 말하는 것**이 된다.
+   *
+   * 🔵 **신호 자체는 그대로 산다** — 지금 올리는 자리는 셋이다: [DATA에 저장]
+   * (StoredAttachmentList) · 종류 쪽 [연락서 폴더에 저장] · 제품 모델 쪽 [연락서 폴더에 저장].
    * 🔴 DB 첨부 목록 갱신 방식은 한 글자도 바뀌지 않았다 — 그 목록은 지금도 서버가 만든다.
-   * 🔴 다시 읽기가 실패해도 **올리기 결과 알림(statusMessage · 저장 팝업)은 그대로다** —
-   *    읽기는 저 구역 안에서 끝나고, 실패하면 그 구역만 「읽지 못했습니다」가 된다.
+   * 🔴 다시 읽기가 실패해도 **그 단추의 결과 알림은 그대로다** — 읽기는 저 구역 안에서
+   *    끝나고, 실패하면 그 구역만 「읽지 못했습니다」가 된다.
    * 🔴 하위 폴더에 들어가 있으면 **그 자리를 그대로 두고** 다시 읽는다(구역이 자리를 쥔다).
    */
   const [contactFolderReloadToken, setContactFolderReloadToken] = useState(0);
@@ -560,10 +567,7 @@ function DatabaseFilesScreen({
    */
   async function uploadOne(
     file: File
-  ): Promise<
-    | { ok: true; previewUpload: Promise<void> | null; contactFolderCopy: ContactFolderCopyNote | null }
-    | { ok: false; reason: string }
-  > {
+  ): Promise<{ ok: true; previewUpload: Promise<void> | null } | { ok: false; reason: string }> {
     try {
       // 본문은 파일 바이트 그 자체이고 메타데이터는 쿼리 문자열이다 —
       // multipart로 보내면 서버가 파일 전체를 메모리에 올려야 한다
@@ -577,12 +581,11 @@ function DatabaseFilesScreen({
       //    적은 이름에 번호를 붙여 보냈지만, 그 칸이 **폴더 이름**이 되면서 파일 이름을
       //    정하는 기능이 없어졌다 — 2026-11-18 이전과 같은 값이 나간다. heic 를 골랐으면
       //    여기 오는 `file` 은 이미 구운 jpg 라 `.jpg` 이름이다.
+      //
+      // 🔴 **`folder` 는 2026-12-10 에 빠졌다**(「폴더 이름 (선택)」 칸과 함께). 그 값은
+      //    공유폴더 자동 사본이 들어갈 하위 폴더 한 겹을 정하던 것인데, 그 사본 자체가
+      //    없어졌다 — 통로도 이제 `?folder=` 를 읽지 않는다.
       const query = new URLSearchParams({ category, fileName: file.name });
-      // 🔴 **적었을 때만 붙인다.** 안 적은 사람의 요청 주소가 2026-11-26 전과 한 글자도
-      //    달라지지 않아야 한다 — 나중에 무엇이 달라졌는지 가릴 수 있어야 하고, 통로도
-      //    「칸이 없다 = 안 적었다」 하나로만 읽는다(고른 폴더의 `?category=` 와 같은 규율).
-      const folder = uploadFolder.trim();
-      if (folder.length > 0) query.set("folder", folder);
 
       const response = await fetch(
         `/api/repair-cases/${encodeURIComponent(resolved.id)}/attachments?${query.toString()}`,
@@ -608,10 +611,10 @@ function DatabaseFilesScreen({
       const created = (await response.json().catch(() => null)) as { id?: string } | null;
       const previewUpload = created?.id ? uploadPreview(created.id, file) : null;
 
-      // 🔴 공유폴더(연락서 폴더) 사본의 결과. 서버는 **올리기와 따로** 알려 준다 — 사본이
-      // 실패해도 올리기는 성공이므로 여기서 ok 를 뒤집지 않는다. 기능이 꺼진 환경에서는
-      // 이 칸이 아예 없고, 그때는 화면도 아무 말을 하지 않는다.
-      return { ok: true, previewUpload, contactFolderCopy: readContactFolderCopyNote(created) };
+      // 🔴 2026-12-10 **전에는 여기서 한 칸을 더 읽었다** — 응답의 `contactFolderCopy`
+      //    (그 건의 연락서 폴더에 사본이 들어갔는가)다. 그 자동 사본이 없어져 통로가 더
+      //    이상 그 칸을 보내지 않는다. 지금 응답에서 쓰는 것은 썸네일을 매달 `id` 뿐이다.
+      return { ok: true, previewUpload };
     } catch {
       return { ok: false, reason: "네트워크 문제" };
     }
@@ -662,18 +665,11 @@ function DatabaseFilesScreen({
       return;
     }
 
-    /**
-     * 🔴 적어 둔 **폴더 이름**을 아이폰 사진을 굽기 전에 본다. 큰 사진 몇 장을 몇 초씩
-     * 들여 바꾼 **뒤에** 「폴더 이름에 / 가 있습니다」로 되돌리는 것이 가장 나쁘다.
-     *
-     * 🔴 판정도 글귀도 **통로와 같은 함수**에서 온다(checkContactFolderUploadFolderName) —
-     * 화면이 말하는 것과 서버가 말하는 것이 갈라지지 않게.
+    /*
+     * 🔴 **여기에 관문이 하나 더 있었다**(2026-11-26 ~ 2026-12-10) — 적어 둔 폴더 이름을
+     * 아이폰 사진을 굽기 **전에** 보던 자리다(몇 초씩 들여 바꾼 뒤에 되돌리는 것이 가장
+     * 나쁘다는 까닭이었다). 🔴 그 칸이 없어져 볼 값도 없다.
      */
-    const uploadFolderError = checkContactFolderUploadFolderName(uploadFolder);
-    if (uploadFolderError) {
-      setStatusMessage({ type: "error", text: uploadFolderError });
-      return;
-    }
 
     setIsUploading(true);
     setStatusMessage(null);
@@ -691,11 +687,10 @@ function DatabaseFilesScreen({
      * 뒤에 목록을 한 번 더 받아 오려면 끝을 알아야 한다(아래).
      */
     const previewUploads: Promise<void>[] = [];
-    /**
-     * 장마다의 **공유폴더 사본 결과.** 올리기 성공/실패와 **따로** 모은다 — 사본이
-     * 실패해도 올리기는 성공이고(라우트 머리말 6), 그 사실만 아래에서 한 줄로 알린다.
+    /*
+     * 🔴 **여기서 장마다의 공유폴더 사본 결과를 모았다**(2026-10-05 ~ 2026-12-10).
+     * 올리기 성공/실패와 따로 모아 아래에서 한 줄로 알렸다. 자동 사본이 없어져 모을 것이 없다.
      */
-    const contactFolderCopies: ContactFolderCopyNote[] = [];
     let uploaded = 0;
     /**
      * 🔴 **보낼 목록.** heic 를 바꾸고 나면 여기서부터 갈린다 — 바뀐 장은 이름도
@@ -762,7 +757,6 @@ function DatabaseFilesScreen({
         if (result.ok) {
           uploaded += 1;
           if (result.previewUpload) previewUploads.push(result.previewUpload);
-          if (result.contactFolderCopy) contactFolderCopies.push(result.contactFolderCopy);
           if (fromCamera) uploadedPhotoIds.push(chosenPhotos[index].id);
         } else {
           failures.push({ name: file.name, reason: result.reason });
@@ -781,19 +775,17 @@ function DatabaseFilesScreen({
       }
 
       /**
-       * 🔴 공유폴더 쪽 결과는 **저장 팝업에 싣지 않는다** — 그 팝업은 0.5 초 뒤 저절로
-       * 닫히는 성공 전용이라 읽어야 하는 문장을 담을 자리가 아니다. 화면에 남는 알림 칸
-       * (statusMessage)으로 보낸다. 기능이 꺼진 환경에서는 null 이라 예전 그대로다.
-       */
-      const copyNotice = contactFolderCopyNotice(contactFolderCopies);
-      /**
-       * 🔴 **화면에 남겨야 읽히는 줄들**을 한 자리에 모은다(공유폴더 결과 · 바뀐 이름).
-       * 저장 팝업은 0.5초 뒤 닫히는 성공 전용이라 이 글이 거기 실리면 안 된다.
+       * 🔴 **화면에 남겨야 읽히는 줄**을 모은다. 저장 팝업은 0.5초 뒤 닫히는 성공 전용이라
+       * 이 글이 거기 실리면 안 된다.
+       *
+       * 🔴 **2026-12-10 에 한 줄이 빠졌다** — 공유폴더 사본 결과(`copyNotice`)다. 그 자동
+       * 사본이 없어져 할 말이 없다. 남은 것은 아이폰 사진을 jpg 로 바꾼 줄 하나이고,
+       * 모으는 모양(여럿을 ` / ` 로 잇는다)은 그대로 둔다 — 줄이 다시 늘 자리다.
        *
        * 🔴 바뀐 이름은 **올린 것이 있을 때만** 말한다 — 한 장도 못 올렸으면 「바꿔서
        * 올렸습니다」가 거짓말이 되고, 못 바꾼 장은 이미 실패 목록에 제 까닭으로 적힌다.
        */
-      const extraNotices = [uploaded > 0 ? heicNotice : null, copyNotice?.text ?? null].filter(
+      const extraNotices = [uploaded > 0 ? heicNotice : null].filter(
         (part): part is string => part !== null
       );
       const extraText = extraNotices.length > 0 ? extraNotices.join(" / ") : null;
@@ -812,12 +804,14 @@ function DatabaseFilesScreen({
             ? `"${outgoing[0].name}"을(를) 올렸습니다.`
             : `${uploaded}장을 모두 올렸습니다.`;
         showSavePopup({ message, redirectTo: null });
-        if (extraText) setStatusMessage({ type: copyNotice?.tone ?? "success", text: extraText });
+        // 🔵 줄의 색은 늘 success 다 — 여기까지 왔으면 빠진 장이 없고, 2026-12-10 전에
+        //    색을 정하던 공유폴더 결과(copyNotice.tone)가 없어졌다.
+        if (extraText) setStatusMessage({ type: "success", text: extraText });
       } else if (uploaded > 0) {
         const text = `${uploaded}장을 올렸고 ${failures.length}장은 빠졌습니다 — ${failures
           .map((item) => `${item.name}(${item.reason})`)
           .join(", ")}`;
-        // 올린 것 가운데 공유폴더에 못 들어간 것이 있으면 그 줄도 함께 남긴다.
+        // 바꾼 이름을 알릴 줄이 있으면 함께 남긴다.
         setStatusMessage({ type: "error", text: extraText ? `${text} / ${extraText}` : text });
       } else {
         setStatusMessage({
@@ -833,17 +827,10 @@ function DatabaseFilesScreen({
 
       if (uploaded > 0) {
         /*
-          🔴 **폴더 이름은 비우지 않는다**(2026-11-26) — 2026-11-18~11-26 사이의 [파일
-          이름] 칸은 올린 뒤 비웠고, 여기서 그것을 **뒤집었다.** 까닭이 바뀌어서다:
-
-           · [파일 이름]은 **장마다 다른 이름**이라 남겨 두면 같은 이름이 또 붙었다.
-           · [폴더 이름]은 **어디에 넣을지**다 — 분류와 같은 성격이고, 분류는 처음부터
-             비우지 않는다(「연달아 올릴 때 매번 다시 고르지 않게」). 한 폴더에 나눠
-             올리는 것이 이 칸의 바라는 쓰임이라, 비우면 매번 다시 적어야 한다.
-           · 🔴 겹쳐도 해롭지 않다 — 같은 폴더가 있으면 **그대로 쓴다**(새로 만들지
-             않는다). 파일 이름이 겹치면 연락서 폴더 쪽이 ` (2)` 로 비켜 간다.
-           · 🔴 남아 있는 글자를 **사람이 볼 수 있다** — 올린 직후 이 구역은 펼친 채로
-             남고(바로 아래 setIsUploadPanelOpen), 칸은 그 안에 그대로 서 있다.
+          🔴 **여기에 비우지 않는 칸이 하나 있었다** — 「폴더 이름 (선택)」이다. 2026-11-18 의
+          [파일 이름] 칸은 올린 뒤 비웠고 2026-11-26 이 그것을 뒤집었는데(「어디에 넣을지」는
+          분류와 같은 성격이라 연달아 올릴 때 다시 적게 하면 안 된다), 2026-12-10 에 **칸
+          자체가 없어졌다.** 비울 것도 남길 것도 없다.
         */
         // 앨범에서 고른 파일은 비운다. 안 비우면 다음 업로드가 방금 올린 파일을
         // 다시 집어 같은 파일이 두 번 올라간다. (촬영 쪽은 위에서 올라간 것만
@@ -854,10 +841,10 @@ function DatabaseFilesScreen({
         setIsUploadPanelOpen(true);
         // 목록은 서버가 만든다 — 화면에서 지어내지 않고 다시 받아 온다.
         router.refresh();
-        // 🔴 공유폴더 구역도 같은 자리에서 다시 읽게 한다 — 올린 사본이 **새로고침 없이**
-        //    보이도록(위 주석). 공유폴더에 못 들어갔거나 기능이 꺼져 있어도 안전하다 —
-        //    그때는 다시 읽어도 달라질 것이 없고, 읽기가 실패해도 이 알림은 그대로 남는다.
-        setContactFolderReloadToken((token) => token + 1);
+        // 🔴 **여기서 공유폴더 구역에도 「다시 읽어라」를 보냈다**(2026-10-05 ~ 2026-12-10).
+        //    올린 파일의 사본이 새로고침 없이 그 구역에 뜨게 하려던 것인데, 자동 사본이
+        //    없어져 **다시 읽어도 달라질 것이 한 글자도 없다.** 느린 사내 공유폴더를 공짜로
+        //    한 번 더 긁고, 코드가 「방금 뭔가 들어갔다」고 말하게 된다(state 선언부 주석).
 
         /**
          * 🔴 **썸네일이 다 올라간 뒤에 한 번 더 받아 온다.**
@@ -1205,55 +1192,47 @@ function DatabaseFilesScreen({
             )}
 
             {/*
-              🔴 **이 자리는 두 번 뜻이 바뀌었다.** 내력을 지우지 않고 이어 적는다.
+              🔴 **이 자리에 있던 칸이 2026-12-10 에 없어졌다.** 내력을 지우지 않고 이어 적는다.
                 · ~2026-11-18  「설명 (선택)」
                 · 2026-11-18   「파일 이름 (선택)」 — 저장될 **파일** 이름을 정하고
                                「거기에 작성되는 이름에 (1), (2) 로 번호가 붙도록」
-                · 2026-11-26   「폴더 이름 (선택)」 — 🔴 **지금.** 사용자 요청 그대로:
-                               「파일 이름이 아니라 폴더 이름을 적는 자리로 바꿔서, 적힌
-                                 폴더 이름으로 분류 폴더 아래에 폴더를 만들고 파일은 그
-                                 안에 저장되도록 해줘. (안 적혀 있다면 그대로 분류 안에
-                                 저장되면 돼.)」
+                · 2026-11-26   「폴더 이름 (선택)」 — 공유폴더 사본이 들어갈 하위 폴더 한 겹
+                · 2026-12-10   **없음.** 사용자 요청 그대로: 「파일올리기 할 때 폴더이름 칸을
+                               없애줘.」
 
-              🔴 **파일 이름을 정하는 기능이 없어졌다** — 번호 (1)(2) · 확장자 붙이기가
-              함께 빠졌고 올리는 파일은 고른 이름 그대로 올라간다(2026-11-18 이전과 같다).
-              사용자가 그렇게 정했다.
+              🔴 **같은 날 없어진 자동 복사와 한 세트다.** 그 칸이 정하던 것은 올린 파일이
+              공유폴더로 **자동 복사될 때** 어느 하위 폴더로 갈지뿐이었다. 그 복사가 없어진
+              뒤에도 칸을 두면 **적어도 아무 일이 안 일어나는 칸**이 되고, 그것은 적은 사람을
+              속이는 일이다. 통로 쪽에서 함께 죽은 것은 `?folder=` · INVALID_UPLOAD_FOLDER ·
+              domain/contact-folder-upload-folder-name.ts 다.
 
               🔴 **설명 기능을 없앤 것이 아니다.** 이미 적혀 있는 설명은 목록·뷰어에
               그대로 뜨고(StoredAttachmentList · AttachmentViewer), 올리기 통로도 지금껏
               처럼 `description` 질의값을 받는다. **올릴 때 적는 칸 하나**가 2026-11-18 에
               없어졌을 뿐이다.
-
-              🔴 적은 글자는 **사람의 공유폴더에 실제로 서는 폴더 이름**이 된다. 그래서
-              경로 글자를 막는 일이 모양새 문제가 아니다 — 막는 자리는 새로 짓지 않고
-              [연락서 폴더에 저장]의 이름 칸과 **같은 한 벌**을 쓴다
-              (domain/contact-folder-upload-folder-name.ts).
             */}
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-xs text-zinc-500 dark:text-zinc-400">폴더 이름 (선택)</span>
-              <input
-                type="text"
-                value={uploadFolder}
-                maxLength={CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH}
-                onChange={(event) => setUploadFolder(event.target.value)}
-                disabled={isUploading}
-                placeholder="예: 1차 측정 (비워 두면 분류 폴더에 바로)"
-                className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-950"
-              />
-            </label>
 
             {/*
-              🔴 **비우면 어떻게 되는지를 글로 알린다.** 「선택」이라고만 적어 두면 안 적은
-              사람은 파일이 어디로 갔는지 알 수 없다 — 지금까지와 같은 자리(분류 폴더)다.
-              🔴 여러 장일 때의 규칙도 적는다. 2026-11-26 전에는 여기에 「(1) (2) 번호가
-              붙습니다」가 서 있었는데, **그 번호가 없어졌다** — 적어 두지 않으면 여러 장을
-              올린 사람이 목록에서 번호를 찾는다.
+              🔴 **올리면 공유폴더에 바로 들어가던 것이 없어졌다**(2026-12-10) — 그 사실을
+              올리는 사람이 보는 자리에 적는다. 탐색기로 공유폴더를 직접 여는 분에게는
+              **아무 단추도 누르지 않으면 그 파일이 거기 없다.**
+
+              🔴 **줄마다 「공유폴더에 있는가」를 표시하지 않는 까닭**: 그것을 아는 길이 이
+              저장소에 없다. 「어느 공유폴더 파일이 어느 첨부의 사본인가」를 DB 에 적지 않기로
+              한 결정(연락서 조각 6)이 그대로이고, 공유폴더 구역이 읽는 것은 **파일 이름뿐**
+              이라 같은 이름의 남의 파일과 가릴 수 없다. 그래서 **줄 표시가 아니라 한 줄
+              안내**다 — 없는 지식을 화면이 아는 척하면 그것이 더 나쁘다.
+
+              🔴 **가리키는 단추는 오늘 실제로 서 있는 것**이다([DATA에 저장] — 아래 저장된
+              파일 목록의 각 줄). 아직 없는 단추 이름을 적어 두면 사람이 그것을 찾는다.
+              🔵 공유폴더 기능이 꺼진 환경에서는 그 단추가 아예 안 그려지므로 이 줄도 안 낸다.
             */}
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              적으면 <strong>분류 폴더 안에 그 이름의 폴더</strong>를 만들고 그 안에 넣습니다(공유폴더).
-              비워 두면 <strong>분류 폴더에 바로</strong> 들어갑니다. 여러 장을 한 번에 고르면{" "}
-              <strong>분류와 폴더가 모두에 똑같이</strong> 붙고, 파일 이름은 <strong>고른 그대로</strong>입니다.
-            </p>
+            {contactFolderEnabled && (
+              <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                올린 파일은 <strong>시스템에만</strong> 저장됩니다. 사내 공유폴더(연락서 폴더)에도 넣으려면
+                아래 저장된 파일 목록에서 <strong>[DATA에 저장]</strong>을 눌러 주세요.
+              </p>
+            )}
 
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               최대 {formatBytes(MAX_ATTACHMENT_SIZE_BYTES)} · 허용 형식{" "}

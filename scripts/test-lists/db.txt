@@ -105,6 +105,12 @@ src/lib/db/mutations/repair-cases-bulk-delete.integration.test.ts
 src/lib/db/mutations/repair-cases-restore.integration.test.ts
 src/lib/db/mutations/repair-cases-permanent-delete.integration.test.ts
 src/lib/db/mutations/repair-cases-purge.integration.test.ts
+# 🔴 2026-12-10 에 다섯째 축이 붙었다 — **올리기 길은 사내 공유폴더에 아무것도 안 쓴다.**
+# 그날 올리기 통로의 6단계(연락서 폴더 자동 사본)를 거뒀고, 그것을 **글자가 아니라 값으로**
+# 재는 자리가 여기다(통로 자체는 세션이 걸려 시험에서 부를 수 없다 — 그 파일 머리말).
+# 🔴 **실제 공유폴더에 닿지 않는다**: 설정(CONTACT_FOLDER_ARCHIVE_DIR)이 시험 환경에서
+# 비어 있다는 것을 먼저 못 박고, OS 임시 폴더를 넣었다가 끝나면 지우고 설정도 되돌린다.
+# 🔴 **세는 눈이 무는지**를 같은 설정으로 한 번 꽂아 보고 확인한다(표본 ③).
 src/lib/db/mutations/attachments.integration.test.ts
 src/lib/db/mutations/attachment-trash.integration.test.ts
 src/lib/db/queries/product-model-attachments.integration.test.ts

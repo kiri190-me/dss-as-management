@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 
 import {
+  CONTACT_FOLDER_CATEGORY_MAX_NAME_LENGTH,
+  CONTACT_FOLDER_FILE_MAX_NAME_LENGTH,
+  CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER,
   CONTACT_FOLDER_MAX_NAME_LENGTH,
   CONTACT_FOLDER_MAX_SYMPTOM_LENGTH,
+  CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH,
+  contactFolderCopyFileName,
   contactFolderName,
+  contactFolderUploadFolderName,
   matchesContactFolder,
   pickContactFolder,
   type ContactFolderNamingInput,
@@ -275,4 +281,130 @@ test("🔴 이름의 나머지가 다 달라도 인수번호가 같으면 그 �
   const human = "D260908 전혀 다른 고객사 다른모델 메모";
 
   assert.deepEqual(pickContactFolder("D260908", [human]), { status: "found", folderName: human });
+});
+
+/*
+ * ============================================================================
+ * 🔴 **아래 두 절은 2026-12-10 에 이사 온 것**이다
+ * ============================================================================
+ * 원래 자리는 `contact-folder-upload-folder-name.test.ts` 였고, 그 파일은 같은 날
+ * **재던 대상과 함께 없어졌다** — [파일 올리기]의 「폴더 이름 (선택)」 칸과 그 칸을 막던
+ * 거절형 검사자(`checkContactFolderUploadFolderName`)다. 쓰는 분이 공유폴더 자동 사본을
+ * 거두면서 그 칸도 함께 없앴다(api/repair-cases/[id]/attachments/route.ts 머리말 6절).
+ *
+ * 🔴 **그런데 여기 두 절이 재는 것은 살아 있다.** `contactFolderUploadFolderName` 과
+ * 그 길이 예산은 storage 쪽(copyIntoContactFolder 의 `uploadFolderName`)이 그대로 쓰고,
+ * 그 길은 지금도 세 통로가 부른다. 🔴 **없어진 칸과 함께 지웠으면 살아 있는 코드의 울타리가
+ * 조용히 사라졌을 것**이다 — 그래서 단언을 한 줄도 약하게 하지 않고 통째로 옮겼다.
+ *
+ * 🔴 **빠진 것은 거절형 쪽뿐**이다(경로 글자 · 감추는 이름 · 길이 · 다듬으면 빈 글자를
+ * **까닭 글귀로 돌려주던** 다섯 시험). 그 함수가 저장소에 없다. 다만 **같은 울타리가
+ * 치환형으로 한 겹 더 서 있고**, 아래 「거절 두 겹이 다 빠져도」 절이 바로 그것을 잰다 —
+ * 상한을 넘으면 자르고, 감추는 이름이면 폴더를 아예 짓지 않는다.
+ * ============================================================================
+ */
+
+describe("🔴 적은 폴더 이름의 다듬기 — 거절 두 겹이 다 빠져도 디스크가 지켜진다", () => {
+  test("🔵 안 적으면 폴더 이름이 없다 — 분류 폴더에 바로(2026-11-26 전과 같다)", () => {
+    for (const blank of ["", " ", "   ", "\t", FULLWIDTH_SPACE, null, undefined]) {
+      assert.equal(
+        contactFolderUploadFolderName(blank),
+        null,
+        `「${JSON.stringify(blank)}」로 폴더를 만들려 든다`
+      );
+    }
+  });
+
+  test("🔵 가운데 **보통 공백**은 막지 않는다 — 「1차 측정」은 멀쩡한 폴더 이름이다", () => {
+    assert.equal(contactFolderUploadFolderName("1차 측정"), "1차 측정");
+  });
+
+  test("🔵 앞뒤 공백은 걷는다 — 적다가 남긴 공백이 폴더 이름에 박히지 않는다", () => {
+    assert.equal(contactFolderUploadFolderName("  1차 측정  "), "1차 측정");
+  });
+
+  test("경로를 깨지 않는 금지 글자는 공백이 된다 — 막지 않고 다듬는다", () => {
+    assert.equal(contactFolderUploadFolderName("2026:11 점검"), "2026 11 점검");
+    assert.equal(contactFolderUploadFolderName("1차*측정?"), "1차 측정");
+  });
+
+  test("끝의 점은 걷힌다 — 윈도우가 받지 않는 이름이다", () => {
+    assert.equal(contactFolderUploadFolderName("1차 측정."), "1차 측정");
+    assert.equal(contactFolderUploadFolderName("1차 측정 . "), "1차 측정");
+  });
+
+  test("🔴 마지막 자리는 **자른다 · 던지지 않는다** — 거절 두 겹이 다 빠져도 예산이 지켜진다", () => {
+    const tooLong = "가".repeat(CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH + 10);
+    const made = contactFolderUploadFolderName(tooLong);
+    assert.equal(made?.length, CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH, "상한을 넘는 폴더가 선다");
+  });
+
+  test("🔴 **감추는 이름은 폴더로도 안 짓는다** — 거절 한 겹이 빠져도 숨은 폴더가 안 선다", () => {
+    for (const hidden of [".측정", "~$측정", "Thumbs.db", "desktop.ini"]) {
+      assert.equal(
+        contactFolderUploadFolderName(hidden),
+        null,
+        `「${hidden}」로 폴더를 짓는다 — 만들어도 목록에 안 뜬다`
+      );
+    }
+  });
+
+  test("한글은 모아쓴(NFC) 모양으로 나온다 — 디스크에 두 모양이 섞이지 않게", () => {
+    const decomposed = "측정".normalize("NFD");
+    assert.notEqual(decomposed, "측정", "표본: NFD 로 안 풀렸다");
+    assert.equal(contactFolderUploadFolderName(decomposed), "측정");
+  });
+});
+
+describe("🔴 경로 예산 — 한 겹이 늘면 파일 이름 상한이 내려간다", () => {
+  test("🔴 폴더를 적었을 때의 가장 긴 경로가 엑셀의 218 자 안이다", () => {
+    // 루트(49) + `\` + 폴더 이름(72) + `\` + 분류 폴더(10) + `\` + **적은 폴더(20)** +
+    // `\` + 파일 이름(63). 🔴 넷을 **동시에** 가정한 최악이다(조각 11 과 같은 보수성).
+    const worst =
+      49 +
+      1 +
+      CONTACT_FOLDER_MAX_NAME_LENGTH +
+      1 +
+      CONTACT_FOLDER_CATEGORY_MAX_NAME_LENGTH +
+      1 +
+      CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH +
+      1 +
+      CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER;
+
+    assert.equal(worst, 218, "계산이 달라졌다 — 상한을 다시 뽑고 주석의 근거를 고칠 것");
+    assert.ok(worst <= 218, `엑셀이 열지 못하는 길이다: ${worst} 자`);
+    assert.ok(worst <= 260, `탐색기 한도를 넘는다: ${worst} 자`);
+    // 🔴 한 겹이 늘어난 만큼 **정확히** 내려갔다 — 폴더 이름 + 구분자 하나.
+    assert.equal(
+      CONTACT_FOLDER_FILE_MAX_NAME_LENGTH - CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER,
+      CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH + 1
+    );
+    assert.equal(CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER, 63);
+  });
+
+  test("🔴 폴더를 **안 적으면** 파일 이름 상한이 한 글자도 안 달라진다", () => {
+    // 2026-11-26 전의 모든 부르는 쪽이 이 길이다 — 인자를 안 준다.
+    const long = `${"가".repeat(200)}.jpg`;
+    const before = contactFolderCopyFileName(long);
+    assert.ok(before !== null);
+    assert.equal(before.length, CONTACT_FOLDER_FILE_MAX_NAME_LENGTH - " (999)".length);
+  });
+
+  test("🔴 폴더를 적으면 줄기가 그만큼 더 잘린다 — 확장자는 그대로다", () => {
+    const long = `${"가".repeat(200)}.jpg`;
+    const inFolder = contactFolderCopyFileName(long, CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER);
+    assert.ok(inFolder !== null);
+    assert.equal(inFolder.length, CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER - " (999)".length);
+    assert.ok(inFolder.endsWith(".jpg"), `확장자가 잘렸다: ${inFolder}`);
+  });
+
+  test("🔵 짧은 이름은 **둘 다에서 한 글자도 안 달라진다** — 늘 자르는 것이 아니다", () => {
+    for (const name of ["IMG_2847.jpg", "점검표.xlsx", "파형.csv"]) {
+      assert.equal(contactFolderCopyFileName(name), name);
+      assert.equal(
+        contactFolderCopyFileName(name, CONTACT_FOLDER_FILE_MAX_NAME_LENGTH_IN_UPLOAD_FOLDER),
+        name
+      );
+    }
+  });
 });

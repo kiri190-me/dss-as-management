@@ -18,19 +18,12 @@ import {
   attachmentCategoryLabels,
   isAttachmentCategory,
   isAttachmentCategoryAllowedForOwner,
-  type AttachmentCategory,
 } from "@/lib/domain/attachment-category";
 import { buildAttachmentStoredPath } from "@/lib/domain/attachment-path";
-import { checkContactFolderUploadFolderName } from "@/lib/domain/contact-folder-upload-folder-name";
 import { createAttachmentRecord } from "@/lib/db/mutations/attachments";
 import { getAttachmentUploadTarget } from "@/lib/db/queries/attachments";
-import { getRepairCaseContactFolderKeyById } from "@/lib/db/queries/repair-cases";
-import {
-  copyIntoContactFolder,
-  resolveContactFolderArchiveRoot,
-} from "@/lib/storage/contact-folder-archive";
 import { getAttachmentStorage } from "@/lib/storage/local-fs-adapter";
-import { AttachmentTooLargeError, type StorageAdapter } from "@/lib/storage/storage-adapter";
+import { AttachmentTooLargeError } from "@/lib/storage/storage-adapter";
 
 /**
  * ============================================================================
@@ -115,40 +108,37 @@ import { AttachmentTooLargeError, type StorageAdapter } from "@/lib/storage/stor
  * authorization.ts 의 isBlockedByShipmentLock · auth/procedure-case-execution-
  * authorization.ts 의 isBlockedByCaseLock.
  *
- * ── 6) 사내 공유폴더(연락서 폴더)에 사본 (2026-10-05 연락서 조각 6) ───────
- * 시스템 창고의 파일은 디스크 이름이 첨부 ID(UUID)라 사람이 탐색기에서 찾을 수
- * 없다. 그래서 그 건의 **연락서 폴더에 사람이 읽는 이름으로 사본을 하나 더** 꽂는다.
- * 사용자가 「양방향」을 고른 결과이고, 같은 파일이 두 곳에 있게 되는 것을 **알고
- * 고른 것**이다(그래야 공유폴더 목록의 [열기]로 그 파일을 열 수 있다).
+ * ── 6) 공유폴더 자동 사본은 **없어졌다** (2026-12-10 사용자 요청) ─────────
+ * 2026-10-05(연락서 조각 6)부터 2026-12-10 까지, 이 통로에는 **6단계**가 있었다 —
+ * DB 기록이 끝난 **직후 같은 요청 안에서** 그 건의 연락서 폴더(사내 공유폴더)에 사람이
+ * 읽는 이름으로 사본을 하나 더 꽂았다. 🔴 **그 자동 복사를 통째로 걷어냈다.** 쓰는 분의
+ * 말 그대로다 — 「[파일 올리기]로 올린 파일들이 바로 공유폴더에 저장되지 않도록 해줘.」
  *
- * 🔴 **DB 보다 뒤다.** 순서를 바꾸면 DB 기록이 실패했을 때 공유폴더에 주인 없는
- * 사본이 남는다 — 그것은 앱이 지울 수 없는 자리다(사람의 서류함이라 지우지 않는다).
+ * 🔴 **설정으로 끈 것이 아니다.** 부르는 자리와 그 자리만 거들던 것들을 함께 걷어냈다:
+ *   · `copyToContactFolder` 함수 · 응답의 `contactFolderCopy` 칸 ·
+ *     `ContactFolderCopyNote` / `…PlaceNote` 두 타입
+ *   · 「폴더 이름 (선택)」을 받던 `?folder=` · 실패 코드 `INVALID_UPLOAD_FOLDER` ·
+ *     그 검사자 한 벌(domain/contact-folder-upload-folder-name.ts — 파일째 없앴다)
+ * 🔴 **그 칸이 함께 죽은 까닭**: 그 칸이 정하던 것은 **이 자동 복사가 어느 하위 폴더로
+ * 갈지**뿐이었다. 복사가 없어지면 적어도 아무 일이 일어나지 않는 칸이 되고, 효과 없는
+ * 칸이 화면에 서 있으면 적은 사람이 속는다(쓰는 분이 같은 날 그 칸도 없애 달라고 했다).
  *
- * 🔴 **실패해도 올리기는 성공(201)으로 끝낸다.** 시스템 창고에는 이미 들어갔고
- * 감사도 남았다. 공유폴더가 느리거나 꺼졌다고 올리기를 되돌리면, 사람은 멀쩡히
- * 저장된 파일을 다시 올리게 된다. 대신 **무슨 일이 있었는지 응답에 싣는다**
- * (`contactFolderCopy`) — 화면이 「시스템에는 저장했지만 공유폴더에는 …」을 낸다.
+ * 🔴 **잃는 것 — 「올리면 바로 탐색기에 보인다」가 없어졌다.** 공유폴더를 직접 여는
+ * 사람에게는 **사람이 저장 단추를 누르기 전까지** 그 파일이 없다. 목록에서 「이 첨부가
+ * 공유폴더에 있는가」를 아는 길은 애초에 없다 — DB 에 「어느 파일이 어느 첨부의
+ * 사본인가」를 적지 않기로 한 결정(조각 6)이 그대로이기 때문이다. 그래서 화면은 표시가
+ * 아니라 **[파일 올리기] 칸 아래의 한 줄 안내**로 그 사실을 알린다(FilesScreen.tsx).
  *
- * 🔴 **연락서 폴더를 만들지 않는다.** 없으면 `no-folder` 로 건너뛴다 — 폴더 만들기는 사람이
- * [폴더 만들고 열기]를 누른 그때뿐이고, 폴더가 늘어나는 것은 사람이 보고 정할 일이다.
+ * 🔴 **공유폴더로 가는 길 자체는 살아 있다** — 저장된 파일 줄의 [DATA에 저장]
+ * (api/attachments/[id]/contact-folder) · 가리킨 서류의 [연락서 폴더에 저장]
+ * (api/repair-cases/[id]/share-docs/contact-folder) · 연락서 서식(service-report) 이다.
+ * 꽂는 셈(storage/contact-folder-archive.ts)도 한 글자도 안 건드렸다 — **이 통로가 더
+ * 이상 부르지 않을 뿐**이고, 그 함수에는 지금도 다른 부르는 자리가 셋 있다.
  *
- * 🔴 **그 안의 분류 폴더는 만든다** (2026-10-05 조각 11) — `연락서폴더/인수 사진/…` 처럼
- * 그 파일의 **한글 이름표**로 된 하위 폴더에 꽂는다. 쓰는 분류만 그때그때 생기고, 만들지
- * 못하면(같은 이름의 파일이 막고 있다) 폴더 바로 아래에 꽂은 뒤 그 사실을 응답에 싣는다.
- * 규율 전부는 storage/contact-folder-archive.ts 에 있다 — 이 통로는 분류만 넘긴다.
- *
- * 🔴 **그 안에 한 겹 더 설 수 있다** (2026-11-26) — 올리는 사람이 [파일 올리기]의
- * 「폴더 이름 (선택)」에 적은 이름이고, `?folder=` 로 받는다. 🔴 **이 통로가 하는 일은
- * 둘뿐**이다: 쓸 수 없는 이름을 **본문을 받기 전에** 거절하고(아래 INVALID_UPLOAD_FOLDER),
- * 적힌 글자를 storage 에 그대로 넘긴다. 다듬기 · 상한 · 만들기 규율은 거기 한 자리에 있다.
- * 🔴 **안 적으면 한 글자도 달라지지 않는다** — 분류 폴더에 바로 꽂힌다.
- *
- * 🔴 **설정(CONTACT_FOLDER_ARCHIVE_DIR)이 비면 아무 일도 하지 않는다** — 기능이 꺼진
- * 환경에서는 DB 조회도 파일 읽기도 하지 않고 응답에 그 칸이 아예 붙지 않는다.
- *
- * 🔴 **DB 에 「어느 파일이 어느 첨부의 사본인가」를 적지 않는다.** 적는 순간 지우기
- * 동기화 요구가 따라오고, 앱이 사람의 서류함에서 파일을 지우게 된다. 한쪽에서 지워도
- * 다른 쪽은 그대로 둔다 — 그것이 사본의 뜻이다(휴지통 확인창이 그 사실을 알린다).
+ * 🔴 **되살리려거든 그 자리가 어디였는지**: 5단계(createAttachmentRecord) 바로 뒤,
+ * 201 응답 바로 앞이었다. 차례가 그랬던 까닭은 「DB 보다 뒤」여야 DB 기록이 실패했을 때
+ * 사람의 서류함에 주인 없는 사본이 남지 않기 때문이고, 사본이 실패해도 201 이었던 까닭은
+ * 시스템 창고에는 이미 들어갔기 때문이다. 🔴 되살리는 것은 **사용자 결정을 뒤집는 일**이다.
  * ============================================================================
  */
 
@@ -167,8 +157,9 @@ type FailureCode =
   | "INVALID_CATEGORY"
   | "CATEGORY_NOT_ALLOWED_FOR_OWNER"
   | "INVALID_FILE_NAME"
-  /** 🔴 적은 **폴더 이름**이 쓸 수 없다(2026-11-26 — 「폴더 이름 (선택)」). */
-  | "INVALID_UPLOAD_FOLDER"
+  // 🔴 "INVALID_UPLOAD_FOLDER" 가 여기 없는 것도 빠뜨린 것이 아니다 — 2026-12-10 에 뺐다
+  //    (머리말의 6절). 「폴더 이름 (선택)」 칸이 공유폴더 자동 사본과 함께 없어졌고,
+  //    화면은 이 코드를 따로 다루지 않았다(돌려준 까닭 글귀를 그대로 띄웠을 뿐이다).
   | "EXTENSION_NOT_ALLOWED"
   | "EXTENSION_NOT_ALLOWED_FOR_CATEGORY"
   | "EMPTY_BODY"
@@ -186,115 +177,6 @@ function fail(status: number, code: FailureCode, message: string): NextResponse 
 
 const MAX_ORIGINAL_FILE_NAME_LENGTH = 255;
 const MAX_DESCRIPTION_LENGTH = 500;
-
-/**
- * 공유폴더 사본의 결과 — 🔴 **응답에 절대 경로 · 루트 값을 담는 칸이 없다.** 나가는 것은
- * 디스크에 실제로 쓴 **파일 이름**과 경로 없는 짧은 사유뿐이다.
- * 설정이 비어 기능이 꺼져 있으면 이 칸 자체가 응답에 붙지 않는다(null).
- */
-type ContactFolderCopyNote =
-  | ({ status: "copied"; fileName: string } & ContactFolderCopyPlaceNote)
-  | ({ status: "unchanged"; fileName: string } & ContactFolderCopyPlaceNote)
-  /** 🔴 연락서 폴더가 아직 없다 — 만들지 않고 건너뛰었다. */
-  | { status: "no-folder" }
-  /** 맞는 폴더가 여럿이라 어디에 넣을지 앱이 고르지 않았다. */
-  | { status: "multiple" }
-  | { status: "failed"; reason: string };
-
-/**
- * **어느 분류 폴더에** 꽂았는가 (조각 11). 🔴 여기에도 경로가 없다 — 나가는 것은 분류
- * 이름표 한 조각뿐이고, 연락서 폴더 이름도 루트도 담지 않는다.
- *
- * `categoryFolderName` 이 null 이면 **연락서 폴더 바로 아래**에 꽂혔다는 뜻이고,
- * `categoryFolderBlockedByFile` 이 참이면 같은 이름의 **파일**이 그 자리를 막고 있었다는
- * 뜻이다(사람이 탐색기에서 치워야 한다).
- */
-type ContactFolderCopyPlaceNote = {
-  categoryFolderName: string | null;
-  categoryFolderBlockedByFile: boolean;
-  /**
-   * 🔴 사람이 적은 폴더 한 겹(2026-11-26). **적었을 때만** 둘이 붙는다 — 안 적은 사람의
-   * 응답은 2026-11-26 전과 한 글자도 다르지 않다. 담는 것은 **그 사람이 방금 적은 글자**
-   * 뿐이고, 연락서 폴더 이름도 루트도 여전히 담지 않는다.
-   */
-  uploadFolderName?: string | null;
-  uploadFolderBlockedByFile?: boolean;
-};
-
-const CONTACT_FOLDER_COPY_CASE_GONE_REASON = "수리 건 정보를 읽지 못해 연락서 폴더를 찾을 수 없습니다.";
-const CONTACT_FOLDER_COPY_UNEXPECTED_REASON = "공유폴더에 사본을 넣는 중 문제가 발생했습니다.";
-
-/**
- * 방금 올린 파일의 사본을 그 건의 연락서 폴더에 꽂는다. 🔴 **절대 던지지 않는다** —
- * 여기서 무슨 일이 생겨도 올리기는 이미 끝났고 응답은 201 이어야 한다.
- *
- * ⚠️ 여기서 파일을 **한 번 더 읽는다**(최대 20MB). 받을 때는 스트림으로 흘려보냈지만,
- * 사본은 이미 디스크에 앉은 파일에서 뜬다 — 같은 바이트가 공유폴더로 가야 하고, 「내용이
- * 같으면 새로 쓰지 않는다」 판정에도 바이트가 필요하다. 올리기 한 번에 잠깐 머무는 양이고
- * 상한(MAX_ATTACHMENT_SIZE_BYTES)이 그것을 묶어 둔다.
- */
-async function copyToContactFolder(input: {
-  storage: StorageAdapter;
-  repairCaseId: string;
-  storedPath: string;
-  originalFileName: string;
-  /** 🔴 분류 — 그 **한글 이름표**로 된 하위 폴더에 꽂힌다(조각 11). */
-  category: AttachmentCategory;
-  /**
-   * 🔴 사람이 적은 폴더 이름 — 분류 폴더 **안에** 한 겹 더 선다(2026-11-26). 빈 글자면
-   * 아무 일도 하지 않는다(= 분류 폴더에 바로). 다듬기 · 상한은 storage 가 domain 을 거쳐
-   * 한 자리에서 한다 — 여기서는 **적힌 글자를 그대로 넘기기만** 한다.
-   */
-  uploadFolderName: string;
-}): Promise<ContactFolderCopyNote | null> {
-  // 🔴 기능이 꺼진 환경에서는 올리기가 한 글자도 달라지지 않는다 — DB 도 디스크도 보지 않는다.
-  if (resolveContactFolderArchiveRoot() === null) return null;
-
-  try {
-    // 찾는 열쇠는 인수번호 하나뿐이다(domain/contact-folder-naming.ts 머리말).
-    const key = await getRepairCaseContactFolderKeyById(input.repairCaseId);
-    if (!key) return { status: "failed", reason: CONTACT_FOLDER_COPY_CASE_GONE_REASON };
-
-    const bytes = new Uint8Array(await new Response(await input.storage.read(input.storedPath)).arrayBuffer());
-    const result = await copyIntoContactFolder({
-      intakeNumber: key.intakeNumber,
-      category: input.category,
-      originalFileName: input.originalFileName,
-      uploadFolderName: input.uploadFolderName,
-      bytes,
-    });
-
-    if (result.status === "copied" || result.status === "unchanged") {
-      return {
-        status: result.status,
-        fileName: result.fileName,
-        categoryFolderName: result.categoryFolderName,
-        categoryFolderBlockedByFile: result.categoryFolderBlockedByFile,
-        // 🔴 적었을 때만 붙는다 — storage 가 안 실어 보내면 여기서도 안 붙는다.
-        ...(result.uploadFolderBlockedByFile === undefined
-          ? {}
-          : {
-              uploadFolderName: result.uploadFolderName ?? null,
-              uploadFolderBlockedByFile: result.uploadFolderBlockedByFile,
-            }),
-      };
-    }
-    if (result.status === "no-folder") return { status: "no-folder" };
-    if (result.status === "multiple") return { status: "multiple" };
-    // 루트를 먼저 보았으므로 disabled 에 닿지 않지만, 상태가 하나 늘면 컴파일러가 짚게 둔다.
-    if (result.status === "disabled") return null;
-    return { status: "failed", reason: result.reason };
-  } catch (error) {
-    // 🔴 사유에도 **로그에도** 오류 message 를 쓰지 않는다 — fs 오류의 message 에는 전체
-    //    경로가 들어 있어, 통째로 찍으면 운영 로그에 사내 폴더 구조가 남는다. 남기는 것은
-    //    오류 이름과 수리 건 id 뿐이다(조각 7 의 services/create-repair-case.ts 와 같은 모양).
-    console.error("연락서 폴더 사본 실패", {
-      repairCaseId: input.repairCaseId,
-      name: error instanceof Error ? error.name : typeof error,
-    });
-    return { status: "failed", reason: CONTACT_FOLDER_COPY_UNEXPECTED_REASON };
-  }
-}
 
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   // ── 1) 본문을 받기 전에 끝내야 하는 확인들 ────────────────────────────
@@ -354,20 +236,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return fail(400, "INVALID_FILE_NAME", "파일 이름이 비어 있거나 너무 깁니다.");
   }
 
-  /**
-   * 🔴 **사람이 적은 폴더 이름**(2026-11-26 — [파일 올리기]의 「폴더 이름 (선택)」).
-   * 적혀 있으면 공유폴더의 분류 폴더 **안에** 그 이름으로 한 겹 더 만들고 거기에 꽂는다.
-   *
-   * 🔴 **본문을 받기 전에** 본다(이 파일 머리말의 차례 1). 화면도 아이폰 사진을 굽기 전에
-   * 같은 함수로 보지만, 주소는 아무 웹페이지나 만들 수 있으므로 여기서 다시 본다 —
-   * 🔴 **까닭 글귀를 두 곳에서 지어 적지 않는 것**이 핵심이다(그 함수 머리말).
-   * 🔴 안 적으면 빈 글자이고, 그때는 아무것도 달라지지 않는다(분류 폴더에 바로).
-   */
-  const uploadFolderName = (searchParams.get("folder") ?? "").trim();
-  const uploadFolderReason = checkContactFolderUploadFolderName(uploadFolderName);
-  if (uploadFolderReason !== null) {
-    return fail(400, "INVALID_UPLOAD_FOLDER", uploadFolderReason);
-  }
+  // 🔴 여기에 2026-11-26~2026-12-10 사이에는 관문이 하나 더 있었다 — `?folder=` 로 받은
+  //    「폴더 이름 (선택)」을 checkContactFolderUploadFolderName 으로 보고 쓸 수 없으면
+  //    400 INVALID_UPLOAD_FOLDER 로 거절했다. 그 칸이 정하던 것은 **공유폴더 자동 사본이
+  //    어느 하위 폴더로 갈지**뿐이라, 사본이 없어진 지금은 받을 값 자체가 없다(머리말 6절).
+  //    🔴 **지금은 `?folder=` 가 와도 조용히 무시한다** — 예전 화면이 떠 있는 탭에서 온
+  //    요청을 400 으로 거절하면 올리기가 통째로 막힌다. 파일은 그대로 저장되고, 달라지는
+  //    것은 「공유폴더에 사본이 안 간다」 하나뿐이다.
 
   const extension = normalizeFileExtension(originalFileName);
   // 전체 허용목록(14종) 관문. 🔴 **형식을 가리지 않는 분류는 이 관문을 지나지
@@ -472,16 +347,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return fail(500, "RECORD_FAILED", "파일 기록을 저장하는 중 문제가 발생했습니다.");
   }
 
-  // ── 6) 그 다음에 공유폴더 사본 (DB보다 뒤 — 파일 상단 6) 참조) ─────────
-  // 🔴 이 결과가 무엇이든 올리기는 201 이다. 실어 보내기만 한다.
-  const contactFolderCopy = await copyToContactFolder({
-    storage,
-    repairCaseId: target.id,
-    storedPath,
-    originalFileName,
-    category,
-    uploadFolderName,
-  });
+  // 🔴 **여기가 6단계가 서 있던 자리다**(2026-10-05 ~ 2026-12-10). DB 기록 바로 뒤 ·
+  //    201 바로 앞에서 그 건의 연락서 폴더에 사본을 꽂았고, 2026-12-10 사용자 요청으로
+  //    통째로 없앴다 — 까닭과 함께 죽은 것들은 이 파일 머리말의 6절에 있다.
+  //    🔴 **이 통로가 공유폴더에 닿는 길은 이제 한 가닥도 없다.**
 
   return NextResponse.json(
     {
@@ -492,8 +361,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       fileSize: written.size,
       checksumSha256: written.sha256,
       uploadedAt: created.uploadedAt,
-      // 기능이 꺼져 있으면 이 칸이 아예 붙지 않는다 — 화면도 아무 말을 하지 않는다.
-      ...(contactFolderCopy === null ? {} : { contactFolderCopy }),
+      // 🔴 `contactFolderCopy` 칸은 2026-12-10 에 사라졌다(위 6단계와 함께). 화면 쪽
+      //    읽개(components/…/contact-folder-copy-notice.ts 의 readContactFolderCopyNote)는
+      //    모르는 모양을 null 로 읽으므로, 옛 화면이 떠 있어도 거짓말을 하지 않는다.
     },
     { status: 201 }
   );
