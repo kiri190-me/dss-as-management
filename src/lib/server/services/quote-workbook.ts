@@ -132,13 +132,15 @@ async function fillQuoteWorkbookFor(
      */
     powerTestExcluded: quote.powerTestExcluded,
     /**
-     * 제너레이터에서 수리 작업을 하나도 고르지 않은 장이면 「② 수리 작업」을
-     * 머리글까지 지운다(2026-09-15 사용자). 판정은 도메인 한 곳이다 — 미리보기와
-     * 수정 화면이 같은 함수를 본다. 매쳐 채우개는 이 값을 받지 않는다(그 양식의
-     * 수리작업에는 기본 목록이 있고, 도메인도 매쳐에는 늘 거짓을 준다).
+     * 수리 작업을 하나도 고르지 않은 장이면 「② 수리 작업」(매쳐는 「2) 수리작업」)을
+     * 머리글까지 지운다(2026-09-15 사용자 · 매쳐까지 2026-12-10). 판정은 도메인 한
+     * 곳이다 — 미리보기와 수정 화면이 같은 함수를 본다.
+     *
+     * 🔴 **생성기 셋이 모두 이 값을 받는다.** 예전에는 매쳐 채우개만 받지 않았는데,
+     * 그 양식의 수리작업 기본 목록이 「빈 묶음」일 때 지워진다는 것이 2026-12-10 에
+     * 드러났다(domain/quote-work-scope-suppression.ts 의 그 까닭).
      */
     repairSectionDropped: isRepairSectionDropped({
-      equipmentKind: quote.laborEquipmentKind,
       chosenRepairTaskCount: quote.repairTasks.length,
     }),
     /**

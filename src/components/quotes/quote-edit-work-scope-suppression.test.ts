@@ -96,12 +96,16 @@ describe("판정을 부르는 자리", () => {
   });
 
   test("🔴 「수리 작업 빠짐」은 저장될 그 목록(selectedTasks)의 수로 도메인이 정한다", () => {
+    // 🔴 2026-12-10 에 장비 종류(laborKind)를 넘기지 않게 됐다 — 양식 넷이 같은 규칙이라
+    // 가를 것이 없다(도메인 isRepairSectionDropped 의 그 까닭). 화면이 제 갈래를 다시
+    // 만들면 매쳐 견적서에서 화면과 파일이 또 어긋난다.
     assert.ok(
       form.includes(
-        "const repairSectionDropped = isRepairSectionDropped({ equipmentKind: laborKind, chosenRepairTaskCount: selectedTasks.length, });"
+        "const repairSectionDropped = isRepairSectionDropped({ chosenRepairTaskCount: selectedTasks.length, });"
       ),
       "수리 작업 빠짐을 도메인으로 정하지 않는다"
     );
+    assert.ok(!/isRepairSectionDropped\(\{ equipmentKind/.test(form), "화면이 다시 장비 종류로 가른다");
     assert.equal(form.split("isRepairSectionDropped(").length - 1, 1, "판정을 부르는 곳이 하나가 아니다");
     // 미리보기도 같은 값을 받는다 — 둘이 다르면 미리보기와 받아 본 문서가 다른 종이다.
     assert.ok(

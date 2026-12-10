@@ -2917,13 +2917,15 @@ export default function QuoteEditForm({
   );
 
   /**
-   * 제너레이터 견적서에서 수리 작업을 하나도 고르지 않았는가 — 그러면 「2) 수리
-   * 작업」이 문서에서 빠진다(domain/quote-work-scope-suppression.ts). 고른 작업은
-   * 저장되는 그 목록(selectedTasks)으로 센다 — 저장된 견적서를 그리는 쪽이 세는
-   * repairTasks 가 곧 이것이다.
+   * 수리 작업을 하나도 고르지 않았는가 — 그러면 「2) 수리 작업」이 문서에서 빠진다
+   * (domain/quote-work-scope-suppression.ts). 고른 작업은 저장되는 그 목록
+   * (selectedTasks)으로 센다 — 저장된 견적서를 그리는 쪽이 세는 repairTasks 가 곧
+   * 이것이다.
+   *
+   * 🔴 **장비 종류로 갈리지 않는다**(2026-12-10 — 그 전에는 매쳐만 빠지지 않았다).
+   * 양식 넷이 같은 규칙이라 가를 것이 없다.
    */
   const repairSectionDropped = isRepairSectionDropped({
-    equipmentKind: laborKind,
     chosenRepairTaskCount: selectedTasks.length,
   });
 

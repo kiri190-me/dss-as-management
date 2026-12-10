@@ -117,6 +117,22 @@ function rowsWithText(filled: Filled, column: string, wanted: string): number[] 
 }
 
 /**
+ * 그 머리글 **바로 아래로 C열이 줄임표(`-`)인 동안** 이어지는 D열 글자들 — 한 묶음의
+ * 항목 줄이다(채우개가 자리를 찾는 규칙과 같다. quote-sheet-layout.ts 의 findItemBlock).
+ * 행을 박지 않는 것이 핵심이다 — 묶음 하나를 없애면 그 아래가 통째로 당겨 올라온다.
+ */
+function linesUnder(filled: Filled, header: string): string[] {
+  const rows = rowsWithText(filled, "D", header);
+  assert.equal(rows.length, 1, `"${header}" 머리글이 하나가 아니다`);
+  const lines: string[] = [];
+  for (let row = rows[0] + 1; row <= 120; row += 1) {
+    if (filled.text(`C${row}`) !== "-") break;
+    lines.push(filled.text(`D${row}`) ?? "");
+  }
+  return lines;
+}
+
+/**
  * 「서류작업」 줄의 **묶음 번호**(B열). 🔴 번호는 줄임표의 C열이 아니라 B열이다.
  * 행을 박지 않고 글자로 찾는다 — 통전검사를 없애면 이 줄이 당겨 올라온다.
  */
@@ -445,6 +461,31 @@ test("🔴 수리 작업 없앰: 머리글이 사라지고 번호가 당겨지�
   }
   assert.equal(sums.length, 1, "합계 수식을 찾지 못했다");
   assert.ok(sums[0] < supply[0] - 1, `합계 범위가 절사 줄까지 삼켰다 — 순환 참조가 된다 (끝: ${sums[0]}행)`);
+});
+
+/**
+ * 🔴 **바뀌는 것은 ② 하나뿐이다.** 「빈 묶음은 양식의 기본 목록 그대로」는 ①·③ 에서
+ * 그대로 살아 있어야 한다(위 「빈 묶음은 양식 그대로 남는다」와 같은 규칙).
+ *
+ * 🔵 **한 시험에서 함께 재는 까닭** — ② 가 사라졌는지만 보면 셋이 다 사라지는 결함도
+ * 그대로 통과한다. 그런 문서는 작업 내역이 통째로 빈 채로 고객사에 나간다.
+ */
+test("🔴 수리 작업만 없앤다 — 빈 조사·통전은 양식의 기본 목록 그대로 나간다", { skip }, () => {
+  const input: OhQuoteInput = { ...BASE, parts: parts(2, "부품"), overhaulParts: parts(2, "OH부품") };
+  const plain = fill(input);
+  const dropped = fill({ ...input, repairSectionDropped: true });
+  assertSheetIsSound(dropped);
+
+  // 🔵 먼저 무엇을 재는지 — 없애기 전에는 ② 머리글이 있고 ①·③ 에 양식의 기본 목록이 있다.
+  assert.equal(rowsWithText(plain, "D", "OH 및 수리 작업").length, 1, "잴 대상이 애초에 없다");
+  assert.equal(linesUnder(plain, "인수 조사").length, 3, "양식의 조사 기본 목록이 비었다");
+  assert.deepEqual(linesUnder(plain, POWER_TEST_HEADER), TEMPLATE_POWER_TEST);
+
+  assert.deepEqual(rowsWithText(dropped, "D", "OH 및 수리 작업"), [], "줄 없는 머리글이 남았다");
+
+  // 🔴 ①·③ 은 번호만 당겨지고 줄은 한 줄도 달라지지 않는다.
+  assert.deepEqual(linesUnder(dropped, "인수 조사"), linesUnder(plain, "인수 조사"));
+  assert.deepEqual(linesUnder(dropped, POWER_TEST_HEADER), TEMPLATE_POWER_TEST);
 });
 
 test("🔴 수리 작업·통전검사 둘 다 없앰: 인수 조사 다음이 곧 ② 서류작업이다", { skip }, () => {

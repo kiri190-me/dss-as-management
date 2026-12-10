@@ -667,8 +667,8 @@ describe("단가를 화면 칸에 넣기", () => {
  * 작업 내역의 어느 묶음이 문서에서 빠지는가 — 화면 판정과 문서 판정이 같은 답인가
  * ============================================================================
  * 수정 화면은 이 함수로 「3) 통전작업」·「2) 수리 작업」 칸을 감춘다(QuoteEditForm).
- * 문서 쪽은 xlsx 생성기 셋이 각자 판정 줄을 적는다 — 제너레이터 둘은
- * `REPAIR: input.repairSectionDropped === true` 까지, 매쳐는 통전작업만.
+ * 문서 쪽은 xlsx 생성기 셋이 각자 판정 줄을 적는다 — 🔴 2026-12-10 부터 **셋이 같은
+ * 줄**이다(그전에는 매쳐만 `REPAIR:` 가 빠져 있었다).
  * 둘이 어긋나면 "화면에서는 사라졌는데 문서에는 찍혀 나가는" 칸이 생긴다 — 이
  * 시험이 그 자리를 붙잡는다. 두 겹으로 본다:
  *
@@ -749,34 +749,39 @@ describe("「① 조사작업」을 빼는가 — 손대서 비웠을 때만", (
   });
 });
 
-describe("「② 수리 작업」이 빠지는가 — 제너레이터에서 수리 작업을 하나도 안 골랐을 때", () => {
-  test("🔴 제너레이터: 0개면 빠지고, 하나라도 골랐으면 남는다", () => {
-    assert.equal(isRepairSectionDropped({ equipmentKind: "GENERATOR", chosenRepairTaskCount: 0 }), true);
-    assert.equal(isRepairSectionDropped({ equipmentKind: "GENERATOR", chosenRepairTaskCount: 1 }), false);
-    assert.equal(isRepairSectionDropped({ equipmentKind: "GENERATOR", chosenRepairTaskCount: 5 }), false);
+describe("「② 수리 작업」이 빠지는가 — 수리 작업을 하나도 안 골랐을 때", () => {
+  test("🔴 0개면 빠지고, 하나라도 골랐으면 남는다", () => {
+    assert.equal(isRepairSectionDropped({ chosenRepairTaskCount: 0 }), true);
+    assert.equal(isRepairSectionDropped({ chosenRepairTaskCount: 1 }), false);
+    assert.equal(isRepairSectionDropped({ chosenRepairTaskCount: 5 }), false);
   });
 
-  test("장비 종류가 없으면 제너레이터 양식이 쓰이므로 같은 규칙이다", () => {
-    assert.equal(isRepairSectionDropped({ equipmentKind: null, chosenRepairTaskCount: 0 }), true);
-    assert.equal(isRepairSectionDropped({ equipmentKind: null, chosenRepairTaskCount: 1 }), false);
-  });
+  /**
+   * 🔴 **2026-12-10 에 뒤집힌 규칙**(사용자: 「수리작업을 선택한게 없다면 2) 수리작업 과
+   * 그 아래 내용이 없도록 해줘」). 그 전까지 이 자리에는 「매쳐는 하나도 안 골라도 빠지지
+   * 않는다 — 양식에 수리작업 기본 목록이 있다」는 시험이 있었다. 그 전제가 틀렸다 — 매쳐
+   * 채우개는 빈 묶음을 양식 그대로 두지 않고 줄 수에 맞춰 줄여서, 머리글만 남은
+   * `2) 수리작업` 이 나가고 있었다(domain/quote-work-scope-suppression.ts 의 그 까닭).
+   *
+   * 🔵 **조사작업·통전작업은 바뀌지 않았다** — 그 둘은 「제외」를 켜야만 빠지고, 빈 묶음은
+   * 지금도 양식의 기본 목록이 나간다. 아래 「같은 줄에서 함께」 재는 시험들이 그것을 지킨다.
+   */
+  test("🔴 매쳐도 빠진다(2026-12-10) — 판정이 장비 종류로 갈리지 않는다", () => {
+    // 🔵 먼저 무엇을 재는지 — 양식 고르기는 **장비 종류로 갈린다.** 여기가 참이라야
+    //    아래 「갈리지 않는다」가 뜻을 갖는다(갈림이 아예 없으면 공짜로 통과한다).
+    assert.equal(quoteTemplateKey("MATCHER", "DOMESTIC"), "MATCHER:DOMESTIC");
+    assert.equal(quoteTemplateKey("GENERATOR", "DOMESTIC"), "GENERATOR:DOMESTIC");
+    assert.equal(quoteTemplateKey(null, "DOMESTIC"), "GENERATOR:DOMESTIC");
 
-  test("🔴 매쳐는 하나도 안 골라도 빠지지 않는다 — 양식에 수리작업 기본 목록이 있다", () => {
-    for (const chosenRepairTaskCount of [0, 1]) {
-      assert.equal(isRepairSectionDropped({ equipmentKind: "MATCHER", chosenRepairTaskCount }), false);
-    }
-  });
-
-  test("🔴 제너레이터·매쳐를 가르는 판단이 양식 고르기(quoteTemplateKey)와 같다", () => {
-    for (const equipmentKind of ["GENERATOR", "MATCHER", null] as const) {
-      for (const quoteKind of ["DOMESTIC", "OVERHAUL"] as const) {
-        assert.equal(
-          isRepairSectionDropped({ equipmentKind, chosenRepairTaskCount: 0 }),
-          quoteTemplateKey(equipmentKind, quoteKind).startsWith("GENERATOR:"),
-          `${equipmentKind} · ${quoteKind}`
-        );
-      }
-    }
+    // 그런데 수리 빠짐 판정은 그 갈림을 보지 않는다 — 받는 값이 고른 작업 수 하나다.
+    const source = readFlat("src/lib/domain/quote-work-scope-suppression.ts");
+    const decision = source.slice(source.indexOf("export function isRepairSectionDropped"));
+    assert.ok(decision.length > 0, "판정 함수를 원본에서 찾지 못했다");
+    assert.ok(
+      decision.includes("export function isRepairSectionDropped({ chosenRepairTaskCount, }: { chosenRepairTaskCount: number; }): boolean { return chosenRepairTaskCount === 0; }"),
+      "판정이 고른 작업 수 하나로 정해지지 않는다"
+    );
+    assert.ok(!decision.includes("MATCHER"), "판정이 다시 장비 종류로 갈린다");
   });
 });
 
@@ -787,22 +792,22 @@ const repoUrl = new URL("../../../", import.meta.url);
 const readFlat = (relativePath: string) =>
   readFileSync(new URL(relativePath, repoUrl), "utf8").replace(/\s+/g, " ");
 
-/** 제너레이터 둘(내자·O/H)이 적어 둔 판정 줄 — 셋 다 없앨 수 있다. */
-const GENERATOR_EXCLUSION_LITERAL =
-  "const excluded: WorkScopeExclusions = { ...NO_WORK_SCOPE_EXCLUSIONS, INVESTIGATION: input.investigationExcluded === true, REPAIR: input.repairSectionDropped === true, POWER_TEST: input.powerTestExcluded === true, };";
-
 /**
- * 매쳐가 적어 둔 판정 줄 — 조사작업·통전작업을 없앨 수 있다. 수리작업에는 양식 기본
- * 목록이 있어 빠질 일이 없고, 도메인(isRepairSectionDropped)도 매쳐에는 늘 거짓을 준다.
+ * 생성기 셋이 적어 둔 판정 줄 — 셋 다 없앨 수 있다.
+ *
+ * 🔴 **2026-12-10 부터 매쳐도 같은 줄이다.** 그전에는 매쳐만 `REPAIR:` 가 빠진 다른 줄을
+ * 들고 있었고, 그 까닭(「양식에 기본 목록이 있어 빠질 일이 없다」)이 사실이 아니었다 —
+ * 채우개가 빈 묶음을 줄 수대로 줄여 머리글만 남겼다. 셋을 한 글자로 묶어 두면 한쪽만
+ * 고쳐지는 날 여기서 멈춘다.
  */
-const MATCHER_EXCLUSION_LITERAL =
-  "const excluded: WorkScopeExclusions = { ...NO_WORK_SCOPE_EXCLUSIONS, INVESTIGATION: input.investigationExcluded === true, POWER_TEST: input.powerTestExcluded === true, };";
+const XLSX_EXCLUSION_LITERAL =
+  "const excluded: WorkScopeExclusions = { ...NO_WORK_SCOPE_EXCLUSIONS, INVESTIGATION: input.investigationExcluded === true, REPAIR: input.repairSectionDropped === true, POWER_TEST: input.powerTestExcluded === true, };";
 
 /** 생성기마다 적혀 있어야 하는 판정 줄. 이 모양이어야 아래 셈이 그 생성기의 답이 된다. */
 const EXCLUSION_LITERALS: readonly (readonly [string, string])[] = [
-  ["src/lib/xlsx/quote-template.ts", GENERATOR_EXCLUSION_LITERAL],
-  ["src/lib/xlsx/oh-quote-template.ts", GENERATOR_EXCLUSION_LITERAL],
-  ["src/lib/xlsx/matcher-quote-template.ts", MATCHER_EXCLUSION_LITERAL],
+  ["src/lib/xlsx/quote-template.ts", XLSX_EXCLUSION_LITERAL],
+  ["src/lib/xlsx/oh-quote-template.ts", XLSX_EXCLUSION_LITERAL],
+  ["src/lib/xlsx/matcher-quote-template.ts", XLSX_EXCLUSION_LITERAL],
 ];
 
 /** 제너레이터의 판정 줄을 그대로 옮긴 셈 — 생성기가 받는 세 값에 대해. */
@@ -922,15 +927,15 @@ const GENERATOR_BASE: GeneratorQuoteInput = {
   workCost: 1_000_000,
 };
 
+/**
+ * 🔴 **셋 다 신호 셋을 그대로 받는다.** 예전에는 매쳐만 「수리 작업 빠짐」을 받지 않아
+ * 그 조합을 걸러서 돌렸는데(`takesRepairDrop: false`), 2026-12-10 에 매쳐도 받게 되면서
+ * 거를 것이 없어졌다 — 셋 모두 여덟 조합을 전부 돈다.
+ */
 type TemplateCase = {
   name: string;
   envKey: string;
   sheetName: string;
-  /**
-   * 「수리 작업 빠짐」을 받는 생성기인가. 매쳐는 받지 않는다 — 도메인이 매쳐에는
-   * 늘 거짓을 주므로, 그 경우만 시험한다.
-   */
-  takesRepairDrop: boolean;
   fill: (template: Buffer, flags: SuppressionFlags) => Buffer;
 };
 
@@ -939,14 +944,12 @@ const TEMPLATE_CASES: readonly TemplateCase[] = [
     name: "제너레이터 내자",
     envKey: "QUOTE_TEMPLATE_PATH",
     sheetName: QUOTE_SHEET_NAME,
-    takesRepairDrop: true,
     fill: (template, flags) => fillQuoteWorkbook(template, { ...GENERATOR_BASE, workScope: MARKED_SCOPE, ...flags }),
   },
   {
     name: "제너레이터 O/H",
     envKey: "OH_QUOTE_TEMPLATE_PATH",
     sheetName: OH_QUOTE_SHEET_NAME,
-    takesRepairDrop: true,
     fill: (template, flags) =>
       fillOhQuoteWorkbook(template, { ...GENERATOR_BASE, overhaulParts: [], workScope: MARKED_SCOPE, ...flags }),
   },
@@ -954,14 +957,8 @@ const TEMPLATE_CASES: readonly TemplateCase[] = [
     name: "매쳐 내자",
     envKey: "MATCHER_QUOTE_TEMPLATE_PATH",
     sheetName: MATCHER_QUOTE_SHEET_NAME,
-    takesRepairDrop: false,
-    fill: (template, { investigationExcluded, powerTestExcluded }) =>
-      fillMatcherQuoteWorkbook(template, {
-        ...GENERATOR_BASE,
-        workScope: MARKED_SCOPE,
-        investigationExcluded,
-        powerTestExcluded,
-      }),
+    fill: (template, flags) =>
+      fillMatcherQuoteWorkbook(template, { ...GENERATOR_BASE, workScope: MARKED_SCOPE, ...flags }),
   },
 ];
 
@@ -972,8 +969,9 @@ describe("작업 내역 감춤 — 실제 양식: 문서에 남은 묶음 = 화�
 
     test(`🔴 ${templateCase.name}: 신호의 모든 조합에서 묶음마다 같은 답`, { skip }, () => {
       const template = readFileSync(path as string);
-      const combos = templateCase.takesRepairDrop ? COMBOS : COMBOS.filter((flags) => !flags.repairSectionDropped);
-      for (const flags of combos) {
+      // 🔵 여덟 조합을 전부 돈다 — 거르는 양식이 없다(위 TemplateCase 머리말).
+      assert.equal(COMBOS.length, 8, "조합 수가 달라졌다");
+      for (const flags of COMBOS) {
         const archive = ZipArchive.fromBuffer(templateCase.fill(template, flags));
         const sheetXml = archive.readText(resolveSheetPart(archive, templateCase.sheetName));
         for (const section of QUOTE_WORK_SCOPE_SECTIONS) {

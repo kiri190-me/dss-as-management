@@ -229,6 +229,22 @@ function rowsWithText(filled: Filled, column: string, wanted: string): number[] 
   return found;
 }
 
+/**
+ * 그 머리글 **바로 아래로 C열이 줄임표(`-`)인 동안** 이어지는 D열 글자들 — 한 묶음의
+ * 항목 줄이다(채우개가 자리를 찾는 규칙과 같다. quote-sheet-layout.ts 의 findItemBlock).
+ * 행을 박지 않는 것이 핵심이다 — 묶음 하나를 없애면 그 아래가 통째로 당겨 올라온다.
+ */
+function linesUnder(filled: Filled, header: string): string[] {
+  const rows = rowsWithText(filled, "D", header);
+  assert.equal(rows.length, 1, `"${header}" 머리글이 하나가 아니다`);
+  const lines: string[] = [];
+  for (let row = rows[0] + 1; row <= 120; row += 1) {
+    if (filled.text(`C${row}`) !== "-") break;
+    lines.push(filled.text(`D${row}`) ?? "");
+  }
+  return lines;
+}
+
 function printAreaLastRow(workbookXml: string): number {
   const found = /name="_xlnm\.Print_Area"[^>]*>[^<]*\$[A-Z]+\$(\d+)</.exec(workbookXml);
   assert.ok(found, "인쇄 영역을 찾지 못했다");
@@ -513,6 +529,145 @@ test("🔴 조사작업 뺌을 꺼 두면 시트가 한 글자도 다르지 않�
   const omitted = fill(domesticPath as string, input);
   const off = fill(domesticPath as string, { ...input, investigationExcluded: false });
   assert.equal(off.sheetXml, omitted.sheetXml, "신호를 꺼서 주면 결과가 달라졌다");
+});
+
+// ── 수리작업 없앰 — 고른 작업이 하나도 없는 장 (2026-12-10) ──────────────
+
+/**
+ * ============================================================================
+ * 🔴 수리 작업을 하나도 안 고른 장은 「2) 수리작업」을 머리글까지 지운다 (2026-12-10)
+ * ============================================================================
+ * 사용자: 「수리작업을 선택한게 없다면 2) 수리작업 과 그 아래 내용이 없도록 해줘.
+ * (만들어지는 엑셀과 PDF 미리보기 모두에)」
+ *
+ * 🔴 **예전에는 이 양식만 그 신호를 받지 않았다.** 적혀 있던 까닭은 「매쳐 양식에는
+ * 수리작업 기본 목록(2~3줄)이 있어 비어도 머리글만 남는 일이 없다」였는데, **그 전제가
+ * 사실이 아니었다** — 이 채우개는 제너레이터 둘과 달리 빈 묶음을 양식 그대로 두지 않고
+ * 준 줄 수대로 줄인다(아래 「빈 묶음」 시험이 그 사실을 값으로 못 박는다). 그래서 고른
+ * 작업이 없는 매쳐 견적서는 줄 없는 `2) 수리작업` 머리글만 달고 나가고 있었다.
+ *
+ * **가운데**를 지우므로 `3) 통전작업` 이 `2)` 로 당겨져야 한다(조사작업 없앰과 같은
+ * 규칙 · MATCHER_SECTION_MARKS). 이 양식에는 서류작업이 없어 그 뒤로 당길 것은 없다.
+ * ============================================================================
+ */
+test("🔴 수리작업 없앰: 머리글까지 사라지고 통전작업이 2) 가 된다", { skip: skipDomestic }, () => {
+  const input: MatcherQuoteInput = {
+    ...BASE,
+    parts: [{ name: "출력측 고정 콘덴서", quantity: 1, unitPrice: 2_050_000 }],
+    workScope: { ...BASE.workScope, REPAIR: ["고정 콘덴서 교환", "VDC 개조작업"] },
+  };
+  const kept = fill(domesticPath as string, input);
+  const dropped = fill(domesticPath as string, { ...input, repairSectionDropped: true });
+  assertSheetIsSound(dropped);
+
+  // 🔵 먼저 무엇을 재는지 — 없애기 전에는 머리글과 그 아래 두 줄이 있다.
+  assert.deepEqual(linesUnder(kept, "수리작업"), ["고정 콘덴서 교환", "VDC 개조작업"]);
+
+  // 1) 머리글이 문서 어느 줄에도 없다. 2) 항목 줄도 한 줄도 없다.
+  assert.deepEqual(rowsWithText(dropped, "D", "수리작업"), [], "머리글이 남았다");
+  for (const line of ["고정 콘덴서 교환", "VDC 개조작업"]) {
+    assert.deepEqual(rowsWithText(dropped, "D", line), [], `${line} 이 남았다`);
+  }
+
+  // 🔴 조사작업·통전작업은 **번호만** 당겨지고 줄은 한 줄도 달라지지 않는다.
+  //    (한쪽만 재면 셋이 다 사라지는 결함도 그대로 통과한다.)
+  assert.deepEqual(linesUnder(dropped, "조사작업"), INVESTIGATION_SIX);
+  assert.deepEqual(linesUnder(dropped, "통전작업"), POWER_TEST_SIX);
+  for (const [mark, label] of [
+    ["1)", "조사작업"],
+    ["2)", "통전작업"],
+  ] as const) {
+    const rows = rowsWithText(dropped, "B", mark);
+    assert.equal(rows.length, 1, `${mark} 이 하나가 아니다`);
+    assert.equal(dropped.text(`D${rows[0]}`), label);
+  }
+  assert.deepEqual(rowsWithText(dropped, "B", "3)"), [], "3) 이 남았다 — 번호가 건너뛴다");
+  assert.deepEqual(rowsWithText(dropped, "D", "서류작업"), [], "이 양식에 없던 묶음을 지어냈다");
+
+  // 🔴 머리글 한 줄을 이동량에서 빠뜨리면 여기가 깨진다 — 합계는 공급가 바로 윗줄에서 끝난다.
+  const supply = rowsWithText(dropped, "H", "공 급 가");
+  assert.equal(supply.length, 1);
+  assert.match(dropped.formula(`I${supply[0]}`) ?? "", new RegExp(`^SUM\\(I\\d+:I${supply[0] - 1}\\)$`));
+});
+
+/**
+ * 🔴 **이 채우개는 빈 묶음을 양식 그대로 두지 않는다**(2026-12-10 실측 — 제너레이터
+ * 둘과 갈리는 점이다. 그쪽은 quote-sheet-layout.ts 의 「빈 묶음은 양식 그대로 둔다」로
+ * 양식의 기본 목록을 남긴다).
+ *
+ * 그 사실이 곧 수리작업을 없애기로 한 까닭이라, **여기 값으로 못 박아 둔다** — 언젠가
+ * 이 채우개가 제너레이터와 같아지면 이 시험이 먼저 걸리고, 그때 위 까닭을 다시 읽어야
+ * 한다. 🔵 조사작업·통전작업은 **머리글이 남는다** — 바뀐 것은 수리작업 하나뿐이다.
+ */
+test("🔴 빈 묶음: 줄은 비워지고 머리글은 남는다 — 수리작업만 머리글까지 사라진다", { skip: skipDomestic }, () => {
+  const input: MatcherQuoteInput = {
+    ...BASE,
+    parts: [{ name: "출력측 고정 콘덴서", quantity: 1, unitPrice: 2_050_000 }],
+    workScope: { INVESTIGATION: [], REPAIR: [], POWER_TEST: [] },
+  };
+  const kept = fill(domesticPath as string, input);
+  assertSheetIsSound(kept);
+
+  // 🔵 먼저 무엇을 재는지 — 셋 다 머리글이 있고, 그 아래 양식의 기본 줄은 비워졌다.
+  for (const header of ["조사작업", "수리작업", "통전작업"]) {
+    assert.equal(rowsWithText(kept, "D", header).length, 1, `${header} 머리글이 없다`);
+    assert.deepEqual(linesUnder(kept, header), [], `${header}: 빈 묶음에 줄이 남았다`);
+  }
+
+  const dropped = fill(domesticPath as string, { ...input, repairSectionDropped: true });
+  assertSheetIsSound(dropped);
+  assert.deepEqual(rowsWithText(dropped, "D", "수리작업"), [], "머리글만 남은 묶음이 그대로다");
+  assert.equal(rowsWithText(dropped, "D", "조사작업").length, 1, "조사작업까지 사라졌다");
+  assert.equal(rowsWithText(dropped, "D", "통전작업").length, 1, "통전작업까지 사라졌다");
+});
+
+test("🔴 수리 빠짐을 주지 않거나 꺼 두면 시트가 한 글자도 다르지 않다", { skip: skipDomestic }, () => {
+  const input: MatcherQuoteInput = {
+    ...BASE,
+    parts: [{ name: "출력측 고정 콘덴서", quantity: 1, unitPrice: 2_050_000 }],
+    workScope: { ...BASE.workScope, REPAIR: ["고정 콘덴서 교환"] },
+  };
+  const omitted = fill(domesticPath as string, input);
+  const off = fill(domesticPath as string, { ...input, repairSectionDropped: false });
+  assert.equal(off.sheetXml, omitted.sheetXml, "신호를 꺼서 주면 결과가 달라졌다");
+  // 🔵 꺼 두면 그 구역이 그대로 나간다 — 「같다」만 재면 둘 다 사라져도 통과한다.
+  assert.deepEqual(linesUnder(omitted, "수리작업"), ["고정 콘덴서 교환"]);
+});
+
+/**
+ * 🔴 **매쳐 O/H 도 같은 판이다**(이 파일 머리말의 줄 수 표). 내자에서만 고치면 O/H
+ * 견적서에는 머리글만 남은 `2) 수리작업` 이 그대로 나간다 — 그 양식의 수리작업 기본
+ * 목록은 셋이다(바리콘 교환 · 고정 콘덴서 추가 · OH작업).
+ */
+test("🔴 매쳐 O/H: 수리작업 없앰도 같다 — 통전작업이 2) 가 된다", { skip: skipOverhaul }, () => {
+  const input: MatcherQuoteInput = {
+    ...BASE,
+    parts: [{ name: "MATCH 바리콘", quantity: 1, unitPrice: 1_200_000 }],
+    workScope: { ...BASE.workScope, REPAIR: ["바리콘 교환", "OH작업"] },
+  };
+  const kept = fill(overhaulPath as string, input);
+  const dropped = fill(overhaulPath as string, { ...input, repairSectionDropped: true });
+  assertSheetIsSound(dropped);
+
+  assert.deepEqual(linesUnder(kept, "수리작업"), ["바리콘 교환", "OH작업"], "잴 대상이 애초에 없다");
+
+  assert.deepEqual(rowsWithText(dropped, "D", "수리작업"), [], "머리글이 남았다");
+  assert.deepEqual(rowsWithText(dropped, "D", "OH작업"), [], "양식에 인쇄돼 있던 줄이 남았다");
+  assert.deepEqual(linesUnder(dropped, "조사작업"), INVESTIGATION_SIX);
+  assert.deepEqual(linesUnder(dropped, "통전작업"), POWER_TEST_SIX);
+  for (const [mark, label] of [
+    ["1)", "조사작업"],
+    ["2)", "통전작업"],
+  ] as const) {
+    const rows = rowsWithText(dropped, "B", mark);
+    assert.equal(rows.length, 1, `${mark} 이 하나가 아니다`);
+    assert.equal(dropped.text(`D${rows[0]}`), label);
+  }
+  assert.deepEqual(rowsWithText(dropped, "B", "3)"), [], "3) 이 남았다 — 번호가 건너뛴다");
+
+  const supply = rowsWithText(dropped, "H", "공 급 가");
+  assert.equal(supply.length, 1);
+  assert.match(dropped.formula(`I${supply[0]}`) ?? "", new RegExp(`^SUM\\(I\\d+:I${supply[0] - 1}\\)$`));
 });
 
 test("매쳐: 값이 모자라면 빈 칸짜리 견적서를 만드는 대신 던진다", { skip: skipDomestic }, () => {

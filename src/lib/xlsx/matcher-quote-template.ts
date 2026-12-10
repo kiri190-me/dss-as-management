@@ -236,6 +236,29 @@ export type MatcherQuoteInput = QuoteInput & {
    * 결과가 한 바이트도 달라지지 않는다.**
    */
   investigationExcluded?: boolean;
+  /**
+   * 켜면 「수리작업」 구역을 **머리글까지 문서에서 지운다.** 수리 작업을 하나도 고르지
+   * 않은 견적서다 — 판정은 domain/quote-work-scope-suppression.ts 의
+   * isRepairSectionDropped 이고 부르는 쪽이 그 답을 넘긴다.
+   *
+   * ── 🔴 2026-12-10 에 **매쳐도** 이 신호를 받게 됐다 ──────────────────
+   * 사용자: 「수리작업을 선택한게 없다면 2) 수리작업 과 그 아래 내용이 없도록 해줘.
+   * (만들어지는 엑셀과 PDF 미리보기 모두에)」
+   *
+   * 예전에는 이 신호를 받지 않았고 그 까닭을 「양식에 수리작업 기본 목록(2~3줄)이
+   * 있어 빠질 일이 없다」고 적어 두었다. 🔴 **그 전제가 사실이 아니다** — 이 채우개는
+   * 제너레이터 둘과 달리 「빈 묶음은 양식 그대로 둔다」를 하지 않고 **준 줄 수에 맞춰
+   * 구간을 줄인다**(아래 resizeRowBlock). 그래서 수리 줄을 하나도 안 넘기면 양식의 기본
+   * 줄이 지워지고 `2) 수리작업` **머리글만 남은** 견적서가 나가고 있었다 — 시험으로도
+   * 못 박아 두었다(「빈 묶음: 줄은 비워지고 머리글은 남는다」).
+   *
+   * 🔴 **번호를 당긴다** — 가운데를 지우므로 `3) 통전작업` 이 `2)` 가 되어야 한다
+   * (아래 renumberWorkScopeSectionMarks · MATCHER_SECTION_MARKS). 미리보기도 같은
+   * 자리에서 같은 방식으로 셈한다(QuotePrintView.tsx 의 buildWorkSections).
+   *
+   * 기본은 꺼짐이고, **주지 않으면 결과가 한 바이트도 달라지지 않는다.**
+   */
+  repairSectionDropped?: boolean;
 };
 
 export function fillMatcherQuoteWorkbook(templateXlsx: Buffer, input: MatcherQuoteInput): Buffer {
@@ -294,11 +317,13 @@ function fillSheet(
   const read = createCellTextReader(sheetXml, sharedStringsXml);
   const templateRows = parseSheetRows(sheetXml);
 
-  // 없애기로 한 묶음. 켤 수 있는 것은 조사작업·통전작업이다 — 수리작업은 양식에
-  // 기본 목록이 있어 빠질 일이 없다(domain 의 isRepairSectionDropped 가 매쳐엔 늘 거짓).
+  // 없애기로 한 묶음. 셋 다 켤 수 있다 — 언제 켜지는지는 입력 타입의 각 신호 주석
+  // (수리작업은 2026-12-10 에 더해졌다. 제너레이터 둘과 **같은 모양의 줄**이다 —
+  // 셋이 어긋나면 lib/domain/quote-labor-cost.test.ts 가 글자로 멈춘다).
   const excluded: WorkScopeExclusions = {
     ...NO_WORK_SCOPE_EXCLUSIONS,
     INVESTIGATION: input.investigationExcluded === true,
+    REPAIR: input.repairSectionDropped === true,
     POWER_TEST: input.powerTestExcluded === true,
   };
   // 없앤 묶음의 줄은 여기서 비워진다 — 사라진 자리 아래 남의 줄에 적지 않도록.
@@ -352,11 +377,20 @@ function fillSheet(
       });
   rows = resizedPowerTest.rows;
 
-  const resizedRepair = resizeRowBlock(rows, {
-    firstRow: repair.firstRow,
-    currentCount: repair.count,
-    targetCount: repairCount,
-  });
+  // 수리작업을 없앨 때도 통전작업과 같다 — 머리글 행부터 한 줄 더 세어 0줄로 만든다
+  // (2026-12-10). 🔴 여기만 `targetCount: 0` 으로 줄이면 **머리글이 그대로 남아** 줄 없는
+  // `2) 수리작업` 이 찍혀 나간다 — 없애기 전과 똑같은 종이다.
+  const resizedRepair = excluded.REPAIR
+    ? resizeRowBlock(rows, {
+        firstRow: repair.headerRow,
+        currentCount: repair.count + 1,
+        targetCount: 0,
+      })
+    : resizeRowBlock(rows, {
+        firstRow: repair.firstRow,
+        currentCount: repair.count,
+        targetCount: repairCount,
+      });
   rows = resizedRepair.rows;
 
   // 조사작업을 없앨 때도 통전작업과 같다 — 머리글 행부터 한 줄 더 세어 0줄로 만든다
@@ -442,9 +476,9 @@ function fillSheet(
   xml = fillScopeSection(xml, at.repairFirst, workScope.REPAIR);
   xml = fillScopeSection(xml, at.powerTestFirst, workScope.POWER_TEST);
 
-  // 조사작업을 지웠으면 그 아래 2) 수리작업 · 3) 통전작업의 번호를 하나씩 당긴다.
-  // 맨 뒤 3) 만 지웠으면 자리가 바뀐 묶음이 없어 손대지 않는다. 머리글 행은 줄 수를
-  // 맞춘 뒤의 자리다.
+  // 조사작업을 지웠으면 그 아래 2) 수리작업 · 3) 통전작업의 번호를 하나씩 당기고,
+  // 수리작업을 지웠으면 3) 통전작업이 2) 가 된다(2026-12-10). 맨 뒤 3) 만 지웠으면
+  // 자리가 바뀐 묶음이 없어 손대지 않는다. 머리글 행은 줄 수를 맞춘 뒤의 자리다.
   xml = renumberWorkScopeSectionMarks(
     xml,
     excluded,
