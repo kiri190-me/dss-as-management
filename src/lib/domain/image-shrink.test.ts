@@ -2,13 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  DEFAULT_TARGET_AMOUNT,
+  DEFAULT_TARGET_UNIT,
   MIN_TARGET_BYTES,
+  SHRINK_MODES,
+  SHRINK_MODE_LABELS,
   SHRINK_RATIO_PRESETS,
   averagePerImageBytes,
+  downloadFileName,
   estimateTotalBytes,
   formatBytes,
   isShrinkLabel,
   parseTargetBytes,
+  planShrink,
   ratioLabel,
   resolveTargetBytes,
   shrunkFileName,
@@ -226,4 +232,157 @@ test("통과한 이름표는 줄여받기와 **같은 이름**을 만든다", ()
   assert.equal(shrunkFileName("IMG_2847.jpg", label), "IMG_2847_50pct.jpg");
   // PNG 도 줄이면 JPEG 라 확장자가 바뀐다(줄여받기와 같다).
   assert.equal(shrunkFileName("파형.png", "500KB"), "파형_500KB.jpg");
+});
+
+/**
+ * ============================================================================
+ * 🔴 갈래가 **셋**이 되었다 — 그리고 셋째는 **안 줄인다** (2026-12-10)
+ * ============================================================================
+ * 쓰는 분의 말: 「[비율로]/[목표 용량으로]/[원본 용량으로]를 선택하도록 해줘.
+ * [목표 용량으로]를 선택했을 때, 기본 단위가 한 장당 40KB 이하로 설정되어 있도록.」
+ *
+ * 이 묶음이 지키는 것 둘:
+ *  · 🔴 「원본 용량으로」가 **비율 100%와 다른 길**이라는 것. 눈으로는 같아 보이고
+ *    목표 바이트도 같지만, 비율 쪽은 **DB 에 적힌 크기**로 목표를 내므로 받아 온
+ *    바이트가 그보다 크면 다시 구워 화질이 깎인다. 그 어긋남은 사진 몇 장에만
+ *    나타나 눈으로는 영영 안 드러난다 — 그래서 **길 자체**를 값으로 잰다.
+ *  · 🔴 처음 들어 있는 목표가 **한 장당 40KB** 라는 것. 그리고 그 값이 하한에
+ *    걸려 조용히 올라가지 않는다는 것.
+ * ============================================================================
+ */
+
+// ─────────────────────────────────────────── 갈래 셋
+
+test("🔵 갈래는 **셋**이다 — 세는 것이 비어서 거저 통과하지 않게 먼저 못 박는다", () => {
+  assert.equal(SHRINK_MODES.length, 3, "갈래 수가 달라졌다");
+  assert.deepEqual([...SHRINK_MODES], ["ratio", "bytes", "original"], "갈래와 차례");
+});
+
+test("갈래마다 화면에 적을 이름이 있다 — 빠진 것도 빈 것도 없다", () => {
+  assert.equal(Object.keys(SHRINK_MODE_LABELS).length, SHRINK_MODES.length);
+  for (const mode of SHRINK_MODES) {
+    const label = SHRINK_MODE_LABELS[mode];
+    assert.equal(typeof label, "string");
+    assert.ok(label.trim().length > 0, `${mode} 의 이름이 비었다`);
+  }
+  assert.equal(SHRINK_MODE_LABELS.ratio, "비율로");
+  assert.equal(SHRINK_MODE_LABELS.bytes, "목표 용량으로");
+  assert.equal(SHRINK_MODE_LABELS.original, "원본 용량으로");
+});
+
+// ─────────────────────────────────────────── 처음 들어 있는 목표 용량
+
+test("★ 「목표 용량으로」의 기본값은 **한 장당 40KB** 다", () => {
+  assert.equal(DEFAULT_TARGET_AMOUNT, "40");
+  assert.equal(DEFAULT_TARGET_UNIT, "KB");
+  // 🔴 칸에 적힌 값이 실제로 몇 바이트가 되는지까지 잰다 — 숫자만 맞고 단위가 MB 면
+  //    40MB 가 되고, 그래도 「40」은 화면에 그대로 떠 있다.
+  assert.equal(parseTargetBytes(DEFAULT_TARGET_AMOUNT, DEFAULT_TARGET_UNIT), 40 * 1024);
+});
+
+test("★ 그 기본값이 하한에 걸려 조용히 올라가지 않는다", () => {
+  // 하한(20KB)을 40KB 넘게 올리면 칸에는 40 이 적혀 있는데 실제 목표는 다른 값이
+  // 된다. 화면을 봐서는 모르는 어긋남이라 여기서 둘을 함께 잰다.
+  const bytes = parseTargetBytes(DEFAULT_TARGET_AMOUNT, DEFAULT_TARGET_UNIT);
+  assert.notEqual(bytes, null);
+  assert.ok(bytes !== null && bytes > MIN_TARGET_BYTES, "기본값이 하한보다 커야 적힌 대로 쓰인다");
+  // 큰 사진에 그 목표를 주면 목표가 그대로 40KB 다(원본 상한에도 안 걸린다).
+  assert.equal(resolveTargetBytes({ kind: "bytes", bytes: bytes ?? 0 }, 4_000_000), 40 * 1024);
+});
+
+test("★ 40KB 는 **한 장당**이다 — 여러 장을 받아도 장마다 40KB 다", () => {
+  const target = { kind: "bytes", bytes: 40 * 1024 } as const;
+  const five = estimateTotalBytes(target, [4_000_000, 4_000_000, 4_000_000, 4_000_000, 4_000_000]);
+  assert.equal(five, 5 * 40 * 1024, "합계 40KB 로 나눠 쓰는 것이 아니다");
+  assert.equal(averagePerImageBytes(five, 5), 40 * 1024, "한 장 평균이 곧 40KB");
+});
+
+// ─────────────────────────────────────────── 「원본 용량으로」는 안 줄인다
+
+test("「원본 용량으로」의 목표는 원본 그 값이다 — 상한도 하한도 안 댄다", () => {
+  assert.equal(resolveTargetBytes({ kind: "original" }, 4_000_000), 4_000_000);
+  // 🔴 하한(20KB)을 대면 5KB 짜리 사진의 예상이 20KB 로 떠서, 줄이지도 않았는데
+  //    네 배로 불어난 것처럼 읽힌다.
+  assert.equal(resolveTargetBytes({ kind: "original" }, 5 * 1024), 5 * 1024);
+});
+
+test("「원본 용량으로」의 예상 합계는 원본 합계와 한 바이트도 다르지 않다", () => {
+  const sizes = [4_000_000, 300 * 1024, 5 * 1024];
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  assert.equal(estimateTotalBytes({ kind: "original" }, sizes), total);
+});
+
+test("★ 「원본 용량으로」는 **다시 굽지 않는 길**이다", () => {
+  assert.deepEqual(planShrink({ kind: "original" }, 4_000_000), { kind: "as-is" });
+  assert.deepEqual(planShrink({ kind: "original" }, 5 * 1024), { kind: "as-is" });
+});
+
+test("★ 비율 100%는 **다른 길**이다 — 흉내 내면 다시 굽는다", () => {
+  const original = 4_000_000;
+  const asIs = planShrink({ kind: "original" }, original);
+  const emulated = planShrink({ kind: "ratio", ratio: 1 }, original);
+
+  assert.equal(asIs.kind, "as-is", "원본 갈래는 굽는 쪽으로 가지 않는다");
+  assert.equal(emulated.kind, "encode", "🔴 비율 100%는 굽는 쪽이다 — 같은 길이 아니다");
+  assert.notDeepEqual(asIs, emulated);
+  // 🔴 목표 바이트는 같다. 그래서 눈으로는 같아 보이고, 갈리는 것은 **길**뿐이다.
+  if (emulated.kind !== "encode") throw new Error("unreachable");
+  assert.equal(emulated.targetBytes, original);
+});
+
+test("★ DB 에 적힌 크기가 실제와 어긋나면 비율 100%는 **진짜로 줄인다**", () => {
+  // 목표는 DB 의 파일 크기로 내고(resolveTargetBytes(target, item.fileSize)), 줄이는
+  // 쪽은 **받아 온 바이트**와 그 목표를 견준다. 둘이 한 바이트라도 어긋나면 「목표를
+  // 넘었다」가 되어 다시 굽는다 — 원본 그대로를 바란 사람에게 화질이 깎인 사진이 간다.
+  const recorded = 3_000_000; // DB 에 적힌 크기
+  const actual = 3_000_400; // 실제로 받아 온 바이트
+  const emulated = planShrink({ kind: "ratio", ratio: 1 }, recorded);
+
+  assert.equal(emulated.kind, "encode");
+  if (emulated.kind !== "encode") throw new Error("unreachable");
+  assert.ok(emulated.targetBytes < actual, "목표가 실제 바이트보다 작다 — 굽는 단계가 다시 굽는다");
+
+  // 「원본 용량으로」에는 견줄 목표 자체가 없다 — 어긋날 자리가 없다.
+  assert.deepEqual(planShrink({ kind: "original" }, recorded), { kind: "as-is" });
+});
+
+test("줄이는 두 갈래는 여전히 그 장의 목표를 들고 간다", () => {
+  assert.deepEqual(planShrink({ kind: "ratio", ratio: 0.5 }, 4_000_000), {
+    kind: "encode",
+    targetBytes: 2_000_000,
+  });
+  assert.deepEqual(planShrink({ kind: "bytes", bytes: 40 * 1024 }, 4_000_000), {
+    kind: "encode",
+    targetBytes: 40 * 1024,
+  });
+  // 🔴 planShrink 가 제 셈을 따로 갖지 않는다 — 두 함수가 같은 값을 낸다.
+  for (const size of [4_000_000, 300 * 1024, 5 * 1024]) {
+    const plan = planShrink({ kind: "ratio", ratio: 0.25 }, size);
+    assert.equal(plan.kind, "encode");
+    if (plan.kind !== "encode") throw new Error("unreachable");
+    assert.equal(plan.targetBytes, resolveTargetBytes({ kind: "ratio", ratio: 0.25 }, size));
+  }
+});
+
+// ─────────────────────────────────────────── 안 줄인 사진은 이름도 안 바뀐다
+
+test("★ 이름표가 없으면 파일 이름이 **원본 그대로**다", () => {
+  assert.equal(downloadFileName("IMG_2847.jpg", null), "IMG_2847.jpg");
+  // 🔴 PNG 가 가장 또렷한 자리다 — 줄였으면 jpg 가 되지만, 안 줄였으니 png 그대로다.
+  assert.equal(downloadFileName("외관.png", null), "외관.png");
+  assert.equal(downloadFileName("확장자없음", null), "확장자없음");
+  assert.equal(downloadFileName("2026.08.24 파형.JPEG", null), "2026.08.24 파형.JPEG");
+});
+
+test("이름표가 있으면 종전 규칙 그대로다 — 꼬리가 붙고 확장자가 jpg 가 된다", () => {
+  assert.equal(downloadFileName("IMG_2847.jpg", "50pct"), shrunkFileName("IMG_2847.jpg", "50pct"));
+  assert.equal(downloadFileName("외관.png", "40KB"), "외관_40KB.jpg");
+});
+
+test("🔴 「원본 용량으로」가 만들 이름표는 없다 — 빈 글자를 보내면 서버가 막는다", () => {
+  // 그 길은 `?shrunk=` 를 아예 안 붙여 부르고 서버가 저장된 원본을 꽂는다. 누군가
+  // 빈 글자나 「원본」을 꼬리로 보내려 하면 통로에서 걸린다.
+  assert.equal(isShrinkLabel(""), false);
+  assert.equal(isShrinkLabel("원본"), false);
+  assert.equal(isShrinkLabel("100pct"), true, "비율 100%는 모양으로는 멀쩡한 이름표다");
 });

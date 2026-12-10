@@ -2,7 +2,14 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { averagePerImageBytes } from "../../../lib/domain/image-shrink";
+import {
+  DEFAULT_TARGET_AMOUNT,
+  DEFAULT_TARGET_UNIT,
+  SHRINK_MODES,
+  SHRINK_MODE_LABELS,
+  averagePerImageBytes,
+  parseTargetBytes,
+} from "../../../lib/domain/image-shrink";
 
 /**
  * ============================================================================
@@ -188,10 +195,36 @@ describe("🔴 나누기는 화면이 하지 않는다", () => {
 });
 
 describe("🔴 줄이는 계산은 건드리지 않았다", () => {
+  /**
+   * 🔴 2026-12-10 — 이 줄의 **글자가 바뀌었다**(약해진 것이 아니다).
+   *
+   * 「원본 용량으로」가 생기면서 화면이 묻는 것이 「목표가 몇 바이트냐」에서 「이 장을
+   * 어떻게 할 거냐」로 바뀌었다 — resolveTargetBytes 를 직접 부르지 않고 planShrink 를
+   * 부른다. 지키려던 것(**목표를 사진마다 따로 잰다**)은 그대로이고, 그것이 item.fileSize
+   * 한 장씩 들어가는 데서 보인다. 재는 자리가 하나에서 셋으로 늘었다:
+   *   ① 화면이 **한 장씩** 묻는다          ② 줄이는 쪽은 그 장의 목표로 분다
+   *   ③ 그 목표를 내는 일은 여전히 resolveTargetBytes 가 한다(계산 쪽 파일)
+   */
   test("목표는 여전히 사진마다 따로 잰다", () => {
     assert.ok(
-      screen.includes("const targetBytes = resolveTargetBytes(target, item.fileSize);"),
+      screen.includes("const plan = planShrink(target, item.fileSize);"),
       "🔴 이 줄이 「한 장 기준」의 본체다 — 표시를 고치다 여기를 건드리면 결과가 달라진다"
+    );
+    assert.ok(
+      screen.includes("await shrinkImageBlob(source, plan.targetBytes)"),
+      "🔴 줄일 때 쓰는 목표가 그 장의 목표여야 한다 — 합계나 고정값이 들어오면 안 된다"
+    );
+    assert.ok(
+      flat(domain).includes(
+        'return { kind: "encode", targetBytes: resolveTargetBytes(target, originalBytes) };'
+      ),
+      "🔴 사진마다 재는 일은 여전히 resolveTargetBytes 가 한다 — planShrink 가 제 셈을 따로 갖지 않는다"
+    );
+    // 🔴 화면이 몰래 옛 길로 돌아가지 않았다 — 두 길이 공존하면 어느 쪽이 도는지 모른다.
+    assert.equal(
+      code(dialog).includes("resolveTargetBytes("),
+      false,
+      "🔴 화면이 목표를 직접 내면 「원본 용량으로」가 그 길로 새어 다시 구워진다"
     );
   });
 
@@ -200,5 +233,193 @@ describe("🔴 줄이는 계산은 건드리지 않았다", () => {
       screen.includes("const estimated = target ? estimateTotalBytes(target, originalSizes) : null;"),
       "합계를 장수로 나눠 목표를 내는 식으로 바뀌면 안 된다"
     );
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 갈래가 **셋**이고, 셋째는 **안 줄인다** (2026-12-10)
+ * ============================================================================
+ * 쓰는 분의 말: 「[비율로]/[목표 용량으로]/[원본 용량으로]를 선택하도록 해줘.
+ * [목표 용량으로]를 선택했을 때, 기본 단위가 한 장당 40KB 이하로 설정되어 있도록.」
+ *
+ * 값으로 재는 쪽(갈래 수 · 40KB · as-is 와 encode 가 다른 길)은 계산 파일의 시험이
+ * 갖는다(lib/domain/image-shrink.test.ts). 여기서는 **화면이 그 값을 쓰는가**를 본다 —
+ * 계산 쪽에 40KB 를 적어 두고 화면이 제 손으로 500 을 들고 있으면 둘 다 초록이다.
+ *
+ * 🔴 「안 줄인다」가 화면에서 어떻게 보이는가도 함께 본다. 갈래 하나를 더하면서
+ * 안내 · 진행 · 단추 · 묶음 이름을 그대로 두면 **안 줄이면서 줄였다고 적힌 화면**이
+ * 되고, 그것은 받아 본 뒤에야 알게 된다.
+ * ============================================================================
+ */
+
+describe("🔴 갈래 셋이 화면에 선다", () => {
+  test("🔵 먼저 갈래가 셋이다 — 세는 것이 비면 아래가 전부 거저 통과한다", () => {
+    assert.equal(SHRINK_MODES.length, 3);
+    assert.deepEqual([...SHRINK_MODES], ["ratio", "bytes", "original"]);
+  });
+
+  test("화면이 갈래 목록을 **제 손으로 적지 않는다**", () => {
+    assert.ok(screen.includes("{SHRINK_MODES.map((kind) => ("), "계산 쪽 목록을 돌려 단추를 그린다");
+    assert.ok(screen.includes("{SHRINK_MODE_LABELS[kind]}"), "이름도 계산 쪽 것을 쓴다");
+    // 🔴 옛 두 갈래짜리 목록이 남아 있으면 셋째가 영영 안 그려진다.
+    assert.equal(
+      screen.includes('(["ratio", "bytes"] as const).map'),
+      false,
+      "화면에 박힌 갈래 목록이 남아 있다"
+    );
+    assert.equal(
+      screen.includes('{kind === "ratio" ? "비율로" : "목표 용량으로"}'),
+      false,
+      "두 갈래만 아는 이름표가 남아 있다"
+    );
+  });
+
+  test("세 이름이 모두 쓰인다 — 「원본 용량으로」가 그중 하나다", () => {
+    assert.equal(SHRINK_MODE_LABELS.original, "원본 용량으로");
+    for (const mode of SHRINK_MODES) {
+      assert.ok(SHRINK_MODE_LABELS[mode].trim().length > 0, `${mode} 의 이름이 비었다`);
+    }
+  });
+
+  test("고를 수 없는 상태는 「목표 용량으로」 하나뿐이다", () => {
+    // 🔴 「원본 용량으로」에는 적을 숫자가 없으므로 target 이 null 이 될 길이 없다.
+    //    여기가 어긋나면 셋째 갈래에서 단추가 영영 눌리지 않는다(target === null 이면 disabled).
+    assert.ok(
+      screen.includes(
+        'mode === "ratio" ? { kind: "ratio", ratio } : mode === "original" ? { kind: "original" } : parsedBytes === null ? null : { kind: "bytes", bytes: parsedBytes };'
+      ),
+      "갈래를 목표로 바꾸는 줄이 달라졌다"
+    );
+  });
+});
+
+describe("🔴 처음 들어 있는 목표가 한 장당 40KB 다", () => {
+  test("🔵 먼저 그 상수가 40KB 다", () => {
+    assert.equal(parseTargetBytes(DEFAULT_TARGET_AMOUNT, DEFAULT_TARGET_UNIT), 40 * 1024);
+  });
+
+  test("화면이 그 상수를 쓴다 — 제 손으로 숫자를 들고 있지 않다", () => {
+    assert.ok(
+      screen.includes("const [amount, setAmount] = useState(DEFAULT_TARGET_AMOUNT);"),
+      "🔴 화면이 숫자를 직접 들면 계산 쪽 기본값을 고쳐도 칸은 안 바뀐다"
+    );
+    assert.ok(
+      screen.includes('const [unit, setUnit] = useState<"KB" | "MB">(DEFAULT_TARGET_UNIT);'),
+      "단위도 같은 자리에서 온다 — 숫자만 맞고 단위가 MB 면 40MB 다"
+    );
+  });
+
+  test("옛 기본값 500KB 가 남아 있지 않다", () => {
+    assert.equal(screen.includes('useState("500")'), false, "500 이 화면에 박혀 있다");
+  });
+});
+
+describe("🔴 「원본 용량으로」는 **정말로 안 줄인다**", () => {
+  test("★ 줄이는 함수로 아예 안 간다 — 목표를 원본 크기로 주는 식이 아니다", () => {
+    assert.ok(
+      screen.includes(
+        'const result: ShrinkResult = plan.kind === "as-is" ? { blob: source, reachedTarget: true } : await shrinkImageBlob(source, plan.targetBytes);'
+      ),
+      "🔴 as-is 면 받아 온 바이트가 그대로 나간다 — shrinkImageBlob 을 부르지 않는다"
+    );
+  });
+
+  test("★ 파일 이름도 원본 그대로다 — 꼬리를 붙이는 함수를 화면이 직접 부르지 않는다", () => {
+    assert.ok(
+      screen.includes("name: downloadFileName(item.originalFileName, label)"),
+      "🔴 shrunkFileName 을 그대로 부르면 외관.png 가 외관_100pct.jpg 가 된다"
+    );
+    assert.equal(
+      code(dialog).includes("shrunkFileName("),
+      false,
+      "꼬리를 붙일지 말지는 downloadFileName 한 곳이 정한다"
+    );
+  });
+
+  test("★ 이름표가 **없음**으로 갈린다 — 빈 글자가 아니다", () => {
+    assert.ok(
+      screen.includes(
+        'const shrinkLabel: string | null = target === null || target.kind === "original" ? null : target.kind === "ratio" ? ratioLabel(target.ratio) : `${amount}${unit}`;'
+      ),
+      "🔴 빈 글자로 두면 「꼬리가 없다」와 「아직 못 정했다」가 섞이고, 서버는 빈 글자를 막는다"
+    );
+  });
+
+  test("★ [DATA에 저장]도 올릴 바이트가 없다 — 서버가 저장된 원본을 꽂는다", () => {
+    assert.ok(
+      screen.includes(
+        'if (plan.kind === "as-is" || label === null) return { attachmentId: item.id };'
+      ),
+      "🔴 원본을 받아서 그대로 되올리면 같은 바이트가 망을 두 번 오간다"
+    );
+  });
+
+  test("묶음 이름이 갈린다 — 안 줄인 묶음에 「줄인사진」이 붙지 않는다", () => {
+    assert.ok(
+      screen.includes("saveBlobAs(createStoredZip(entries), `원본사진_${entries.length}건.zip`);"),
+      "🔴 탐색기에서 본 사람이 줄인 것으로 알고 원본을 또 받는다"
+    );
+    assert.ok(
+      screen.includes("saveBlobAs(createStoredZip(entries), `줄인사진_${entries.length}건.zip`);"),
+      "줄인 쪽 이름은 그대로다 — 더한 것이지 바꾼 것이 아니다"
+    );
+  });
+});
+
+describe("🔴 화면 글자가 「줄인다」고 거짓말하지 않는다", () => {
+  test("안내 한 줄이 갈래를 따라간다", () => {
+    assert.ok(
+      screen.includes("원본을 <strong>그대로</strong> 내려받습니다"),
+      "🔴 「내려받는 것만 줄입니다」가 그대로 떠 있으면 받아 본 뒤에야 안 줄었다는 걸 안다"
+    );
+    assert.ok(
+      screen.includes("서버의 원본은 그대로 두고 <strong>내려받는 것만</strong> 줄입니다."),
+      "줄이는 두 갈래의 안내는 그대로다"
+    );
+  });
+
+  test("고를 것이 없는 갈래에도 **무엇이 달라지는지**가 적혀 있다", () => {
+    assert.ok(
+      screen.includes("사진 <strong>한 장마다</strong> 저장된 원본을 그대로 받습니다"),
+      "빈 자리만 두면 고른 것이 맞는지 알 수 없다"
+    );
+    assert.ok(
+      screen.includes("파일 이름도 원본 그대로입니다."),
+      "🔴 다른 두 갈래는 이름에 꼬리가 붙는데 이 갈래만 안 붙는다 — 그것을 적어 둔다"
+    );
+  });
+
+  test("예상 줄이 「원본 그대로」라고 말하고 「이하」를 쓰지 않는다", () => {
+    assert.ok(
+      screen.includes('target.kind === "original" ? "원본 그대로"'),
+      "상한이 아니라 원본 그 값이다"
+    );
+    assert.ok(
+      screen.includes(
+        '{target.kind === "original" ? "줄이지 않으므로 받는 용량이 곧 원본 용량입니다." : "목표를 넘지 않게 맞추므로 실제 결과는 이보다 작거나 같습니다."}'
+      ),
+      "🔴 「실제 결과는 이보다 작거나 같습니다」가 남아 있으면 안 줄인 것을 줄었다고 읽는다"
+    );
+  });
+
+  test("진행과 실행 단추가 하려는 일을 말한다", () => {
+    assert.ok(
+      screen.includes('{mode === "original" ? "받는 중…" : "줄이는 중…"} {progress.total}장 중'),
+      "진행 글자가 「줄이는 중」으로 남아 있다"
+    );
+    assert.ok(
+      screen.includes(
+        '{mode === "original" ? isBusy ? "받는 중…" : "원본으로 내려받기" : isBusy ? "줄이는 중…" : "줄여서 내려받기"}'
+      ),
+      "🔴 누르는 단추가 [줄여서 내려받기]면 마지막 순간까지 줄이는 줄 안다"
+    );
+  });
+
+  test("🔵 창 이름은 그대로다 — 이 창을 여는 단추가 [줄여서 받기]다", () => {
+    // 이름을 바꾸면 단추와 창이 서로 다른 이름이 되어 같은 창인지 알 수 없어진다.
+    // 대신 위처럼 **갈래를 따라 달라지는 글자**만 고쳤다.
+    assert.ok(screen.includes('aria-label="줄여서 내려받기"'), "창 이름이 바뀌었다");
+    assert.ok(screen.includes(">줄여서 내려받기</h2>"), "제목이 바뀌었다");
   });
 });

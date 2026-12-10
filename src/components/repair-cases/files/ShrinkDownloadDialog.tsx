@@ -2,18 +2,23 @@
 
 import { useMemo, useState } from "react";
 import {
+  DEFAULT_TARGET_AMOUNT,
+  DEFAULT_TARGET_UNIT,
+  SHRINK_MODES,
+  SHRINK_MODE_LABELS,
   SHRINK_RATIO_PRESETS,
   averagePerImageBytes,
+  downloadFileName,
   estimateTotalBytes,
   formatBytes,
   parseTargetBytes,
+  planShrink,
   ratioLabel,
-  resolveTargetBytes,
-  shrunkFileName,
+  type ShrinkMode,
   type ShrinkTarget,
 } from "@/lib/domain/image-shrink";
 import type { RepairCaseAttachmentListItem } from "@/lib/db/queries/attachments";
-import { fetchAttachmentBlob, saveBlobAs, shrinkImageBlob } from "./shrink-image";
+import { fetchAttachmentBlob, saveBlobAs, shrinkImageBlob, type ShrinkResult } from "./shrink-image";
 import { createStoredZip, uniqueEntryNames } from "./zip-store";
 import {
   contactFolderDataSaveNotice,
@@ -42,6 +47,20 @@ import { saveEachToDataFolder } from "./contact-folder-data-save";
  * 품질과 크기의 관계가 사진마다 달라서(하늘 사진은 잘 안 줄고 회로 기판은 급히
  * 준다) 정확한 예측이 불가능하다. 대신 목표를 **넘지 않도록** 맞추므로 실제
  * 결과는 예상보다 작거나 같다. 끝나면 실제 크기를 다시 알려 준다.
+ *
+ * ── 🔴 「원본 용량으로」 — 이 창에서 **안 줄이는** 갈래 (2026-12-10) ──────
+ * 쓰는 분이 「[비율로]/[목표 용량으로]/[원본 용량으로]를 선택하도록」을 바랐다.
+ * 셋째는 **줄이지 않고 그대로 받는 것**이다.
+ *
+ * 🔴 창 이름은 그대로 「줄여서 내려받기」다. 이 창을 여는 단추가 [줄여서 받기]이고,
+ * 창의 정체는 「내려받을 때 **용량을 정하는 곳**」이다. 이름을 바꾸면 단추와 창이
+ * 서로 다른 이름이 되어 같은 창인지 알 수 없어진다. 대신 **고른 갈래에 따라 달라지는
+ * 글자**(안내 한 줄 · 진행 · 실행 단추 · 예상 밑줄)가 「줄인다」고 말하지 않게 했다 —
+ * 안 줄이면서 줄인다고 적힌 화면이 더 나쁘다.
+ *
+ * 🔵 고른 것을 **그냥** 받는 길은 목록 쪽 [내려받기]·[묶어서 받기]에 이미 있다. 그래도
+ * 여기에 둔다 — 「얼마로 받을까」를 고르다 「역시 원본으로」가 되었을 때 창을 닫고 다른
+ * 단추를 찾게 하지 않는다.
  * ============================================================================
  */
 
@@ -65,10 +84,16 @@ export default function ShrinkDownloadDialog({
   contactFolderEnabled = false,
   onSavedToContactFolder,
 }: ShrinkDownloadDialogProps) {
-  const [mode, setMode] = useState<"ratio" | "bytes">("ratio");
+  const [mode, setMode] = useState<ShrinkMode>("ratio");
   const [ratio, setRatio] = useState(0.5);
-  const [amount, setAmount] = useState("500");
-  const [unit, setUnit] = useState<"KB" | "MB">("KB");
+  /**
+   * 🔴 처음 들어 있는 값은 **한 장당 40KB** 다(2026-12-10 요청). 숫자를 여기 적지 않고
+   * 계산 쪽 상수를 쓰는 까닭은, 그 값이 하한(MIN_TARGET_BYTES)과 함께 뜻을 갖기
+   * 때문이다 — 둘이 어긋나면 칸에 적힌 값과 실제 목표가 달라지고, 그 어긋남은 화면을
+   * 봐서는 모른다. 두 값을 한곳에 두고 시험이 함께 잰다.
+   */
+  const [amount, setAmount] = useState(DEFAULT_TARGET_AMOUNT);
+  const [unit, setUnit] = useState<"KB" | "MB">(DEFAULT_TARGET_UNIT);
 
   const [progress, setProgress] = useState<Progress | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -91,8 +116,18 @@ export default function ShrinkDownloadDialog({
   );
 
   const parsedBytes = parseTargetBytes(amount, unit);
+  /**
+   * 🔵 `null` 은 **고를 수 없는 상태**다 — 「목표 용량으로」에 말이 안 되는 숫자가
+   * 적혔을 때 하나뿐이다. 「원본 용량으로」는 적을 숫자가 없으므로 늘 고를 수 있다.
+   */
   const target: ShrinkTarget | null =
-    mode === "ratio" ? { kind: "ratio", ratio } : parsedBytes === null ? null : { kind: "bytes", bytes: parsedBytes };
+    mode === "ratio"
+      ? { kind: "ratio", ratio }
+      : mode === "original"
+        ? { kind: "original" }
+        : parsedBytes === null
+          ? null
+          : { kind: "bytes", bytes: parsedBytes };
 
   const estimated = target ? estimateTotalBytes(target, originalSizes) : null;
 
@@ -111,13 +146,17 @@ export default function ShrinkDownloadDialog({
    *
    * 두 기준이 같은 문장을 쓰면 "50%가 합계의 절반인가"라는 오해가 그대로
    * 돌아온다. 비율은 장마다 원본 대비이고, 목표 용량은 장마다 그 값 이하다.
+   *
+   * 🔴 셋째 갈래는 **"이하"를 쓰지 않는다** — 상한이 아니라 원본 그 값이다.
    */
   const perImageTarget =
     target === null
       ? null
-      : target.kind === "ratio"
-        ? `원본의 ${Math.round(target.ratio * 100)}%`
-        : `${formatBytes(target.bytes)} 이하`;
+      : target.kind === "original"
+        ? "원본 그대로"
+        : target.kind === "ratio"
+          ? `원본의 ${Math.round(target.ratio * 100)}%`
+          : `${formatBytes(target.bytes)} 이하`;
 
   const isBusy = progress !== null;
 
@@ -125,8 +164,18 @@ export default function ShrinkDownloadDialog({
    * 파일 이름에 붙는 꼬리 — 🔴 **내려받기와 [DATA에 저장]이 같은 값을 쓴다.** 둘이
    * 갈리면 같은 사진이 길에 따라 다른 이름으로 남아 사람이 그것을 설명할 수 없다.
    * (서버는 이 값을 받아 shrunkFileName 으로 이름을 짓는다 — 통로 머리말.)
+   *
+   * 🔴 「원본 용량으로」는 **꼬리가 없다**(`null`). 줄이지 않았으니 붙일 말이 없고,
+   * 그 길은 이름도 바이트도 원본 그대로 간다(downloadFileName · 통로의 `?shrunk=` 없는
+   * 부름). 🔵 빈 글자 `""` 로 두지 않는 까닭은 「꼬리가 없다」와 「아직 못 정했다」가
+   * 섞이기 때문이다 — `null` 이면 타입이 둘을 갈라 준다.
    */
-  const shrinkLabel = target === null ? "" : target.kind === "ratio" ? ratioLabel(target.ratio) : `${amount}${unit}`;
+  const shrinkLabel: string | null =
+    target === null || target.kind === "original"
+      ? null
+      : target.kind === "ratio"
+        ? ratioLabel(target.ratio)
+        : `${amount}${unit}`;
 
   async function run() {
     if (!target) return;
@@ -150,10 +199,20 @@ export default function ShrinkDownloadDialog({
         setProgress({ current: index + 1, total: items.length });
 
         const source = await fetchAttachmentBlob(item.id);
-        const targetBytes = resolveTargetBytes(target, item.fileSize);
-        const result = await shrinkImageBlob(source, targetBytes);
+        /**
+         * 🔴 **갈림길은 여기 하나다.** `as-is` 면 받아 온 바이트를 **그대로** 담는다 —
+         * shrinkImageBlob 을 부르지 않는다. 「목표를 원본 크기로 주면 어차피 그대로
+         * 돌려준다」는 말은 틀렸다: 그 함수는 **받아 온 바이트**와 목표를 견주는데
+         * 목표는 **DB 에 적힌 크기**(item.fileSize)로 낸 값이라, 둘이 한 바이트라도
+         * 어긋나면 다시 구워 화질이 깎인다(planShrink 머리말).
+         */
+        const plan = planShrink(target, item.fileSize);
+        const result: ShrinkResult =
+          plan.kind === "as-is"
+            ? { blob: source, reachedTarget: true }
+            : await shrinkImageBlob(source, plan.targetBytes);
 
-        shrunk.push({ name: shrunkFileName(item.originalFileName, label), blob: result.blob });
+        shrunk.push({ name: downloadFileName(item.originalFileName, label), blob: result.blob });
         savedCount += 1;
         totalBytes += result.blob.size;
         if (!result.reachedTarget) missedTarget += 1;
@@ -173,7 +232,16 @@ export default function ShrinkDownloadDialog({
             data: new Uint8Array(await entry.blob.arrayBuffer()),
           }))
         );
-        saveBlobAs(createStoredZip(entries), `줄인사진_${entries.length}건.zip`);
+        /**
+         * 🔴 묶음 이름도 **줄였을 때만** 「줄인사진」이다. 「원본 용량으로」로 받은
+         * 묶음에 그 이름이 붙으면, 나중에 탐색기에서 그 파일을 본 사람이 **줄인 것으로
+         * 알고** 원본을 또 받는다. 묶는 방식은 둘이 같다 — 이름만 갈린다.
+         */
+        if (label === null) {
+          saveBlobAs(createStoredZip(entries), `원본사진_${entries.length}건.zip`);
+        } else {
+          saveBlobAs(createStoredZip(entries), `줄인사진_${entries.length}건.zip`);
+        }
       }
 
       setOutcome({ savedCount, totalBytes, missedTarget });
@@ -210,9 +278,24 @@ export default function ShrinkDownloadDialog({
       const notes = await saveEachToDataFolder(
         items,
         async (item) => {
+          const plan = planShrink(target, item.fileSize);
+          /**
+           * 🔴 「원본 용량으로」면 **브라우저가 올릴 것이 없다.** 이름표를 안 붙여 부르면
+           * 서버가 저장된 원본을 그대로 꽂는다 — 통로가 처음부터 갖고 있던 길이다
+           * (contact-folder-data-save.ts 의 DataSaveRequest 머리말). 원본을 받아서
+           * 그대로 되올리면 같은 바이트가 망을 두 번 오가고, 받는 쪽 기록(FILE_DOWNLOAD)
+           * 까지 남는다 — 아무것도 안 바꿀 파일 때문에.
+           *
+           * 🔴 아래 셋(savedCount·totalBytes·missedTarget)은 **줄인 것**을 세는 값이라
+           * 이 갈래에서는 건드리지 않는다. 그래서 「줄인 결과」 한 줄도 안 뜬다 —
+           * 줄인 것이 없는데 「실제 한 장 평균 3.00 MB」가 뜨면 줄여 놓은 것으로 읽힌다.
+           */
+          // 🔵 두 조건은 **같은 하나**다 — 줄이지 않으면 붙일 꼬리도 없다. 타입은 그
+          //    관계를 모르므로 둘 다 적는다(아래에서 label 이 글자임이 보장된다).
+          if (plan.kind === "as-is" || label === null) return { attachmentId: item.id };
+
           const source = await fetchAttachmentBlob(item.id);
-          const targetBytes = resolveTargetBytes(target, item.fileSize);
-          const result = await shrinkImageBlob(source, targetBytes);
+          const result = await shrinkImageBlob(source, plan.targetBytes);
           savedCount += 1;
           totalBytes += result.blob.size;
           if (!result.reachedTarget) missedTarget += 1;
@@ -259,26 +342,38 @@ export default function ShrinkDownloadDialog({
           </button>
         </div>
 
+        {/*
+          🔴 안내도 고른 갈래를 따라간다. 「원본 용량으로」를 골라 놓고 「줄입니다」가
+          적혀 있으면, 받아 본 뒤에야 안 줄었다는 것을 알게 된다.
+        */}
         <p className="rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:bg-zinc-950 dark:text-zinc-400">
-          서버의 원본은 그대로 두고 <strong>내려받는 것만</strong> 줄입니다. 몇 번을 받아도 원본은 상하지 않습니다.
+          {mode === "original" ? (
+            <>
+              원본을 <strong>그대로</strong> 내려받습니다 — 다시 저장하지 않으므로 화질도 용량도 바뀌지 않습니다.
+            </>
+          ) : (
+            <>
+              서버의 원본은 그대로 두고 <strong>내려받는 것만</strong> 줄입니다. 몇 번을 받아도 원본은 상하지 않습니다.
+            </>
+          )}
         </p>
 
-        {/* 기준 고르기 */}
+        {/* 기준 고르기 — 🔴 갈래 목록은 계산 쪽이 갖는다(SHRINK_MODES). */}
         <div className="flex overflow-hidden rounded-md border border-zinc-300 dark:border-zinc-700">
-          {(["ratio", "bytes"] as const).map((kind) => (
+          {SHRINK_MODES.map((kind) => (
             <button
               key={kind}
               type="button"
               onClick={() => setMode(kind)}
               disabled={isBusy}
               aria-pressed={mode === kind}
-              className={`flex-1 px-3 py-2 text-sm font-medium disabled:opacity-50 ${
+              className={`flex-1 px-2 py-2 text-sm font-medium whitespace-nowrap disabled:opacity-50 ${
                 mode === kind
                   ? "bg-primary-900 text-white dark:bg-primary-50 dark:text-zinc-900"
                   : "text-zinc-700 dark:text-zinc-300"
               }`}
             >
-              {kind === "ratio" ? "비율로" : "목표 용량으로"}
+              {SHRINK_MODE_LABELS[kind]}
             </button>
           ))}
         </div>
@@ -326,6 +421,16 @@ export default function ShrinkDownloadDialog({
               <span className="w-12 shrink-0 text-right tabular-nums">{Math.round(ratio * 100)}%</span>
             </label>
           </div>
+        ) : mode === "original" ? (
+          /*
+            🔴 고를 것이 없는 갈래다 — 숫자 칸도 빠른 선택도 없다. 대신 **무엇이
+            달라지는지**를 적는다: 화질과 파일 이름. 이름까지 적는 까닭은, 다른 두
+            갈래는 파일 이름에 `_50pct` 같은 꼬리가 붙는데 이 갈래만 안 붙기 때문이다.
+          */
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            사진 <strong>한 장마다</strong> 저장된 원본을 그대로 받습니다 — 다시 저장하지 않으므로 화질이 깎이지
+            않고, 파일 이름도 원본 그대로입니다.
+          </p>
         ) : (
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-xs text-zinc-500 dark:text-zinc-400">한 장당</span>
@@ -376,8 +481,14 @@ export default function ShrinkDownloadDialog({
                   {formatBytes(originalTotal)})
                 </span>
               </p>
+              {/*
+                🔴 밑줄도 갈래를 따라간다. 「원본 용량으로」에서 「실제 결과는 이보다
+                작거나 같습니다」가 적혀 있으면, 안 줄인 것을 줄었다고 읽게 된다.
+              */}
               <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                목표를 넘지 않게 맞추므로 실제 결과는 이보다 작거나 같습니다.
+                {target.kind === "original"
+                  ? "줄이지 않으므로 받는 용량이 곧 원본 용량입니다."
+                  : "목표를 넘지 않게 맞추므로 실제 결과는 이보다 작거나 같습니다."}
               </p>
             </>
           )}
@@ -385,7 +496,7 @@ export default function ShrinkDownloadDialog({
 
         {progress && (
           <p aria-live="polite" className="text-sm text-zinc-700 dark:text-zinc-300">
-            줄이는 중… {progress.total}장 중 {progress.current}장째
+            {mode === "original" ? "받는 중…" : "줄이는 중…"} {progress.total}장 중 {progress.current}장째
           </p>
         )}
 
@@ -477,7 +588,17 @@ export default function ShrinkDownloadDialog({
             disabled={isBusy || target === null || items.length === 0}
             className="rounded-md bg-primary-900 px-4 py-2 text-sm font-medium whitespace-nowrap text-white disabled:opacity-50 dark:bg-primary-50 dark:text-zinc-900"
           >
-            {isBusy ? "줄이는 중…" : "줄여서 내려받기"}
+            {/*
+              🔴 누르는 단추가 **하려는 일**을 말해야 한다. 「원본 용량으로」를 골라
+              놓고 단추에 [줄여서 내려받기]가 적혀 있으면 마지막 순간까지 줄이는 줄 안다.
+            */}
+            {mode === "original"
+              ? isBusy
+                ? "받는 중…"
+                : "원본으로 내려받기"
+              : isBusy
+                ? "줄이는 중…"
+                : "줄여서 내려받기"}
           </button>
         </div>
       </div>
