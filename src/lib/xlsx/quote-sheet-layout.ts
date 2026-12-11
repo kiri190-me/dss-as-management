@@ -1,4 +1,4 @@
-import { clearCell, setInlineString } from "./sheet-patch";
+import { clearCell, setFormula, setFormulaWithValue, setInlineString } from "./sheet-patch";
 import { findRowByCellText, resizeRowBlock, type SheetRow } from "./sheet-rows";
 
 /**
@@ -453,6 +453,34 @@ export function clearCellIfPresent(sheetXml: string, ref: string): string {
   } catch {
     return sheetXml;
   }
+}
+
+/**
+ * ============================================================================
+ * 금액 칸에 수식을 적는다 — **값을 알면 계산값도 함께**
+ * ============================================================================
+ * 견적서 채우개 셋(제너레이터 내자 · O/H · 매쳐)이 금액 칸에 수식을 적는 유일한
+ * 통로다. 한 곳으로 모은 까닭은 「값이 있으면 `<v>` 도 적는다」는 판단이 셋에서
+ * 똑같아야 하기 때문이다 — 따로 적으면 한 양식만 계산값 없이 나가는 날이 오고,
+ * 그때 증상은 「어떤 종류의 견적서만 공급가액이 안 읽힌다」라서 그 종류를 쓰는
+ * 사람이 말해 주기 전에는 아무도 모른다.
+ *
+ * ── 🔴 `amount` 가 `null` 이면 수식만 적는다 ───────────────────────────
+ * 금액이 하나도 없는 장(부품도 작업비도 0)에서 `<v>0</v>` 을 박으면 「아직 안
+ * 적었다」와 「0원 견적」이 뒤섞인다. 읽개는 계산값이 없는 칸을 **「모른다」**
+ * 로 읽고 사람에게 묻는다(handwritten-quote-reader.ts) — 0 으로 단정하는 것보다
+ * 낫다. 부르는 쪽이 「이 장에 금액이 있는가」를 한 번 정해 넘긴다.
+ * ============================================================================
+ */
+export function setAmountFormula(
+  sheetXml: string,
+  ref: string,
+  formula: string,
+  amount: number | null
+): string {
+  return amount === null
+    ? setFormula(sheetXml, ref, formula)
+    : setFormulaWithValue(sheetXml, ref, formula, amount);
 }
 
 /**

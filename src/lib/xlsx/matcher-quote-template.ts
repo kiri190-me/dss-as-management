@@ -1,6 +1,6 @@
 import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
-import { setDate, setFormula, setInlineString, setNumber } from "./sheet-patch";
+import { setDate, setInlineString, setNumber } from "./sheet-patch";
 import { createCellTextReader } from "./sheet-text";
 import { parseSheetRows, resizeRowBlock, syncDimension, writeSheetRows, type SheetRow } from "./sheet-rows";
 import {
@@ -15,6 +15,7 @@ import {
   LAYOUT_COLUMNS as COLUMNS,
   NO_WORK_SCOPE_EXCLUSIONS,
   renumberWorkScopeSectionMarks,
+  setAmountFormula,
   type WorkScopeExclusions,
   type WorkScopeLabels,
 } from "./quote-sheet-layout";
@@ -30,7 +31,12 @@ import {
   WORKBOOK_PART,
   WORKBOOK_RELS_PART,
 } from "./workbook-parts";
-import { validateQuoteInput, type QuoteInput } from "./quote-template";
+import {
+  quoteAmountsOf,
+  totalPartsCost,
+  validateQuoteInput,
+  type QuoteInput,
+} from "./quote-template";
 
 /**
  * ============================================================================
@@ -73,6 +79,10 @@ import { validateQuoteInput, type QuoteInput } from "./quote-template";
  *   I{합계}    = SUM(I{공급가}:I{부가세})
  *
  * `D25 = D14`(본문 제목)는 둘 다 우리가 미는 구간보다 위라 그대로 둔다.
+ *
+ * 🔴 **금액 칸에는 계산값(`<v>`)도 함께 적는다**(2026-12-12). 수식은 그대로 두고
+ * 더하는 것이다 — 까닭은 quote-template.ts 머리말의 같은 절에 있다(앱이 만들어
+ * 준 엑셀을 그대로 다시 올리면 받는 쪽이 Excel 이 아니라 우리 읽개다).
  *
  * ⚠️ **부품 줄의 공유 수식을 보통 수식으로 갈아 끼운다.** OH 양식의 I28 이
  * `<f t="shared" ref="I28:I34">` 로 아래 여섯 줄을 거느리고 있어서, 줄 수가
@@ -433,6 +443,22 @@ function fillSheet(
     total: totalRow + rowShift,
   };
 
+  /**
+   * 이 장의 금액. **양식의 수식이 셈할 그 값 그대로** 미리 셈해 둔다 — 공급가는
+   * `SUM(부품 첫줄:공급가 윗줄)`이고 그 범위에서 값이 드는 칸은 부품 줄과 작업
+   * 비용 줄뿐이다(작업 내역 줄은 C · D열만 쓰고, 통전작업 아래는 비운다).
+   *
+   * 🔵 그 전제는 짐작이 아니라 시험이 지킨다 — matcher-quote-template.test.ts 가
+   * 공급가 범위를 **실제로 더해**(`sumOfRange`) 이 값과 견준다.
+   *
+   * 🔴 **이 양식에는 제너레이터 O/H 같은 만원 단위 내림이 없다** — 양식 넷을
+   * 실측해 확인했다. 그래서 공급가는 `부품 합 + 작업비` 그대로다.
+   *
+   * 🔴 금액이 없는 장이면 `null` — 계산값을 박지 않는다(`setAmountFormula`).
+   */
+  const supply = totalPartsCost(input.parts) + input.workCost;
+  const amounts = supply > 0 ? quoteAmountsOf(supply) : null;
+
   let xml = syncDimension(writeSheetRows(sheetXml, rows), rows);
 
   // ── 4) 값을 채운다 ────────────────────────────────────────────────
@@ -459,16 +485,25 @@ function fillSheet(
     xml = setNumber(xml, `${COLUMNS.quantity}${row}`, part.quantity);
     xml = setNumber(xml, `${COLUMNS.unitPrice}${row}`, part.unitPrice);
     // 위 '공유 수식을 보통 수식으로' 참조.
-    xml = setFormula(
+    xml = setAmountFormula(
       xml,
       `${COLUMNS.amount}${row}`,
-      `${COLUMNS.unitPrice}${row}*${COLUMNS.quantity}${row}`
+      `${COLUMNS.unitPrice}${row}*${COLUMNS.quantity}${row}`,
+      // 🔴 수식 그대로 `단가 × 수량`.
+      amounts === null ? null : part.unitPrice * part.quantity
     );
   });
 
   xml = setNumber(xml, `${COLUMNS.quantity}${at.labor}`, 1);
   xml = setNumber(xml, `${COLUMNS.unitPrice}${at.labor}`, input.workCost);
-  xml = setFormula(xml, `${COLUMNS.amount}${at.labor}`, `${COLUMNS.unitPrice}${at.labor}`);
+  // 🔴 이 양식의 작업 비용 줄은 **수량을 곱하지 않는다**(`=H{줄}`). 제너레이터 둘과
+  // 다르니 계산값도 단가 그대로다 — 수량을 곱하면 문서 안에서 어긋난다.
+  xml = setAmountFormula(
+    xml,
+    `${COLUMNS.amount}${at.labor}`,
+    `${COLUMNS.unitPrice}${at.labor}`,
+    amounts === null ? null : input.workCost
+  );
 
   // 없앤 묶음은 목록이 비어 있어 아무 일도 일어나지 않는다 — 자리가 사라졌으므로
   // 적을 것도 없다(dropExcludedWorkScopeLines).
@@ -506,17 +541,29 @@ function fillSheet(
   }
 
   // ── 5) 옮겨진 자리로 수식을 다시 쓴다 ─────────────────────────────
-  xml = setFormula(xml, MATCHER_QUOTE_CELLS.amount, `${COLUMNS.amount}${at.supply}`);
-  xml = setFormula(
+  xml = setAmountFormula(
+    xml,
+    MATCHER_QUOTE_CELLS.amount,
+    `${COLUMNS.amount}${at.supply}`,
+    amounts?.supply ?? null
+  );
+  xml = setAmountFormula(
     xml,
     `${COLUMNS.amount}${at.supply}`,
-    `SUM(${COLUMNS.amount}${at.partsFirst}:${COLUMNS.amount}${at.supply - 1})`
+    `SUM(${COLUMNS.amount}${at.partsFirst}:${COLUMNS.amount}${at.supply - 1})`,
+    amounts?.supply ?? null
   );
-  xml = setFormula(xml, `${COLUMNS.amount}${at.vat}`, `${COLUMNS.amount}${at.supply}*0.1`);
-  xml = setFormula(
+  xml = setAmountFormula(
+    xml,
+    `${COLUMNS.amount}${at.vat}`,
+    `${COLUMNS.amount}${at.supply}*0.1`,
+    amounts?.vat ?? null
+  );
+  xml = setAmountFormula(
     xml,
     `${COLUMNS.amount}${at.total}`,
-    `SUM(${COLUMNS.amount}${at.supply}:${COLUMNS.amount}${at.vat})`
+    `SUM(${COLUMNS.amount}${at.supply}:${COLUMNS.amount}${at.vat})`,
+    amounts?.total ?? null
   );
 
   return { xml: dropErrorValueCaches(xml), rowShift };

@@ -49,8 +49,13 @@ export function resolveSheetPart(archive: ZipArchive, sheetName: string): string
 /**
  * 열 때 전부 다시 계산하게 한다.
  *
- * 우리는 수식을 쓰되 **캐시값(`<v>`)은 남기지 않는다.** 우리가 셈해 넣은 값이
- * Excel 이 다시 계산한 값과 어긋날 수 있고, 어긋난 쪽이 화면에 먼저 보인다.
+ * 🔴 **금액 칸의 계산값을 함께 적는 일(sheet-patch.ts 의 `setFormulaWithValue`)이
+ * 기대는 안전장치가 이것이다.** 우리가 셈해 넣은 값이 Excel 이 다시 계산한 값과
+ * 어긋나더라도, 이 설정이 켜져 있으면 **사람이 파일을 여는 순간 올바른 값으로
+ * 덮인다.** 끄면 어긋난 값이 그대로 고객사로 나간다 — 양식 채우개 넷의 시험이
+ * `fullCalcOnLoad="1"` 을 저마다 못 박아 두었다.
+ *
+ * 계산 사슬(`calcChain.xml`)은 함께 들어낸다(아래) — 줄이 밀린 시트와 어긋난다.
  */
 export function enableFullCalcOnLoad(workbookXml: string): string {
   if (/<calcPr[^>]*fullCalcOnLoad="1"/.test(workbookXml)) return workbookXml;

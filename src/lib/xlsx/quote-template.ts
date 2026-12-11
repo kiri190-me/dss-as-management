@@ -1,6 +1,6 @@
 import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
-import { setDate, setFormula, setInlineString, setNumber } from "./sheet-patch";
+import { setDate, setInlineString, setNumber } from "./sheet-patch";
 import { createCellTextReader } from "./sheet-text";
 import { parseSheetRows, resizeRowBlock, syncDimension, writeSheetRows } from "./sheet-rows";
 import {
@@ -20,6 +20,7 @@ import {
   renumberPaperworkBlock,
   renumberWorkScopeSectionMarks,
   resizeWorkScopeBlocks,
+  setAmountFormula,
   type WorkScopeExclusions,
   type WorkScopeLabels,
   type WorkScopeLines,
@@ -85,6 +86,18 @@ import {
  *
  * `TODAY()` 를 남기지 않는 이유: 그것은 '오늘'이지 '발행일자'가 아니다. 남겨
  * 두면 3개월 뒤에 그 파일을 여는 사람에게 3개월 뒤 날짜가 찍힌 견적서가 보인다.
+ *
+ * ── 🔴 금액 칸에는 **계산값도 함께** 적는다 (2026-12-12) ────────────────
+ * 재계산을 Excel 에 맡긴다는 것은 **Excel 로 여는 사람**에게만 통한다. 앱이
+ * 만들어 준 이 엑셀을 사람이 그대로 다시 올리면, 받는 쪽은 Excel 이 아니라
+ * 우리 읽개다(handwritten-quote-reader.ts) — 파일 안을 직접 읽으므로 수식만
+ * 있고 계산값(`<v>`)이 없는 공급가 칸을 **빈 칸**으로 본다. 실제로 그렇게
+ * 올라온 파일이 「공급가 칸에 저장된 계산값이 없어 공급가액을 비워 두었습니다」
+ * 로 끝났다(사용자 신고 — 그 파일의 `I55` 는 `<f>H62</f>` 뿐이었다).
+ *
+ * 그래서 **수식은 그대로 두고** `<v>` 를 더한다(sheet-patch.ts 의
+ * `setFormulaWithValue`). 우리 값이 틀려도 `fullCalcOnLoad` 가 켜져 있어 사람이
+ * 파일을 여는 순간 Excel 이 덮는다.
  * ============================================================================
  */
 
@@ -332,6 +345,20 @@ function fillSheet(
     total: totalRow + rowShift,
   };
 
+  /**
+   * 이 장의 금액. **양식의 수식이 셈할 그 값을 그대로** 미리 셈해 둔다 — 공급가
+   * 칸은 `SUM(부품 머리글:공급가 윗줄)`이고, 그 범위 안에서 값이 드는 칸은
+   * 부품 줄과 작업비 줄뿐이다(사이는 아래에서 전부 비운다).
+   *
+   * 🔵 그 전제는 짐작이 아니라 시험이 지킨다 — quote-template.test.ts 가 공급가
+   * 범위를 **실제로 더해**(`sumOfRange`) 이 값과 견준다.
+   *
+   * 🔴 **금액이 없는 장이면 `null`** — 그러면 수식만 적히고 계산값은 안 박힌다
+   * (quote-sheet-layout.ts 의 `setAmountFormula`).
+   */
+  const supply = totalPartsCost(input.parts) + input.workCost;
+  const amounts = supply > 0 ? quoteAmountsOf(supply) : null;
+
   let xml = syncDimension(writeSheetRows(sheetXml, rows), rows);
 
   // ── 4) 값을 채운다 ────────────────────────────────────────────────
@@ -350,14 +377,16 @@ function fillSheet(
     if (value !== undefined) xml = setInlineString(xml, cell, value.trim());
   }
 
-  xml = fillPartRows(xml, at.partsFirst, input.parts);
+  xml = fillPartRows(xml, at.partsFirst, input.parts, amounts !== null);
 
   xml = setNumber(xml, `${COLUMNS.quantity}${at.labor}`, 1);
   xml = setNumber(xml, `${COLUMNS.unitPrice}${at.labor}`, input.workCost);
-  xml = setFormula(
+  // 작업비 줄의 금액은 `단가 × 수량` 이고 수량은 바로 위에서 1 로 적었다.
+  xml = setAmountFormula(
     xml,
     `${COLUMNS.amount}${at.labor}`,
-    `${COLUMNS.unitPrice}${at.labor}*${COLUMNS.quantity}${at.labor}`
+    `${COLUMNS.unitPrice}${at.labor}*${COLUMNS.quantity}${at.labor}`,
+    amounts === null ? null : input.workCost
   );
 
   // 작업 내역 세 묶음. 빈 묶음은 아무것도 하지 않는다 — 양식의 기본 목록이
@@ -393,17 +422,29 @@ function fillSheet(
   }
 
   // ── 5) 옮겨진 자리로 수식을 다시 쓴다 ────────────────────────────
-  xml = setFormula(xml, QUOTE_CELLS.amount, `${COLUMNS.amount}${at.supply}`);
-  xml = setFormula(
+  xml = setAmountFormula(
+    xml,
+    QUOTE_CELLS.amount,
+    `${COLUMNS.amount}${at.supply}`,
+    amounts?.supply ?? null
+  );
+  xml = setAmountFormula(
     xml,
     `${COLUMNS.amount}${at.supply}`,
-    `SUM(${COLUMNS.amount}${parts.headerRow}:${COLUMNS.amount}${at.supply - 1})`
+    `SUM(${COLUMNS.amount}${parts.headerRow}:${COLUMNS.amount}${at.supply - 1})`,
+    amounts?.supply ?? null
   );
-  xml = setFormula(xml, `${COLUMNS.amount}${at.vat}`, `${COLUMNS.amount}${at.supply}*0.1`);
-  xml = setFormula(
+  xml = setAmountFormula(
+    xml,
+    `${COLUMNS.amount}${at.vat}`,
+    `${COLUMNS.amount}${at.supply}*0.1`,
+    amounts?.vat ?? null
+  );
+  xml = setAmountFormula(
     xml,
     `${COLUMNS.amount}${at.total}`,
-    `${COLUMNS.amount}${at.supply}+${COLUMNS.amount}${at.vat}`
+    `${COLUMNS.amount}${at.supply}+${COLUMNS.amount}${at.vat}`,
+    amounts?.total ?? null
   );
 
   return { xml: dropErrorValueCaches(xml), rowShift };
@@ -415,11 +456,16 @@ function fillSheet(
  * ⚠️ 금액 칸을 **보통 수식으로** 쓴다. 양식은 이 자리를 공유 수식
  * (`<f t="shared" ref="I27:I31">`)으로 두는데, 줄 수가 바뀌면 그 `ref` 가 실제와
  * 어긋나고 어긋난 공유 수식은 Excel 이 파일 열기를 거부하는 사유다.
+ *
+ * @param cacheValues 금액 칸에 계산값(`<v>`)도 함께 적을지. 🔴 **장 전체의 금액이
+ *   0 인 장에서는 꺼야 한다** — 한 줄만 0 인 것과 「아직 안 적었다」를 뒤섞지 않기
+ *   위해 부르는 쪽이 장 단위로 정한다(파일 머리말의 '금액 칸에는 계산값도 함께').
  */
 export function fillPartRows(
   sheetXml: string,
   firstRow: number,
-  parts: readonly QuotePartInput[]
+  parts: readonly QuotePartInput[],
+  cacheValues: boolean
 ): string {
   let xml = sheetXml;
   parts.forEach((part, index) => {
@@ -428,10 +474,12 @@ export function fillPartRows(
     xml = setInlineString(xml, `${COLUMNS.name}${row}`, part.name.trim());
     xml = setNumber(xml, `${COLUMNS.quantity}${row}`, part.quantity);
     xml = setNumber(xml, `${COLUMNS.unitPrice}${row}`, part.unitPrice);
-    xml = setFormula(
+    xml = setAmountFormula(
       xml,
       `${COLUMNS.amount}${row}`,
-      `${COLUMNS.unitPrice}${row}*${COLUMNS.quantity}${row}`
+      `${COLUMNS.unitPrice}${row}*${COLUMNS.quantity}${row}`,
+      // 🔴 수식 그대로 `단가 × 수량` — 여기서 다른 식을 쓰면 문서 안에서 어긋난다.
+      cacheValues ? part.unitPrice * part.quantity : null
     );
   });
   return xml;
@@ -439,6 +487,22 @@ export function fillPartRows(
 
 export function totalPartsCost(parts: readonly QuotePartInput[]): number {
   return parts.reduce((sum, part) => sum + part.quantity * part.unitPrice, 0);
+}
+
+/** 공급가 · 부가세 · 합계 — 양식의 수식 그대로. */
+export type QuoteAmounts = { supply: number; vat: number; total: number };
+
+/**
+ * 공급가 하나에서 부가세 · 합계를 **양식의 수식과 똑같은 셈으로** 편다.
+ *
+ * 양식 셋의 수식이 글자만 다르고 셈은 같다 — 부가세는 `공급가*0.1`, 합계는
+ * `공급가+부가세`(매쳐는 `SUM(공급가:부가세)`로 적혀 있지만 더하는 것은 같다).
+ * 🔴 **부동소수 셈까지 수식 그대로 둔다** — 여기서 반올림을 끼워 넣으면 Excel 이
+ * 다시 계산한 값과 끝자리가 달라지고, 그 차이는 아무도 못 잡는다.
+ */
+export function quoteAmountsOf(supply: number): QuoteAmounts {
+  const vat = supply * 0.1;
+  return { supply, vat, total: supply + vat };
 }
 
 /** `MODEL: …, S/N:…, L/N:…` — 원본에 적혀 있던 형식 그대로. 없는 조각은 통째로 뺀다. */

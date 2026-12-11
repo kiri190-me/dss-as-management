@@ -1071,11 +1071,13 @@ function workbookParts(workbook: Buffer, sheetName: string): SheetPrintGridParts
 }
 
 /**
- * 🔴 수식 칸에 **계산값을 넣는다** — Excel 이 저장한 파일을 흉내 낸다.
+ * 🔴 수식 칸의 **계산값을 갈아 끼운다** — 사람이 Excel 에서 값을 고쳐 저장한 파일을
+ * 흉내 낸다. 수식(`<f>`)은 그대로 두고 그 뒤에 `<v>` 만 붙인다(`<f>` 가 앞이 규격).
  *
- * 채우개가 만든 파일은 `fullCalcOnLoad` 라 수식의 계산값(`<v>`)이 없다(Excel 이 열 때
- * 다시 셈한다). 사람이 Excel 에서 저장한 견적서에는 있다 — 미리보기가 그리는 것은
- * 그쪽이다. 수식(`<f>`)은 그대로 두고 그 뒤에 `<v>` 만 붙인다(`<f>` 가 앞이 규격).
+ * ⚠️ 2026-12-12 에 전제가 바뀌었다. 그전까지 채우개가 만든 파일에는 수식의 계산값이
+ * **하나도 없었고**(Excel 이 열 때 다시 셈한다) 이 함수는 없는 자리에 값을 끼워 넣는
+ * 것이었다. 이제 **금액 칸에는 채우개가 계산값을 적는다**(xlsx/quote-template.ts) —
+ * 그래서 아래 `inner` 에서 기존 `<v>` 를 먼저 걷어내는 줄이 실제로 일을 한다.
  */
 function withCachedValue(sheetXml: string, ref: string, value: number): string {
   const found = new RegExp(`<c r="${ref}"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)`).exec(sheetXml);
@@ -1109,8 +1111,26 @@ test("🔴 실제 견적서(제너레이터 내자): 금액 칸은 콤마 서식
   const amount = textCovering(grid, QUOTE_CELLS.amount);
   assert.match(amount, /3,500,000/);
   assert.ok(!amount.includes("3500000"), `금액이 날 값으로 나왔습니다: ${JSON.stringify(amount)}`);
-  // 계산값을 안 넣으면 빈칸이다 — 짐작해서 셈하지 않는다.
-  assert.equal(textCovering(direct, QUOTE_CELLS.amount), "");
+
+  /**
+   * 🔴 **2026-12-12 부터 채우개가 금액 칸에 계산값을 함께 적는다**(xlsx/quote-template.ts).
+   * 그래서 손대지 않은 파일에서도 요약 금액이 그려진다 — 그전에는 빈칸이었다.
+   * 부품 1×10,000 + 2×1,234,500 + 작업비 1,200,000 = 3,679,000.
+   */
+  const filledAmount = textCovering(direct, QUOTE_CELLS.amount);
+  assert.match(filledAmount, /3,679,000/);
+  assert.ok(
+    !filledAmount.includes("3679000"),
+    `금액이 날 값으로 나왔습니다: ${JSON.stringify(filledAmount)}`
+  );
+
+  // 🔴 계산값을 **걷어내면** 빈칸이다 — 짐작해서 셈하지 않는다(그 규칙은 그대로다).
+  const stripped = parts.sheetXml.replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g, "$1");
+  assert.notEqual(stripped, parts.sheetXml, "걷어낼 계산값이 하나도 없다");
+  assert.equal(
+    textCovering(buildSheetPrintGrid({ ...parts, sheetXml: stripped }), QUOTE_CELLS.amount),
+    ""
+  );
 });
 
 test("🔴 실제 견적서(매쳐 내자): 금액 칸은 콤마 서식으로, 발행일자는 날짜로 나온다", { skip: skipMatcherQuote }, () => {

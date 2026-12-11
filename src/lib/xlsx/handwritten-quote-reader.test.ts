@@ -52,9 +52,14 @@ import { writeZip, type ZipEntryInput } from "./zip-writer";
  * 공개다). 실제 고객 파일은 열지 않는다.
  *
  * 맨 뒤 「왕복」 묶음은 **실제 양식 넷**을 기존 채우개로 채운 뒤 읽는다(양식 경로가 없는
- * 환경에서는 건너뛴다 — xlsx 양식 시험들과 같은 규칙). 🔴 채우개는 수식의 계산값(`<v>`)을
- * 남기지 않는다(fullCalcOnLoad). 그래서 공급가액은 채운 파일의 공급가 칸에 계산값을 끼워
- * 넣어 **Excel 로 저장한 파일을 흉내 낸** 입력으로 따로 본다.
+ * 환경에서는 건너뛴다 — xlsx 양식 시험들과 같은 규칙).
+ *
+ * 🔴 **2026-12-12 에 채우개가 금액 칸의 계산값(`<v>`)을 함께 적기 시작했다.** 그전에는
+ * 수식만 있어서, 앱이 만들어 준 엑셀을 사람이 그대로 다시 올리면 읽개가 공급가 칸을 빈
+ * 칸으로 보고 금액을 비워 두었다(사용자 신고). 그래서 왕복 묶음은 세 갈래를 본다:
+ *   · 채운 그대로 — 공급가액이 **채우개가 적은 그 금액**으로 나온다
+ *   · 계산값을 다른 금액으로 갈아 끼운 것 — 사람이 Excel 에서 고쳐 저장한 파일
+ *   · 계산값을 전부 걷어낸 것 — 2026-12-12 이전 모양의 옛 파일(null + 경고)
  * ============================================================================
  */
 
@@ -1324,6 +1329,14 @@ describe("공급가액 — 「공 급 가」 줄 → 요약 칸", () => {
 
 // ─────────────────────────────────────────────── 왕복 — 실제 양식 넷
 
+/**
+ * 🔴 **작업비가 일부러 만원으로 안 떨어진다**(2026-12-12). 제너레이터 O/H 양식은 공급가를
+ * **만원 단위로 내리므로**(xlsx/oh-quote-template.ts 의 사슬) 떨어지는 금액을 쓰면 넷이
+ * 모두 같은 값이 되어 그 내림이 시험을 그냥 지나간다.
+ *
+ *   부품 2 × 150,000 + 작업비 1,234,567 = 1,534,567
+ *   제너레이터 O/H 만 ROUNDDOWN(153.4567, 0) × 10,000 = 1,530,000
+ */
 const ROUND_TRIP_VALUES: Omit<GeneratorQuoteInput, "quoteDate"> = {
   quoteNumber: "DSS 2096-901",
   customerName: SAMPLE.customer,
@@ -1335,8 +1348,11 @@ const ROUND_TRIP_VALUES: Omit<GeneratorQuoteInput, "quoteDate"> = {
   delivery: SAMPLE.delivery,
   payment: SAMPLE.payment,
   parts: [{ name: "가상 부품", quantity: 2, unitPrice: 150_000 }],
-  workCost: 1_200_000,
+  workCost: 1_234_567,
 };
+
+/** 부품 합 + 작업비 — 양식 셋(제너레이터 내자 · 매쳐 둘)의 공급가다. */
+const ROUND_TRIP_SUPPLY = 2 * 150_000 + 1_234_567;
 
 /**
  * 채우개는 **로컬** 날짜로 일련번호를 적는다(sheet-patch.ts 의 toExcelSerialDate). 그래서 Date 는
@@ -1361,6 +1377,11 @@ type RoundTrip = {
   sheetName: string;
   kind: HandwrittenQuoteKind | null;
   hasProductLine: boolean;
+  /**
+   * 채우개가 공급가 칸에 적어 넣을 **그 금액**(2026-12-12). 🔴 양식마다 다르다 —
+   * 제너레이터 O/H 만 만원 단위로 내려간다(위 ROUND_TRIP_VALUES 의 머리말).
+   */
+  supplyAmount: string;
 };
 
 const ROUND_TRIPS: readonly RoundTrip[] = [
@@ -1372,6 +1393,7 @@ const ROUND_TRIPS: readonly RoundTrip[] = [
     sheetName: QUOTE_SHEET_NAME,
     kind: "DOMESTIC",
     hasProductLine: true,
+    supplyAmount: String(ROUND_TRIP_SUPPLY),
   },
   {
     key: "GENERATOR:OVERHAUL",
@@ -1381,6 +1403,13 @@ const ROUND_TRIPS: readonly RoundTrip[] = [
     sheetName: OH_QUOTE_SHEET_NAME,
     kind: "OVERHAUL",
     hasProductLine: true,
+    /**
+     * 🔴 **이 양식만 만원 단위로 내려간다** — 1,534,567 이 아니라 1,530,000 이다.
+     * 차액 -4,567 은 문서의 절사 줄에 찍힌다(xlsx/oh-quote-template.ts 의 사슬).
+     * 앱의 목록·미리보기(domain/quote-list.ts)는 내림을 하지 않으므로 그쪽 금액과
+     * 다르다 — 이 칸은 **문서가 말하는 금액**이고, 그것이 올바르다.
+     */
+    supplyAmount: "1530000",
   },
   {
     key: "MATCHER:DOMESTIC",
@@ -1391,6 +1420,7 @@ const ROUND_TRIPS: readonly RoundTrip[] = [
     sheetName: MATCHER_QUOTE_SHEET_NAME,
     kind: "DOMESTIC",
     hasProductLine: false,
+    supplyAmount: String(ROUND_TRIP_SUPPLY),
   },
   {
     key: "MATCHER:OVERHAUL",
@@ -1407,12 +1437,29 @@ const ROUND_TRIPS: readonly RoundTrip[] = [
     sheetName: MATCHER_QUOTE_SHEET_NAME,
     kind: "DOMESTIC",
     hasProductLine: false,
+    // 🔴 매쳐 양식에는 만원 단위 내림이 없다 — O/H 판이어도 내자와 같은 금액이다.
+    supplyAmount: String(ROUND_TRIP_SUPPLY),
   },
 ];
 
+/** 시트 한 장만 갈아 끼운 통합문서. 나머지 파트는 바이트 그대로 옮긴다. */
+function withSheetXml(archive: ZipArchive, part: string, sheetXml: string): Buffer {
+  return writeZip(
+    archive.list().map((name) => ({
+      name,
+      data:
+        name === part ? Buffer.from(sheetXml, "utf8") : archive.readEntry(name) ?? Buffer.alloc(0),
+    }))
+  );
+}
+
 /**
- * 채운 파일의 「공 급 가」 칸 수식에 계산값(`<v>`)을 끼워 넣는다 — Excel 로 열어 저장한 파일을
- * 흉내 낸다. 칸의 자리는 채운 시트에서 머리글로 다시 찾는다(채우개가 줄을 밀었다).
+ * 채운 파일의 「공 급 가」 칸 계산값(`<v>`)을 **다른 금액으로 갈아 끼운다** — 사람이 Excel
+ * 에서 금액을 고쳐 저장한 파일이다. 칸의 자리는 채운 시트에서 머리글로 다시 찾는다
+ * (채우개가 줄을 밀었다).
+ *
+ * 🔴 2026-12-12 에 뜻이 뒤집혔다. 그 전까지 채우개는 계산값을 안 적었고 이 함수는 Excel 로
+ * 열어 저장한 파일을 흉내 내려고 값을 **없는 자리에 끼워 넣는** 것이었다.
  */
 function withCachedSupply(filled: Buffer, sheetName: string, value: number): Buffer {
   const archive = ZipArchive.fromBuffer(filled);
@@ -1422,16 +1469,32 @@ function withCachedSupply(filled: Buffer, sheetName: string, value: number): Buf
   const row = findSpacedLabelRow(parseSheetRows(sheetXml), read, LAYOUT_COLUMNS.unitPrice, "공급가");
   const ref = `${LAYOUT_COLUMNS.amount}${row}`;
 
-  const pattern = new RegExp(`(<c r="${ref}"[^>]*>)(<f>[^<]*</f>)(</c>)`);
-  assert.ok(pattern.test(sheetXml), `${ref} 는 계산값 없는 수식 칸이어야 한다`);
-  const patched = sheetXml.replace(pattern, `$1$2<v>${value}</v>$3`);
+  // 🔵 「수식 + 계산값」이 아닌 칸을 고치고 있으면 시험이 공짜로 통과한다 — 먼저 못 박는다.
+  const pattern = new RegExp(`(<c r="${ref}"[^>]*>)(<f>[^<]*</f>)<v>[^<]*</v>(</c>)`);
+  assert.ok(pattern.test(sheetXml), `${ref} 는 수식 + 계산값이 든 칸이어야 한다`);
 
-  return writeZip(
-    archive.list().map((name) => ({
-      name,
-      data: name === part ? Buffer.from(patched, "utf8") : archive.readEntry(name) ?? Buffer.alloc(0),
-    }))
-  );
+  return withSheetXml(archive, part, sheetXml.replace(pattern, `$1$2<v>${value}</v>$3`));
+}
+
+/**
+ * 수식 칸의 계산값을 **전부 걷어낸다** — 2026-12-12 이전에 채우개가 내보내던 모양이고,
+ * 사람이 Excel 로 열어 보지 않은 채 돌려 준 옛 파일이 그 모양이다.
+ *
+ * 🔴 공급가 칸 하나만 걷어내면 읽개가 **요약 칸**(D14 · 매쳐 D15)으로 물러서서 금액을
+ * 그대로 읽는다 — 그 물러섬이 이제 듣는다는 것이 2026-12-12 의 덤이다. 「계산값이 없으면
+ * 모른다고 한다」를 보려면 둘 다 없어야 한다.
+ */
+function withoutCachedValues(filled: Buffer, sheetName: string): Buffer {
+  const archive = ZipArchive.fromBuffer(filled);
+  const part = resolveSheetPart(archive, sheetName);
+  const sheetXml = archive.readText(part);
+
+  const pattern = /(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g;
+  const count = [...sheetXml.matchAll(pattern)].length;
+  // 🔵 걷어낼 것이 없으면 이 시험은 아무것도 재지 않는다.
+  assert.ok(count > 0, "걷어낼 계산값이 하나도 없다 — 채우개가 안 적고 있다");
+
+  return withSheetXml(archive, part, sheetXml.replace(pattern, "$1"));
 }
 
 for (const roundTrip of ROUND_TRIPS) {
@@ -1441,7 +1504,12 @@ for (const roundTrip of ROUND_TRIPS) {
   describe(`왕복 — ${roundTrip.key} 양식을 채우개로 채워 읽는다`, { skip }, () => {
     const filled = () => roundTrip.fill(readFileSync(templatePath as string));
 
-    test("채운 값이 그대로 나온다(공급가액은 계산값이 없어 null + 경고)", () => {
+    /**
+     * 🔴 **2026-12-12 에 공급가액이 `null` 에서 실제 금액으로 바뀌었다.** 채우개가 금액
+     * 칸에 계산값(`<v>`)을 함께 적기 시작해서다 — 앱이 만들어 준 엑셀을 사람이 그대로
+     * 다시 올렸을 때 공급가액이 비는 것이 사용자가 신고한 그 증상이었다.
+     */
+    test("채운 값이 그대로 나온다 — 공급가액까지(채우개가 계산값을 함께 적는다)", () => {
       const result = expectOk(readHandwrittenQuoteWorkbook(filled()));
       assert.equal(result.sheet, roundTrip.sheet);
       assert.deepEqual(result.fields, {
@@ -1456,14 +1524,11 @@ for (const roundTrip of ROUND_TRIPS) {
         validity: SAMPLE.validity,
         delivery: SAMPLE.delivery,
         payment: SAMPLE.payment,
-        manualSupplyAmount: null,
+        manualSupplyAmount: roundTrip.supplyAmount,
       } satisfies HandwrittenQuoteFields);
 
-      // 채우개는 fullCalcOnLoad 로 계산을 Excel 에 맡긴다 — 공급가 칸에 계산값이 없다.
-      assert.ok(
-        result.warnings.some((warning) => warning.includes("저장된 계산값이 없어 공급가액을")),
-        result.warnings.join("\n")
-      );
+      // 공급가 칸에 대한 경고가 한 줄도 없다 — 제자리에서 제 모양으로 읽혔다.
+      assert.equal(result.warnings.some((warning) => warning.includes("공급가")), false, result.warnings.join("\n"));
       // 🔴 양식 넷 다 종류가 갈린다 — 매쳐 둘도 이름표로 갈려 그 경고가 실리지 않는다.
       assert.equal(result.warnings.includes(MATCHER_KIND_WARNING), false, result.warnings.join("\n"));
       // 날짜 · 모델 칸에 대한 경고가 없다 — 제자리에서 제 모양으로 읽혔다.
@@ -1471,10 +1536,25 @@ for (const roundTrip of ROUND_TRIPS) {
       assert.equal(result.warnings.some((warning) => warning.includes("모델 칸")), false, result.warnings.join("\n"));
     });
 
-    test("공급가액 — 공급가 칸에 계산값이 있는 파일(Excel 로 저장한 것을 흉내)", () => {
+    test("공급가액 — 사람이 Excel 에서 금액을 바꿔 저장한 파일은 **그 값**이 나온다", () => {
       const result = expectOk(readHandwrittenQuoteWorkbook(withCachedSupply(filled(), roundTrip.sheetName, 3_500_000)));
       assert.equal(result.fields.manualSupplyAmount, "3500000");
+      assert.notEqual(result.fields.manualSupplyAmount, roundTrip.supplyAmount, "채우개 값과 같아 갈리지 않는다");
       assert.equal(result.warnings.some((warning) => warning.includes("공급가")), false, result.warnings.join("\n"));
+    });
+
+    /**
+     * 🔴 **계산값을 걷어내면 다시 「모른다」로 돌아가야 한다.** 2026-12-12 이전 모양의
+     * 파일(수식만 있고 `<v>` 가 없는 것)은 지금도 올라온다 — 읽개가 0 으로 단정하지
+     * 않고 사람에게 알리는 그 길이 살아 있는지 함께 본다.
+     */
+    test("공급가액 — 계산값을 걷어낸 파일은 null + 경고(옛 파일이 그 모양이다)", () => {
+      const result = expectOk(readHandwrittenQuoteWorkbook(withoutCachedValues(filled(), roundTrip.sheetName)));
+      assert.equal(result.fields.manualSupplyAmount, null);
+      assert.ok(
+        result.warnings.some((warning) => warning.includes("저장된 계산값이 없어 공급가액을")),
+        result.warnings.join("\n")
+      );
     });
 
     test("🔴 양식을 **머리글로** 갈랐고, 값이 든 견적서로 보인다", () => {

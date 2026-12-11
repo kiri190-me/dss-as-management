@@ -4,7 +4,9 @@ import { test } from "node:test";
 
 import { ZipArchive } from "./zip-reader";
 import { findCell } from "./sheet-patch";
-import { resolveSheetTextCells } from "./sheet-text";
+import { createCellTextReader, resolveSheetTextCells } from "./sheet-text";
+import { parseSheetRows } from "./sheet-rows";
+import { findSpacedLabelRow, LAYOUT_COLUMNS } from "./quote-sheet-layout";
 import { resolveSheetPart } from "./workbook-parts";
 import {
   buildProductInfoLine,
@@ -105,6 +107,63 @@ function assertSheetIsSound(filled: Filled): void {
   assert.ok(!filled.sheetXml.includes('t="shared"'), "공유 수식이 남았다");
   assert.ok(!filled.archive.has("xl/calcChain.xml"), "calcChain 이 남았다");
   assert.ok(/fullCalcOnLoad="1"/.test(filled.workbookXml), "fullCalcOnLoad 가 꺼져 있다");
+}
+
+/** 「공 급 가」 줄 — 채우개가 쓰는 그 규칙으로 찾는다(행을 박지 않는다). */
+function supplyRowOf(filled: Filled): number {
+  const read = createCellTextReader(
+    filled.sheetXml,
+    filled.archive.readTextOrNull("xl/sharedStrings.xml")
+  );
+  return findSpacedLabelRow(
+    parseSheetRows(filled.sheetXml),
+    read,
+    LAYOUT_COLUMNS.unitPrice,
+    "공급가"
+  );
+}
+
+/** 그 칸에 저장된 계산값(`<v>`). 수식만 있고 값이 없으면 null. */
+function cachedNumber(filled: Filled, ref: string): number | null {
+  const raw = findCell(filled.sheetXml, ref).raw;
+  const found = /<v>([^<]*)<\/v>/.exec(raw);
+  return found === null ? null : Number(found[1]);
+}
+
+/**
+ * `SUM(I26:I54)` 수식이 **실제로 더하게 될** 값. 범위 안 칸의 계산값을 모두 더한다.
+ *
+ * 🔴 수식 글자만 견주는 시험으로는 「우리가 적은 금액이 문서 안의 숫자와 맞는가」를
+ * 못 잡는다. 범위가 한 줄 어긋나거나 치웠어야 할 칸이 남아 있으면 여기서 걸린다.
+ *
+ * 글자 칸(`t="s"` · `inlineStr` · `str`)과 오류 칸은 건너뛴다 — 그 `<v>` 는 금액이
+ * 아니라 공유문자열 번호다. Excel 의 SUM 도 글자는 더하지 않는다.
+ */
+function sumOfRange(filled: Filled, ref: string): number {
+  const formula = filled.formula(ref);
+  const range = /^SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)$/.exec(formula ?? "");
+  assert.ok(range, `${ref} 가 SUM 수식이 아니다: ${String(formula)}`);
+  assert.equal(range[1], range[3], "열이 다른 범위는 이 시험이 못 센다");
+
+  let sum = 0;
+  let counted = 0;
+  for (let row = Number(range[2]); row <= Number(range[4]); row += 1) {
+    const cellRef = `${range[1]}${row}`;
+    let raw: string;
+    try {
+      raw = findCell(filled.sheetXml, cellRef).raw;
+    } catch {
+      continue; // 그 칸이 없다 — 빈 칸과 같다.
+    }
+    if (/\st="(s|inlineStr|str|e)"/.test(raw)) continue;
+    const value = cachedNumber(filled, cellRef);
+    if (value === null) continue;
+    sum += value;
+    counted += 1;
+  }
+  // 🔵 범위가 통째로 비어 0 === 0 으로 공짜 통과하는 일이 없게.
+  assert.ok(counted > 0, `${ref} 의 범위에 값이 든 칸이 하나도 없다`);
+  return sum;
 }
 
 /**
@@ -264,6 +323,64 @@ test("고장난 공급가 수식이 실제 합계로 바뀌고, 사이의 낡은
   for (let row = 34; row < 55; row += 1) {
     assert.equal(filled.formula(`I${row}`), undefined, `${row}행에 낡은 수식이 남았다`);
   }
+});
+
+/**
+ * ============================================================================
+ * 🔴 금액 칸의 계산값(`<v>`) — 수식은 그대로 두고 **더한다** (2026-12-12)
+ * ============================================================================
+ * 앱이 만들어 준 이 엑셀을 사람이 그대로 다시 올리면, 받는 쪽은 Excel 이 아니라
+ * 우리 읽개다(handwritten-quote-reader.ts). 계산값이 없으면 공급가 칸을 빈 칸으로
+ * 보고 「저장된 계산값이 없어 공급가액을 비워 두었습니다」로 끝난다 — 실제로 그렇게
+ * 올라온 파일이 있었다(사용자 신고).
+ *
+ * 🔴 **수식을 지우면 안 된다.** 받아 본 사람이 수량·단가를 고치면 합계가 따라가야
+ * 한다 — 그래서 `<f>` 와 `<v>` 가 둘 다 있는지를 함께 본다.
+ * ============================================================================
+ */
+test("🔴 금액 칸은 수식 + 계산값 둘 다 — 그 값이 문서 안의 숫자와 맞는다", { skip }, () => {
+  const filled = fill({ ...BASE, parts: parts(5) });
+
+  // 부품 5줄: 1×10,000 + 2×20,000 + 3×30,000 + 4×40,000 + 5×50,000 = 550,000
+  const partsTotal = 550_000;
+  assert.equal(totalPartsCost(parts(5)), partsTotal, "표본의 부품 합이 달라졌다");
+  const supply = partsTotal + 1_200_000;
+
+  for (const ref of ["I55", "I56", "I57", QUOTE_CELLS.amount]) {
+    const raw = findCell(filled.sheetXml, ref).raw;
+    assert.ok(raw.includes("<f>"), `${ref} 의 수식이 사라졌다`);
+    assert.ok(raw.includes("<v>"), `${ref} 에 계산값이 없다`);
+  }
+
+  assert.equal(cachedNumber(filled, "I55"), supply, "공급가");
+  assert.equal(cachedNumber(filled, "I56"), supply * 0.1, "부가세");
+  assert.equal(cachedNumber(filled, "I57"), supply + supply * 0.1, "합계");
+  assert.equal(cachedNumber(filled, QUOTE_CELLS.amount), supply, "표 위의 요약 금액");
+
+  // 줄마다의 금액도 `단가 × 수량` 그대로.
+  assert.equal(cachedNumber(filled, "I27"), 10_000, "첫 부품 줄");
+  assert.equal(cachedNumber(filled, "I31"), 250_000, "다섯째 부품 줄");
+  assert.equal(cachedNumber(filled, "I33"), 1_200_000, "작업비 줄");
+
+  // 🔴 공급가 수식의 범위를 **실제로 더해** 견준다 — 수식 글자만 보면 못 잡는다.
+  assert.equal(sumOfRange(filled, "I55"), supply, "합계 범위를 실제로 더한 값과 다르다");
+});
+
+test("🔴 금액이 없는 장에는 계산값을 박지 않는다 — 「안 적었다」와 「0원」을 가른다", { skip }, () => {
+  const empty = fill({ ...BASE, parts: [], workCost: 0 });
+  const supplyRef = `${LAYOUT_COLUMNS.amount}${supplyRowOf(empty)}`;
+
+  const raw = findCell(empty.sheetXml, supplyRef).raw;
+  assert.ok(raw.includes("<f>"), "공급가 수식이 없다");
+  assert.ok(!raw.includes("<v>"), "금액이 없는 장에 계산값 0 이 박혔다");
+  assert.equal(cachedNumber(empty, QUOTE_CELLS.amount), null, "요약 칸에 0 이 박혔다");
+
+  // 🔵 견줄 자리가 맞는지 — 금액이 있는 장에서는 같은 칸에 계산값이 든다.
+  const priced = fill({ ...BASE, parts: [], workCost: 1_200_000 });
+  assert.equal(
+    cachedNumber(priced, `${LAYOUT_COLUMNS.amount}${supplyRowOf(priced)}`),
+    1_200_000
+  );
 });
 
 // ── 작업 내역 세 묶음 ───────────────────────────────────────────────────

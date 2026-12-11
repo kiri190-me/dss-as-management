@@ -1,6 +1,6 @@
 import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
-import { readCellInner, setDate, setFormula, setInlineString, setNumber } from "./sheet-patch";
+import { readCellInner, setDate, setInlineString, setNumber } from "./sheet-patch";
 import { createCellTextReader } from "./sheet-text";
 import {
   parseSheetRows,
@@ -25,6 +25,7 @@ import {
   renumberPaperworkBlock,
   renumberWorkScopeSectionMarks,
   resizeWorkScopeBlocks,
+  setAmountFormula,
   workScopeRowCount,
   type WorkScopeExclusions,
   type WorkScopeLabels,
@@ -41,7 +42,13 @@ import {
   WORKBOOK_PART,
   WORKBOOK_RELS_PART,
 } from "./workbook-parts";
-import { fillPartRows, validateQuoteInput, type GeneratorQuoteInput } from "./quote-template";
+import {
+  fillPartRows,
+  quoteAmountsOf,
+  totalPartsCost,
+  validateQuoteInput,
+  type GeneratorQuoteInput,
+} from "./quote-template";
 
 /**
  * ============================================================================
@@ -80,9 +87,24 @@ import { fillPartRows, validateQuoteInput, type GeneratorQuoteInput } from "./qu
  * 「① 인수 조사 · ② OH 및 수리 작업 · ③ 통전검사」. ② 는 양식에 줄이 0개라
  * ① 의 줄을 본으로 복제한다. **빈 묶음은 양식 그대로 둔다.**
  *
- * 내림 규칙 자체는 손대지 않는다. 우리가 셈해 적어 넣으면 Excel 이 다시 계산한
- * 값과 어긋날 수 있고, 어긋난 쪽이 화면에 먼저 보인다.
+ * 내림 규칙 자체는 손대지 않는다 — **수식을 그대로 두고** 그 수식이 낼 값을
+ * `<v>` 로 함께 적을 뿐이다(아래).
  *
+ * ── 🔴 이 양식의 공급가는 **앱이 목록에서 보여 주는 금액과 다르다** ─────
+ * 위 사슬대로 공급가가 **만원 단위로 내려간다.** 부품 합 + 작업비가 1,612,344
+ * 원이면 이 문서의 공급가는 1,610,000 원이고, 차액 -2,344 원이 절사 줄에 찍힌다.
+ * 앱의 `domain/quote-list.ts` 는 내림을 하지 않으므로(그 함수에 내림이 없다 —
+ * 2026-12-12 실측) 목록·미리보기는 1,612,344 를 보인다.
+ *
+ * 🔴 그래서 아래에서 `<v>` 로 적는 값은 **이 문서의 수식이 낼 값**이다. 앱의
+ * 셈을 적으면 같은 문서 안에서 공급가와 절사 줄이 서로 어긋나고, Excel 로 여는
+ * 순간 우리 값만 덮여 「열기 전과 후가 다른 견적서」가 된다.
+ *
+ * ── 🔴 금액 칸에는 계산값도 함께 적는다 (2026-12-12) ───────────────────
+ * 까닭은 quote-template.ts 머리말의 같은 절에 적어 두었다 — 앱이 만들어 준
+ * 엑셀을 사람이 그대로 다시 올리면 받는 쪽이 Excel 이 아니라 우리 읽개다.
+ *
+
  * ── 외부 통합문서 링크 ──────────────────────────────────────────────────
  * 예전 양식은 22개 칸이 `[1]내자견적서!D10` 꼴로 **다른 파일**을 참조했다. 그대로
  * 내보내면 받아 본 쪽에서 "다른 데이터 원본 링크가 있습니다" 경고가 뜬다. 그래서
@@ -321,6 +343,30 @@ function fillSheet(
     rounded: calcRow + 2 + rowShift,
   };
 
+  /**
+   * 이 장의 금액. **양식의 사슬이 낼 값을 그대로** 미리 셈한다(파일 머리말의 사슬):
+   *
+   *   raw     = 부품 합 + O/H 부품 합 + 작업비   ← `G{셈} = SUM(…)` 의 범위에 드는
+   *                                                 칸은 그 셋뿐이다(사이는 아래에서
+   *                                                 전부 비운다)
+   *   rounded = TRUNC(raw/10000)*10000           ← `ROUNDDOWN(H{셈},0)*10000`
+   *
+   * 🔵 그 전제는 짐작이 아니라 시험이 지킨다 — oh-quote-template.test.ts 가 날
+   * 합계 범위를 **실제로 더해**(`sumOfRange`) 이 값과 견준다.
+   *
+   * 🔴 `Math.trunc` 다 — `ROUNDDOWN` 은 **0 쪽으로** 자른다. `Math.floor` 는
+   * 음수에서 다르게 움직이고, 금액이 음수로 들어올 길이 지금은 막혀 있어도 그
+   * 막힘을 믿고 다른 함수를 쓰면 열리는 날 조용히 어긋난다.
+   *
+   * 🔴 금액이 없는 장이면 `null` — 계산값을 박지 않는다(`setAmountFormula`).
+   */
+  const rawTotal =
+    totalPartsCost(input.parts) + totalPartsCost(input.overhaulParts) + input.workCost;
+  const roundedTotal = Math.trunc(rawTotal / 10_000) * 10_000;
+  const amounts = rawTotal > 0 ? quoteAmountsOf(roundedTotal) : null;
+  /** 절사 줄에 찍히는 음수 — 양식의 `H{내림} - G{셈}` 그대로. */
+  const writeOffAmount = amounts === null ? null : roundedTotal - rawTotal;
+
   let xml = syncDimension(writeSheetRows(sheetXml, rows), rows);
 
   /**
@@ -371,15 +417,17 @@ function fillSheet(
     if (value !== undefined) xml = setInlineString(xml, cell, value.trim());
   }
 
-  xml = fillPartRows(xml, at.partsFirst, input.parts);
-  xml = fillPartRows(xml, at.overhaulFirst, input.overhaulParts);
+  xml = fillPartRows(xml, at.partsFirst, input.parts, amounts !== null);
+  xml = fillPartRows(xml, at.overhaulFirst, input.overhaulParts, amounts !== null);
 
   xml = setNumber(xml, `${COLUMNS.quantity}${at.labor}`, 1);
   xml = setNumber(xml, `${COLUMNS.unitPrice}${at.labor}`, input.workCost);
-  xml = setFormula(
+  // 작업비 줄의 금액은 `단가 × 수량` 이고 수량은 바로 위에서 1 로 적었다.
+  xml = setAmountFormula(
     xml,
     `${COLUMNS.amount}${at.labor}`,
-    `${COLUMNS.unitPrice}${at.labor}*${COLUMNS.quantity}${at.labor}`
+    `${COLUMNS.unitPrice}${at.labor}*${COLUMNS.quantity}${at.labor}`,
+    amounts === null ? null : input.workCost
   );
 
   // 작업 내역 세 묶음. 빈 묶음은 아무것도 하지 않는다 — 양식의 기본 목록이
@@ -412,19 +460,51 @@ function fillSheet(
   const raw = `${COLUMNS.quantity}${at.raw}`;
   const rounded = `${COLUMNS.unitPrice}${at.rounded}`;
 
-  xml = setFormula(xml, raw, `SUM(${amount}${parts.headerRow}:${amount}${at.powerTestLast})`);
-  xml = setFormula(xml, `${COLUMNS.unitPrice}${at.raw}`, `${raw}/10000`);
-  xml = setFormula(xml, rounded, `ROUNDDOWN(${COLUMNS.unitPrice}${at.raw},0)*10000`);
-  xml = setFormula(xml, `${amount}${at.rounded}`, `${rounded}-${raw}`);
+  xml = setAmountFormula(
+    xml,
+    raw,
+    `SUM(${amount}${parts.headerRow}:${amount}${at.powerTestLast})`,
+    amounts === null ? null : rawTotal
+  );
+  xml = setAmountFormula(
+    xml,
+    `${COLUMNS.unitPrice}${at.raw}`,
+    `${raw}/10000`,
+    amounts === null ? null : rawTotal / 10_000
+  );
+  xml = setAmountFormula(
+    xml,
+    rounded,
+    `ROUNDDOWN(${COLUMNS.unitPrice}${at.raw},0)*10000`,
+    amounts === null ? null : roundedTotal
+  );
+  xml = setAmountFormula(xml, `${amount}${at.rounded}`, `${rounded}-${raw}`, writeOffAmount);
 
   if (at.writeOff !== null) {
-    xml = setFormula(xml, `${amount}${at.writeOff}`, `${amount}${at.rounded}`);
+    // 절사 줄. 🔴 0 일 때 흰 글씨로 숨기는 조건부 서식이 이 칸에 걸려 있다 — 값을
+    // 적어도 0 이면 Excel 에서 보이지 않는다(위 '조건부 서식도 함께 민다').
+    xml = setAmountFormula(xml, `${amount}${at.writeOff}`, `${amount}${at.rounded}`, writeOffAmount);
   }
 
-  xml = setFormula(xml, `${amount}${at.supply}`, rounded);
-  xml = setFormula(xml, `${amount}${at.vat}`, `${amount}${at.supply}*0.1`);
-  xml = setFormula(xml, `${amount}${at.total}`, `${amount}${at.supply}+${amount}${at.vat}`);
-  xml = setFormula(xml, OH_QUOTE_CELLS.amount, `${amount}${at.supply}`);
+  xml = setAmountFormula(xml, `${amount}${at.supply}`, rounded, amounts?.supply ?? null);
+  xml = setAmountFormula(
+    xml,
+    `${amount}${at.vat}`,
+    `${amount}${at.supply}*0.1`,
+    amounts?.vat ?? null
+  );
+  xml = setAmountFormula(
+    xml,
+    `${amount}${at.total}`,
+    `${amount}${at.supply}+${amount}${at.vat}`,
+    amounts?.total ?? null
+  );
+  xml = setAmountFormula(
+    xml,
+    OH_QUOTE_CELLS.amount,
+    `${amount}${at.supply}`,
+    amounts?.supply ?? null
+  );
 
   // 마지막으로 **남은 외부 참조를 전부 굳힌다**(아래 함수 주석).
   return { xml: dropErrorValueCaches(freezeExternalReferences(xml)), rowShift };

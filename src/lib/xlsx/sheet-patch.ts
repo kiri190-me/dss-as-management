@@ -171,16 +171,55 @@ export function setIsoDate(sheetXml: string, ref: string, value: Date): string {
 }
 
 /**
- * 수식. 캐시값(`<v>`)을 일부러 쓰지 않는다 — 우리가 계산한 값을 적어 넣으면
- * Excel 이 다시 계산한 값과 어긋날 수 있고, 어긋난 쪽이 화면에 먼저 보인다.
- * 대신 workbook 에 `fullCalcOnLoad` 를 켜서 열 때 Excel 이 전부 계산하게 한다
- * (quote-template.ts 의 '재계산을 Excel 에 맡긴다').
+ * 수식만. 캐시값(`<v>`)을 쓰지 않는다 — **값을 모르는 자리**를 위한 것이다.
+ *
+ * 🔴 금액 칸처럼 **우리가 값을 아는 자리**에는 아래 `setFormulaWithValue` 를 쓴다.
+ * 파일에 계산값이 없으면 Excel 아닌 읽개(우리 수기 견적서 읽개 · 미리보기 격자)는
+ * 그 칸을 **빈 칸으로 본다** — 앱이 만들어 준 견적서를 받아 그대로 다시 올렸을 때
+ * 「공급가 칸에 저장된 계산값이 없어 공급가액을 비워 두었습니다」로 끝나던 것이
+ * 그것이다(2026-12-12 사용자 신고).
  */
 export function setFormula(sheetXml: string, ref: string, formula: string): string {
   return replaceCell(
     sheetXml,
     ref,
     (style) => `<c r="${ref}"${styleAttr(style)}><f>${escapeXmlText(formula)}</f></c>`
+  );
+}
+
+/**
+ * ============================================================================
+ * 수식 **과** 그 계산값 — 둘 다 적는다
+ * ============================================================================
+ * `<f>` 는 그대로 두고 `<v>` 를 **더한다.** 수식을 지우고 숫자만 적으면 받아 본
+ * 사람이 수량·단가를 고쳤을 때 합계가 따라가지 않는다 — 이 엑셀들은 **사람이
+ * 고쳐 쓰라고 주는 문서**다.
+ *
+ * ── 🔴 어긋날 위험을 무엇이 막는가 ─────────────────────────────────────
+ * 우리가 셈한 값이 Excel 이 셈한 값과 다를 수 있다는 걱정은 그대로 유효하다.
+ * 그 걱정을 받는 것이 `fullCalcOnLoad` 다(workbook-parts.ts) — 그 설정이 켜진
+ * 파일은 **Excel 이 열자마자 모든 수식을 다시 계산해** 우리 값을 덮는다. 그래서
+ * 틀린 값이 사람 눈에 남아 있을 수 있는 시간이 없다.
+ *
+ * 🔴 **그 설정이 꺼지면 이 함수는 위험해진다.** 양식 채우개 넷의 시험이
+ * `fullCalcOnLoad="1"` 을 저마다 못 박고 있다 — 끄려면 그 시험부터 지나야 한다.
+ *
+ * ── 차례가 규격이다 ────────────────────────────────────────────────────
+ * `CT_Cell` 은 `<f>` → `<v>` 순서를 요구한다. 뒤집으면 Excel 이 파일 열기를
+ * 거부한다.
+ * ============================================================================
+ */
+export function setFormulaWithValue(
+  sheetXml: string,
+  ref: string,
+  formula: string,
+  value: number
+): string {
+  return replaceCell(
+    sheetXml,
+    ref,
+    (style) =>
+      `<c r="${ref}"${styleAttr(style)}><f>${escapeXmlText(formula)}</f><v>${numberToXml(value)}</v></c>`
   );
 }
 
