@@ -26,6 +26,23 @@ import type { QuoteIssueNoticeLine } from "./quote-issue-messages";
  *    빈 칸으로 본다(2026-09-16 사용자 결정 — quoteExcelPlanFormValues). 사람이 한 번이라도
  *    고쳤거나 · 채운 뒤이거나 · 저장된 견적서면 「적힌 값」이라 제안만 한다.
  *
+ * ── 🔴 예외는 하나뿐 — 엑셀 전용 장의 **공급가액은 덮는다** (2026-12-11 사용자 요청) ──
+ * 엑셀 전용 견적서는 **붙인 엑셀이 곧 그 견적서**다. 품목도 작업 내역도 없어 금액이 나올 곳이
+ * 공급가액 칸 하나뿐이고, 그래서 그 칸이 **필수**다(validation/quote-input.ts 의 「엑셀 전용
+ * 견적서의 규칙」 2번). 즉 그 장에서 폼의 공급가액은 사람이 따로 정한 값이 아니라 **엑셀 값을
+ * 옮겨 적어 둔 것**이다 — 둘이 다르면 **엑셀 쪽이 맞다.** 그래서 그 한 칸만:
+ *  · 폼에 이미 적혀 있어도 엑셀 값으로 **바꾼다** → `overwrites`(채우는 쪽과 같은 모양이라
+ *    부르는 쪽이 `fills` 와 똑같이 applyExcelValue 에 태우면 된다).
+ *  · 🔴 「엑셀과 다른 칸」 목록(`conflicts`)에는 **올리지 않는다.** 바꿔 놓고 「덮지 않았습니다」
+ *    목록에 띄우면 화면이 거짓말한다 — 대신 **바꿨다는 줄**을 알림에 싣는다(아래 '알림 문장').
+ *  · 🔴 **넓히지 마라.** 발행일자 · 공급처 따위는 사람이 화면에서 고칠 뜻이 있을 수 있어
+ *    2026-09-16 규칙이 그대로 맞다. 예외는 **엑셀 전용 × 공급가액** 그 한 칸이다.
+ *  · 엑셀 전용인지는 **부르는 쪽이 넘긴다**(`options.isExcelOnly`) — 이 모듈은 순수해서 DB 도
+ *    전역도 보지 않는다. 지금 그 값이 거짓인 길은 없지만(폼이 엑셀 전용일 때만 읽는다)
+ *    울타리를 값으로 남겨 둔다 — 보통 견적서의 엑셀 칸을 읽는 날이 와도 그 장은 덮이지 않는다.
+ *  · 엑셀이 **0 이면 0 으로 덮는다** — 0 은 허용된 금액이다(무상 견적). 엑셀을 **못 읽었으면**
+ *    (null · 공백뿐) 지금까지처럼 폼 값을 건드리지 않는다.
+ *
  * ── 폼에 넣는 값의 모양 ─────────────────────────────────────────────────
  *  · 공급가액은 폼이 들고 있는 모양 그대로 — **콤마 없는** 숫자 글자다. 금액 칸
  *    (common/AmountInput.tsx)이 세 자리 콤마를 붙여 보여 준다. 사람이 칠 때 칸이 만드는 모양
@@ -35,7 +52,7 @@ import type { QuoteIssueNoticeLine } from "./quote-issue-messages";
  *  · 🔴 신고증상은 채우지 않는다(어느 양식에도 칸이 없다 — 읽개 머리말).
  *
  * ── 알림 문장 ────────────────────────────────────────────────────────────
- * 채운 칸 · 다른 칸 · 읽개의 경고(warnings) · 실패 사유를 사람이 읽는 줄로 만드는 곳은
+ * 채운 칸 · **바꾼 칸** · 다른 칸 · 읽개의 경고(warnings) · 실패 사유를 사람이 읽는 줄로 만드는 곳은
  * quoteExcelAutofillNoticeLines **하나**다. 줄의 모양은 [견적서 받기] 알림과 같다
  * (quote-issue-messages.ts 의 QuoteIssueNoticeLine — 그리는 쪽이 같은 조각을 쓴다).
  * ============================================================================
@@ -110,10 +127,23 @@ export type QuoteExcelFieldChange = {
 export type QuoteExcelAutofillPlan = {
   /** 폼이 비어 있어 곧바로 채울 칸. */
   fills: QuoteExcelFieldChange[];
+  /**
+   * 폼에 이미 다른 값이 적혀 있지만 **엑셀 값으로 바꿀** 칸 — 엑셀 전용 장의 공급가액 하나다
+   * (머리말 🔴 예외). `fills` 와 같은 모양이라 부르는 쪽이 같은 길(applyExcelValue)에 태운다.
+   */
+  overwrites: QuoteExcelFieldChange[];
   /** 폼에 이미 다른 값이 적혀 있어 덮지 않고 제안만 할 칸. */
   conflicts: QuoteExcelFieldChange[];
   /** 엑셀 값과 폼 값이 이미 같은 칸. */
   unchanged: QuoteExcelAutofillField[];
+};
+
+/**
+ * 계획을 세울 때 알아야 하는, 폼 칸이 아닌 것. 🔴 이 모듈은 순수하다 — **부르는 쪽이 넘긴다.**
+ */
+export type QuoteExcelAutofillOptions = {
+  /** 엑셀 전용 견적서인가(quotes.is_excel_only). 공급가액을 덮을지를 이 값 하나가 가른다. */
+  isExcelOnly: boolean;
 };
 
 /** 폼의 칸이 비어 있는가 — 앞뒤 공백뿐이면 빈 칸이다(저장 검증도 그렇게 걷는다). */
@@ -189,11 +219,25 @@ function candidateFor(
 }
 
 /**
- * (지금 폼 값, 읽은 값) → { 채울 칸, 다른 칸, 같은 칸 }. 머리말 「채우는 방식」 그대로다.
- * 폼은 결과가 온 순간 `fills` 를 넣고, 그릴 때마다 다시 불러 `conflicts` 를 목록으로 보인다.
+ * 엑셀 값이 **폼에 적힌 값을 이기는** 칸인가 — 엑셀 전용 장의 공급가액 하나다(머리말 🔴 예외).
+ * 🔴 여기에 칸을 더하는 것은 2026-09-16 결정을 넓히는 일이다. 더하기 전에 그 칸이 **엑셀에서만
+ * 나오는 값인지**(사람이 화면에서 고칠 뜻이 없는지) 먼저 따져라.
  */
-export function planQuoteExcelAutofill(form: QuoteExcelFormValues, fields: QuoteExcelReadFields): QuoteExcelAutofillPlan {
-  const plan: QuoteExcelAutofillPlan = { fills: [], conflicts: [], unchanged: [] };
+function excelWinsOverForm(field: QuoteExcelAutofillField, options: QuoteExcelAutofillOptions): boolean {
+  return options.isExcelOnly && field === "manualSupplyAmount";
+}
+
+/**
+ * (지금 폼 값, 읽은 값, 장의 갈래) → { 채울 칸, 바꿀 칸, 다른 칸, 같은 칸 }. 머리말 「채우는
+ * 방식」과 그 아래 🔴 예외 그대로다. 폼은 결과가 온 순간 `fills` 와 `overwrites` 를 넣고,
+ * 그릴 때마다 다시 불러 `conflicts` 를 목록으로 보인다.
+ */
+export function planQuoteExcelAutofill(
+  form: QuoteExcelFormValues,
+  fields: QuoteExcelReadFields,
+  options: QuoteExcelAutofillOptions
+): QuoteExcelAutofillPlan {
+  const plan: QuoteExcelAutofillPlan = { fills: [], overwrites: [], conflicts: [], unchanged: [] };
   for (const field of QUOTE_EXCEL_AUTOFILL_FIELDS) {
     const candidate = candidateFor(field, form, fields);
     if (candidate === null) continue;
@@ -209,6 +253,7 @@ export function planQuoteExcelAutofill(form: QuoteExcelFormValues, fields: Quote
       excelDisplay: candidate.excelDisplay,
     };
     if (candidate.formBlank) plan.fills.push(change);
+    else if (excelWinsOverForm(field, options)) plan.overwrites.push(change);
     else plan.conflicts.push(change);
   }
   return plan;
@@ -227,9 +272,15 @@ export type QuoteExcelAutofillOutcome =
   | { kind: "failed"; reason: string; code: string | null }
   | {
       kind: "read";
-      /** 결과가 온 순간 채운 칸. */
+      /** 결과가 온 순간 **빈 칸이라** 채운 칸. */
       filled: readonly QuoteExcelAutofillField[];
-      /** 엑셀에서 값이 있던 칸의 수(채운 · 다른 · 같은 칸을 모두 더한 것). 0 이면 읽은 값이 없다. */
+      /**
+       * 결과가 온 순간 **적혀 있던 값을 엑셀 값으로 바꾼** 칸(머리말 🔴 예외 — 엑셀 전용의
+       * 공급가액). 🔴 이 줄이 없으면 화면이 거짓말한다 — 사람이 적어 둔 금액이 소리 없이
+       * 바뀐 것으로 보인다. 바꾼 칸은 「엑셀과 다른 칸」 목록에 없다.
+       */
+      overwritten: readonly QuoteExcelAutofillField[];
+      /** 엑셀에서 값이 있던 칸의 수(채운 · 바꾼 · 다른 · 같은 칸을 모두 더한 것). 0 이면 읽은 값이 없다. */
       readCount: number;
       /** **지금** 엑셀과 다른 칸의 수 — 바꾸면 줄어든다. */
       conflictCount: number;
@@ -243,7 +294,7 @@ function reasonText(reason: string): string {
   return trimmed === "" ? "까닭을 알 수 없습니다" : trimmed;
 }
 
-/** 채운 칸 · 다른 칸 · 경고 · 실패를 사람이 읽는 줄로. 알림 문장은 여기 하나다. */
+/** 채운 칸 · 바꾼 칸 · 다른 칸 · 경고 · 실패를 사람이 읽는 줄로. 알림 문장은 여기 하나다. */
 export function quoteExcelAutofillNoticeLines(outcome: QuoteExcelAutofillOutcome): QuoteIssueNoticeLine[] {
   if (outcome.kind === "failed") {
     // 옛 .xls 는 사용자가 정한 문장 그대로(읽기 클라이언트가 이미 그 문장을 싣는다).
@@ -259,13 +310,22 @@ export function quoteExcelAutofillNoticeLines(outcome: QuoteExcelAutofillOutcome
       const labels = outcome.filled.map((field) => quoteExcelAutofillFieldLabels[field]).join(" · ");
       lines.push({ text: `엑셀에서 빈 칸 ${outcome.filled.length}개를 채웠습니다: ${labels}`, tone: "normal" });
     }
+    // 🔴 바꾼 칸은 「덮지 않았습니다」 목록에 없다 — 바꿨다는 사실을 여기서 말해야 한다(머리말 예외).
+    if (outcome.overwritten.length > 0) {
+      const labels = outcome.overwritten.map((field) => quoteExcelAutofillFieldLabels[field]).join(" · ");
+      lines.push({
+        text: `엑셀 전용 견적서라 폼에 적혀 있던 값을 엑셀 값으로 바꿨습니다: ${labels}`,
+        tone: "warning",
+      });
+    }
     if (outcome.conflictCount > 0) {
       lines.push({
         text: `폼에 이미 적힌 값과 다른 칸 ${outcome.conflictCount}개는 덮지 않았습니다 — 아래 목록에서 엑셀 값으로 바꿀 수 있습니다`,
         tone: "warning",
       });
     }
-    if (outcome.filled.length === 0 && outcome.conflictCount === 0) {
+    // 🔴 바꾼 칸도 세야 한다 — 빼면 공급가액만 바뀐 장에서 「채울 칸이 없습니다」가 함께 나온다.
+    if (outcome.filled.length === 0 && outcome.overwritten.length === 0 && outcome.conflictCount === 0) {
       lines.push({ text: "폼의 칸이 엑셀과 같습니다 — 채울 칸이 없습니다", tone: "normal" });
     }
   }

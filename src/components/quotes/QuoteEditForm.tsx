@@ -241,6 +241,9 @@ import type { QuoteIssueNoticeLine } from "@/components/quotes/quote-issue-messa
  * 엑셀과 다르면 덮지 않고 「엑셀과 다른 칸」 목록 · [엑셀 값으로 바꾸기]를 칸 곁에 보인다. 종류도
  * 제안만 하고, 바꿀 때는 종류 select 와 같은 함수(changeKind)를 탄다. 엑셀 전용이 아니면 읽지
  * 않는다. 두 번 고르면 마지막에 고른 파일의 결과만 쓴다(createLatestQuoteExcelReader).
+ * 🔴 **예외 하나 — 공급가액은 적혀 있어도 엑셀 값으로 바꾼다**(2026-12-11 사용자 요청). 엑셀 전용
+ * 장은 붙인 엑셀이 곧 견적서라 금액이 나올 곳이 그 칸뿐이다. 바꾼 칸은 「엑셀과 다른 칸」 목록에
+ * 뜨지 않고, 대신 바꿨다는 줄이 알림에 실린다(그 모듈 머리말의 🔴 예외).
  *
  * ── [새 견적서] 팝업이 건네준 엑셀 (견적서 ⑤b) ──────────────────────────
  * 팝업에서 엑셀을 올리고 어떤 견적서인지 고른 뒤 [만들기]를 누르면, 파일이 작은 상자로 건너온다
@@ -661,6 +664,8 @@ type ExcelAutofillState =
       status: "read";
       fields: QuoteExcelReadFields;
       filled: QuoteExcelAutofillField[];
+      /** 적혀 있던 값을 엑셀 값으로 바꾼 칸 — 엑셀 전용의 공급가액 하나다(quote-excel-autofill.ts 의 🔴 예외). */
+      overwritten: QuoteExcelAutofillField[];
       readCount: number;
       warnings: string[];
     };
@@ -2316,6 +2321,8 @@ export default function QuoteEditForm({
   /**
    * 고른 엑셀을 읽어 칸을 채운다. 규칙은 quote-excel-autofill.ts 의 planQuoteExcelAutofill 한 곳이다 —
    * **빈 칸만 채우고**, 이미 적힌 칸이 다르면 덮지 않는다(그 목록은 그릴 때 excelConflicts 가 뽑는다).
+   * 🔴 예외는 **엑셀 전용 장의 공급가액** 하나다 — 적혀 있어도 엑셀 값으로 바꾼다(plan.overwrites).
+   * 그 장에서는 붙인 엑셀이 곧 견적서라 금액이 나올 곳이 그 칸뿐이기 때문이다(2026-12-11 사용자 요청).
    *
    * 🔴 두 번 고르면 마지막 파일의 결과만 쓴다 — 늦게 온 옛 결과는 읽개가 null 로 돌려주고, 칸을
    * 건드리기 전에 버린다. 🔴 견주는 값은 고른 때가 아니라 **마지막으로 그린** 폼 값이다
@@ -2333,13 +2340,16 @@ export default function QuoteEditForm({
       setExcelAutofill({ status: "failed", reason: result.reason, code: result.code });
       return;
     }
-    const plan = planQuoteExcelAutofill(latestExcelFormValues.current, result.fields);
+    const plan = planQuoteExcelAutofill(latestExcelFormValues.current, result.fields, { isExcelOnly });
     for (const change of plan.fills) applyExcelValue(change);
+    // 🔴 엑셀 전용의 공급가액만 — 적혀 있어도 엑셀 값으로 바꾼다. 빈 칸 채우기와 **같은 길**을 탄다.
+    for (const change of plan.overwrites) applyExcelValue(change);
     setExcelAutofill({
       status: "read",
       fields: result.fields,
       filled: plan.fills.map((change) => change.field),
-      readCount: plan.fills.length + plan.conflicts.length + plan.unchanged.length,
+      overwritten: plan.overwrites.map((change) => change.field),
+      readCount: plan.fills.length + plan.overwrites.length + plan.conflicts.length + plan.unchanged.length,
       warnings: result.warnings,
     });
   }
@@ -3041,10 +3051,13 @@ export default function QuoteEditForm({
    * 「수기 견적서 엑셀」 칸 곁의 엑셀 읽기 알림(견적서 ①b). 🔴 엑셀 전용일 때만 그린다 — 끄면
    * 아무것도 없다. 「엑셀과 다른 칸」은 그릴 때마다 **지금 폼 값**으로 다시 뽑는다 — 바꾼 칸
    * (또는 사람이 같게 고친 칸)은 저절로 목록에서 빠진다. 단추는 모두 applyExcelValue 를 탄다.
+   * 🔴 **공급가액은 이 목록에 오지 않는다** — 읽는 순간 엑셀 값으로 바꿔 두었으니 「덮지
+   * 않았습니다」 목록에 띄우면 화면이 거짓말한다(quote-excel-autofill.ts 의 🔴 예외). 그래서
+   * 여기에도 같은 `{ isExcelOnly }` 를 넘긴다 — 바꿀 칸과 제안할 칸의 가름이 한 곳이어야 한다.
    */
   const excelConflicts =
     isExcelOnly && excelAutofill?.status === "read"
-      ? planQuoteExcelAutofill(excelFormValues, excelAutofill.fields).conflicts
+      ? planQuoteExcelAutofill(excelFormValues, excelAutofill.fields, { isExcelOnly }).conflicts
       : [];
   const excelAutofillLines =
     excelAutofill?.status === "failed"
@@ -3053,6 +3066,7 @@ export default function QuoteEditForm({
         ? quoteExcelAutofillNoticeLines({
             kind: "read",
             filled: excelAutofill.filled,
+            overwritten: excelAutofill.overwritten,
             readCount: excelAutofill.readCount,
             conflictCount: excelConflicts.length,
             warnings: excelAutofill.warnings,

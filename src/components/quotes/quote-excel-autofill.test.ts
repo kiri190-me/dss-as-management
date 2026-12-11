@@ -19,8 +19,20 @@ import { QUOTE_EXCEL_LEGACY_XLS_TEXT, type QuoteExcelReadFields } from "./quote-
  * 「채우는 방식」(2026-09-16 사용자 선택): 빈 칸만 채우고, 이미 적힌 칸이 엑셀과 다르면 덮지 않고
  * 제안한다. 종류도 같다 — 폼의 종류는 늘 「적힌 값」이라 채우지 않고, 읽은 종류가 null 이면
  * 어느 목록에도 넣지 않는다. 값은 전부 지어낸 것이다(실제 고객 파일 · 이름이 아니다).
+ *
+ * 🔴 **예외 하나**(2026-12-11 사용자 요청): 엑셀 전용 장의 **공급가액**은 적혀 있어도 엑셀 값으로
+ * 바꾼다(`overwrites`). 맨 아래 「🔴 엑셀 전용 장의 공급가액」 묶음이 **양쪽을 다 못 박는다** —
+ * 엑셀 전용이면 그 한 칸이 덮이고, 그 밖(다른 칸 · 보통 견적서)은 지금까지처럼 제안만 한다.
  * ============================================================================
  */
+
+/**
+ * 계획에 함께 넘기는 장의 갈래. 🔴 **둘 다 쓴다** — 하나만 쓰면 울타리를 빼도 시험이 안 문다.
+ *  · `EXCEL_ONLY` — 실제로 도는 쪽이다(폼은 엑셀 전용 장에서만 엑셀을 읽는다).
+ *  · `NORMAL` — 공급가액까지 2026-09-16 규칙 그대로인 쪽. 예외가 번지지 않았나를 잰다.
+ */
+const EXCEL_ONLY = { isExcelOnly: true } as const;
+const NORMAL = { isExcelOnly: false } as const;
 
 const ALL_NULL: QuoteExcelReadFields = {
   kind: null,
@@ -88,9 +100,11 @@ describe("칸 목록", () => {
 
 describe("🔴 빈 칸은 곧바로 채운다", () => {
   test("빈 폼 — 종류를 뺀 모든 칸을 채우고, 종류는 다르면 제안만 한다", () => {
-    const plan = planQuoteExcelAutofill(BLANK_FORM, EXCEL);
+    const plan = planQuoteExcelAutofill(BLANK_FORM, EXCEL, EXCEL_ONLY);
     assert.deepEqual(fieldsOf(plan.fills), QUOTE_EXCEL_AUTOFILL_FIELDS.filter((field) => field !== "kind"));
     assert.deepEqual(fieldsOf(plan.conflicts), ["kind"], "종류를 채웠거나 빠뜨렸다");
+    // 🔴 빈 칸은 「채운 칸」이지 「바꾼 칸」이 아니다 — 엑셀 전용이어도 공급가액이 fills 에 있다.
+    assert.deepEqual(plan.overwrites, []);
     assert.deepEqual(plan.unchanged, []);
     const byField = Object.fromEntries(plan.fills.map((change) => [change.field, change]));
     assert.equal(byField.quoteNumber.excelValue, "DSS 2026-077");
@@ -104,14 +118,15 @@ describe("🔴 빈 칸은 곧바로 채운다", () => {
   test("앞뒤 공백뿐인 폼 칸도 빈 칸이다 — 엑셀 값은 공백을 걷어 넣는다", () => {
     const plan = planQuoteExcelAutofill(
       { ...BLANK_FORM, customerNameText: "   " },
-      { ...ALL_NULL, customerNameText: "  가나 테크  " }
+      { ...ALL_NULL, customerNameText: "  가나 테크  " },
+      EXCEL_ONLY
     );
     assert.deepEqual(plan.fills.map((change) => [change.field, change.excelValue]), [["customerNameText", "가나 테크"]]);
     assert.deepEqual(plan.conflicts, []);
   });
 
   test("소수가 있는 공급가액 — 칸이 만드는 모양 그대로", () => {
-    const plan = planQuoteExcelAutofill(BLANK_FORM, { ...ALL_NULL, manualSupplyAmount: "1234567.5" });
+    const plan = planQuoteExcelAutofill(BLANK_FORM, { ...ALL_NULL, manualSupplyAmount: "1234567.5" }, EXCEL_ONLY);
     assert.equal(plan.fills[0].excelValue, "1234567.5");
     assert.equal(plan.fills[0].excelDisplay, "1,234,567.5");
   });
@@ -133,32 +148,40 @@ describe("🔴 같은 값은 다르지 않다 — 공백 · 콤마 차이", () =
         quoteNumber: "DSS 2026-077",
         customerNameText: " 가나 테크 ",
         manualSupplyAmount: "3500000",
-      }
+      },
+      EXCEL_ONLY
     );
     assert.deepEqual(plan.fills, []);
     assert.deepEqual(plan.conflicts, []);
+    // 🔴 같은 금액은 엑셀 전용이어도 바꿀 것이 아니다 — 콤마 차이로 알림이 뜨면 안 된다.
+    assert.deepEqual(plan.overwrites, []);
     assert.deepEqual(plan.unchanged, ["kind", "quoteNumber", "customerNameText", "manualSupplyAmount"]);
 
-    const decimals = planQuoteExcelAutofill({ ...BLANK_FORM, manualSupplyAmount: "3500000.00" }, { ...ALL_NULL, manualSupplyAmount: "3500000" });
+    const decimals = planQuoteExcelAutofill({ ...BLANK_FORM, manualSupplyAmount: "3500000.00" }, { ...ALL_NULL, manualSupplyAmount: "3500000" }, EXCEL_ONLY);
     assert.deepEqual(decimals.unchanged, ["manualSupplyAmount"]);
+    assert.deepEqual(decimals.overwrites, []);
   });
 
   test("가운데 공백 · 대소문자는 다른 값이다 — 사람이 적은 것을 짐작으로 같다고 하지 않는다", () => {
     const plan = planQuoteExcelAutofill(
       { ...BLANK_FORM, quoteNumber: "DSS2026-077", modelNameText: "rfk300" },
-      { ...ALL_NULL, quoteNumber: "DSS 2026-077", modelNameText: "RFK300" }
+      { ...ALL_NULL, quoteNumber: "DSS 2026-077", modelNameText: "RFK300" },
+      EXCEL_ONLY
     );
     assert.deepEqual(fieldsOf(plan.conflicts), ["quoteNumber", "modelNameText"]);
   });
 });
 
-describe("🔴 이미 적힌 칸이 엑셀과 다르면 덮지 않고 제안한다", () => {
+describe("🔴 이미 적힌 칸이 엑셀과 다르면 덮지 않고 제안한다 (공급가액의 예외는 맨 아래 묶음)", () => {
   test("다른 칸은 conflicts — 폼 값 · 엑셀 값을 사람이 읽는 모양으로", () => {
+    // 🔴 보통 견적서로 잰다 — 엑셀 전용이면 공급가액만 overwrites 로 간다(아래 묶음이 그쪽을 잰다).
     const plan = planQuoteExcelAutofill(
       { ...BLANK_FORM, quoteDate: "2026-09-16", customerNameText: "다라 전자", manualSupplyAmount: "2100000", payment: "" },
-      { ...ALL_NULL, quoteDate: "2026-09-10", customerNameText: "가나 테크", manualSupplyAmount: "3500000", payment: "현금" }
+      { ...ALL_NULL, quoteDate: "2026-09-10", customerNameText: "가나 테크", manualSupplyAmount: "3500000", payment: "현금" },
+      NORMAL
     );
     assert.deepEqual(fieldsOf(plan.fills), ["payment"]);
+    assert.deepEqual(plan.overwrites, [], "보통 견적서에서 공급가액을 덮었다");
     assert.deepEqual(fieldsOf(plan.conflicts), ["quoteDate", "customerNameText", "manualSupplyAmount"]);
     const customer = plan.conflicts.find((change) => change.field === "customerNameText");
     assert.deepEqual(customer, {
@@ -175,7 +198,7 @@ describe("🔴 이미 적힌 칸이 엑셀과 다르면 덮지 않고 제안한�
   });
 
   test("적힌 날짜는 계획 함수만으로는 「적힌 값」이다 — 빈 칸처럼 보는 것은 quoteExcelPlanFormValues 가 정한다", () => {
-    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, quoteDate: "2026-09-16" }, { ...ALL_NULL, quoteDate: "2026-09-10" });
+    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, quoteDate: "2026-09-16" }, { ...ALL_NULL, quoteDate: "2026-09-10" }, EXCEL_ONLY);
     assert.deepEqual(plan.fills, []);
     assert.deepEqual(fieldsOf(plan.conflicts), ["quoteDate"]);
   });
@@ -183,10 +206,10 @@ describe("🔴 이미 적힌 칸이 엑셀과 다르면 덮지 않고 제안한�
   test("바꾼 뒤(폼이 엑셀 값이 되면) 목록에서 빠진다 — 계획을 지금 값으로 다시 뽑으면 된다", () => {
     const form = { ...BLANK_FORM, customerNameText: "다라 전자", subject: "옛 품명" };
     const excel = { ...ALL_NULL, customerNameText: "가나 테크", subject: "RFK300 수리 件" };
-    const before = planQuoteExcelAutofill(form, excel);
+    const before = planQuoteExcelAutofill(form, excel, EXCEL_ONLY);
     assert.deepEqual(fieldsOf(before.conflicts), ["customerNameText", "subject"]);
     const customer = before.conflicts[0];
-    const after = planQuoteExcelAutofill({ ...form, [customer.field]: customer.excelValue }, excel);
+    const after = planQuoteExcelAutofill({ ...form, [customer.field]: customer.excelValue }, excel, EXCEL_ONLY);
     assert.deepEqual(fieldsOf(after.conflicts), ["subject"]);
     assert.deepEqual(after.unchanged, ["customerNameText"]);
   });
@@ -195,7 +218,7 @@ describe("🔴 이미 적힌 칸이 엑셀과 다르면 덮지 않고 제안한�
 describe("🔴 견적서 종류", () => {
   test("읽은 종류가 null(매쳐) 이면 건드리지 않고 어느 목록에도 없다", () => {
     for (const kind of ["DOMESTIC", "OVERHAUL"] as const) {
-      const plan = planQuoteExcelAutofill({ ...BLANK_FORM, kind }, { ...EXCEL, kind: null });
+      const plan = planQuoteExcelAutofill({ ...BLANK_FORM, kind }, { ...EXCEL, kind: null }, EXCEL_ONLY);
       assert.ok(!fieldsOf(plan.fills).includes("kind"));
       assert.ok(!fieldsOf(plan.conflicts).includes("kind"));
       assert.ok(!plan.unchanged.includes("kind"));
@@ -203,12 +226,12 @@ describe("🔴 견적서 종류", () => {
   });
 
   test("값이 있고 폼과 같으면 아무것도 하지 않는다", () => {
-    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, kind: "OVERHAUL" }, { ...ALL_NULL, kind: "OVERHAUL" });
-    assert.deepEqual(plan, { fills: [], conflicts: [], unchanged: ["kind"] });
+    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, kind: "OVERHAUL" }, { ...ALL_NULL, kind: "OVERHAUL" }, EXCEL_ONLY);
+    assert.deepEqual(plan, { fills: [], overwrites: [], conflicts: [], unchanged: ["kind"] });
   });
 
   test("🔴 값이 있고 폼과 다르면 제안만 한다 — 팝업에서 고른 종류를 말없이 바꾸지 않는다", () => {
-    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, kind: "OVERHAUL" }, { ...ALL_NULL, kind: "DOMESTIC" });
+    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, kind: "OVERHAUL" }, { ...ALL_NULL, kind: "DOMESTIC" }, EXCEL_ONLY);
     assert.deepEqual(plan.fills, []);
     assert.deepEqual(plan.conflicts, [
       { field: "kind", label: "견적서 종류", excelValue: "DOMESTIC", formDisplay: "OH 견적서", excelDisplay: "내자 견적서" },
@@ -219,16 +242,17 @@ describe("🔴 견적서 종류", () => {
 
 describe("🔴 엑셀 값이 null 인 칸은 건드리지 않는다", () => {
   test("모든 fields 가 null 이면 아무것도 없다", () => {
-    assert.deepEqual(planQuoteExcelAutofill(BLANK_FORM, ALL_NULL), { fills: [], conflicts: [], unchanged: [] });
+    assert.deepEqual(planQuoteExcelAutofill(BLANK_FORM, ALL_NULL, EXCEL_ONLY), { fills: [], overwrites: [], conflicts: [], unchanged: [] });
+    // 🔴 엑셀을 못 읽은 공급가액(null)은 엑셀 전용이어도 건드리지 않는다 — 적어 둔 100 이 살아남는다.
     assert.deepEqual(
-      planQuoteExcelAutofill({ ...BLANK_FORM, customerNameText: "다라 전자", manualSupplyAmount: "100" }, ALL_NULL),
-      { fills: [], conflicts: [], unchanged: [] }
+      planQuoteExcelAutofill({ ...BLANK_FORM, customerNameText: "다라 전자", manualSupplyAmount: "100" }, ALL_NULL, EXCEL_ONLY),
+      { fills: [], overwrites: [], conflicts: [], unchanged: [] }
     );
   });
 
   test("공백뿐인 엑셀 값도 없는 것이다", () => {
-    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, customerNameText: "다라 전자" }, { ...ALL_NULL, customerNameText: "  ", subject: "" });
-    assert.deepEqual(plan, { fills: [], conflicts: [], unchanged: [] });
+    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, customerNameText: "다라 전자" }, { ...ALL_NULL, customerNameText: "  ", subject: "" }, EXCEL_ONLY);
+    assert.deepEqual(plan, { fills: [], overwrites: [], conflicts: [], unchanged: [] });
   });
 });
 
@@ -240,7 +264,7 @@ describe("🔴 발행일자 — 새 견적서에서 손대지 않은 기본값(�
     flags: { isNewQuote: boolean; touched: boolean },
     excel: QuoteExcelReadFields = EXCEL_DATE
   ) =>
-    planQuoteExcelAutofill(quoteExcelPlanFormValues({ ...BLANK_FORM, quoteDate }, flags), excel);
+    planQuoteExcelAutofill(quoteExcelPlanFormValues({ ...BLANK_FORM, quoteDate }, flags), excel, EXCEL_ONLY);
 
   test("새 견적서 · 손대지 않음 → 엑셀 날짜로 곧바로 채운다(다른 칸 목록에 없다)", () => {
     const plan = planWith(TODAY, { isNewQuote: true, touched: false });
@@ -282,7 +306,112 @@ describe("🔴 발행일자 — 새 견적서에서 손대지 않은 기본값(�
     assert.equal(quoteExcelPlanFormValues(values, { isNewQuote: true, touched: true }), values);
     assert.equal(quoteExcelPlanFormValues(values, { isNewQuote: false, touched: false }), values);
     // 엑셀에 날짜가 없으면 오늘 날짜는 건드리지 않는다.
-    assert.deepEqual(planWith(TODAY, { isNewQuote: true, touched: false }, ALL_NULL), { fills: [], conflicts: [], unchanged: [] });
+    assert.deepEqual(planWith(TODAY, { isNewQuote: true, touched: false }, ALL_NULL), { fills: [], overwrites: [], conflicts: [], unchanged: [] });
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 엑셀 전용 장의 공급가액 — 적혀 있어도 엑셀 값으로 바꾼다 (2026-12-11 사용자 요청)
+ * ============================================================================
+ * 엑셀 전용 견적서는 붙인 엑셀이 곧 그 견적서라 금액이 나올 곳이 공급가액 칸 하나뿐이고,
+ * 그래서 그 칸이 필수다(validation/quote-input.ts 의 「엑셀 전용 견적서의 규칙」 2번). 즉 그
+ * 장에서 폼의 공급가액은 「사람이 따로 정한 값」이 아니라 엑셀 값을 옮겨 적어 둔 것이다 —
+ * 둘이 다르면 엑셀 쪽이 맞다.
+ *
+ * 🔴 **울타리를 양쪽에서 잰다** — 예외가 보통 견적서로 · 다른 칸으로 번지면 여기서 깨진다.
+ * ============================================================================
+ */
+describe("🔴 엑셀 전용 장의 공급가액은 엑셀 값으로 덮는다 — 그 한 칸뿐", () => {
+  /** 폼에 2,100,000 이 적혀 있고 엑셀은 3,500,000 인 장(저장된 견적서를 다시 여는 자리). */
+  const FORM = { ...BLANK_FORM, manualSupplyAmount: "2100000" };
+  const EXCEL_AMOUNT = { ...ALL_NULL, manualSupplyAmount: "3500000" };
+
+  test("엑셀 전용 — overwrites 로 가고 「엑셀과 다른 칸」에는 없다", () => {
+    const plan = planQuoteExcelAutofill(FORM, EXCEL_AMOUNT, EXCEL_ONLY);
+    assert.deepEqual(plan.fills, []);
+    // 🔴 바꿔 놓고 「덮지 않았습니다」 목록에 띄우면 화면이 거짓말한다.
+    assert.deepEqual(plan.conflicts, []);
+    assert.deepEqual(plan.unchanged, []);
+    assert.deepEqual(plan.overwrites, [
+      {
+        field: "manualSupplyAmount",
+        label: "공급가액",
+        excelValue: "3500000",
+        formDisplay: "2,100,000",
+        excelDisplay: "3,500,000",
+      },
+    ]);
+  });
+
+  test("🔴 울타리 — 보통 견적서면 지금까지 그대로 제안만 한다", () => {
+    const plan = planQuoteExcelAutofill(FORM, EXCEL_AMOUNT, NORMAL);
+    assert.deepEqual(plan.overwrites, [], "예외가 보통 견적서까지 번졌다");
+    assert.deepEqual(fieldsOf(plan.conflicts), ["manualSupplyAmount"]);
+    assert.equal(plan.conflicts[0].excelValue, "3500000");
+  });
+
+  test("🔴 넓히지 않았다 — 엑셀 전용이어도 공급가액 말고는 한 칸도 덮지 않는다", () => {
+    const plan = planQuoteExcelAutofill(
+      {
+        kind: "DOMESTIC",
+        quoteNumber: "DSS 2026-001",
+        quoteDate: "2026-09-16",
+        customerNameText: "다라 전자",
+        subject: "옛 품명",
+        modelNameText: "RFK100",
+        lotNumberText: "L-00",
+        serialNumberText: "S-0000",
+        validity: "2주",
+        delivery: "2주",
+        payment: "현금",
+        manualSupplyAmount: "2100000",
+      },
+      EXCEL,
+      EXCEL_ONLY
+    );
+    assert.deepEqual(fieldsOf(plan.overwrites), ["manualSupplyAmount"]);
+    assert.deepEqual(
+      fieldsOf(plan.conflicts),
+      QUOTE_EXCEL_AUTOFILL_FIELDS.filter((field) => field !== "manualSupplyAmount"),
+      "2026-09-16 결정(빈 칸만 채운다)이 다른 칸에서 깨졌다"
+    );
+    assert.deepEqual(plan.fills, []);
+  });
+
+  test("🔴 0 으로도 덮는다 — 0 은 허용된 금액이다(무상 견적)", () => {
+    const plan = planQuoteExcelAutofill(FORM, { ...ALL_NULL, manualSupplyAmount: "0" }, EXCEL_ONLY);
+    assert.deepEqual(fieldsOf(plan.overwrites), ["manualSupplyAmount"]);
+    assert.equal(plan.overwrites[0].excelValue, "0");
+    assert.equal(plan.overwrites[0].excelDisplay, "0");
+    // 빈 폼이면 0 도 지금까지처럼 「채운 칸」이다.
+    const blank = planQuoteExcelAutofill(BLANK_FORM, { ...ALL_NULL, manualSupplyAmount: "0" }, EXCEL_ONLY);
+    assert.deepEqual(fieldsOf(blank.fills), ["manualSupplyAmount"]);
+    assert.equal(blank.fills[0].excelValue, "0");
+  });
+
+  test("🔴 엑셀을 못 읽었으면(null) 폼 값을 건드리지 않는다 — 적어 둔 금액이 지워지면 안 된다", () => {
+    assert.deepEqual(planQuoteExcelAutofill(FORM, ALL_NULL, EXCEL_ONLY), {
+      fills: [],
+      overwrites: [],
+      conflicts: [],
+      unchanged: [],
+    });
+  });
+
+  test("폼이 비어 있으면 「바꾼 칸」이 아니라 「채운 칸」이다", () => {
+    const plan = planQuoteExcelAutofill({ ...BLANK_FORM, manualSupplyAmount: "   " }, EXCEL_AMOUNT, EXCEL_ONLY);
+    assert.deepEqual(fieldsOf(plan.fills), ["manualSupplyAmount"]);
+    assert.deepEqual(plan.overwrites, []);
+  });
+
+  test("바꾼 뒤 다시 뽑으면 어느 목록에도 없다 — 화면이 그릴 때마다 다시 부르는 그 길", () => {
+    const first = planQuoteExcelAutofill(FORM, EXCEL_AMOUNT, EXCEL_ONLY);
+    const applied = { ...FORM, manualSupplyAmount: first.overwrites[0].excelValue };
+    const second = planQuoteExcelAutofill(applied, EXCEL_AMOUNT, EXCEL_ONLY);
+    assert.deepEqual(second.overwrites, []);
+    assert.deepEqual(second.conflicts, []);
+    assert.deepEqual(second.unchanged, ["manualSupplyAmount"]);
   });
 });
 
@@ -291,6 +420,7 @@ describe("알림 문장 — 한 함수", () => {
     const lines = quoteExcelAutofillNoticeLines({
       kind: "read",
       filled: ["quoteNumber", "customerNameText", "manualSupplyAmount"],
+      overwritten: [],
       readCount: 5,
       conflictCount: 2,
       warnings: ["공급가 칸(H40)의 금액이 글자로 적혀 있어 숫자로 읽었습니다."],
@@ -306,21 +436,52 @@ describe("알림 문장 — 한 함수", () => {
   });
 
   test("다른 칸을 다 바꾸면 그 줄이 사라진다 — 지금 수로 셈한다", () => {
-    const lines = quoteExcelAutofillNoticeLines({ kind: "read", filled: ["quoteNumber"], readCount: 3, conflictCount: 0, warnings: [] });
+    const lines = quoteExcelAutofillNoticeLines({ kind: "read", filled: ["quoteNumber"], overwritten: [], readCount: 3, conflictCount: 0, warnings: [] });
     assert.deepEqual(lines, [{ text: "엑셀에서 빈 칸 1개를 채웠습니다: 발행번호", tone: "normal" }]);
   });
 
   test("읽은 값이 없다 · 폼이 이미 같다", () => {
     assert.deepEqual(
-      quoteExcelAutofillNoticeLines({ kind: "read", filled: [], readCount: 0, conflictCount: 0, warnings: ["경고"] }),
+      quoteExcelAutofillNoticeLines({ kind: "read", filled: [], overwritten: [], readCount: 0, conflictCount: 0, warnings: ["경고"] }),
       [
         { text: "엑셀에서 읽은 값이 없어 칸을 채우지 않았습니다", tone: "warning" },
         { text: "경고", tone: "warning" },
       ]
     );
-    assert.deepEqual(quoteExcelAutofillNoticeLines({ kind: "read", filled: [], readCount: 4, conflictCount: 0, warnings: [] }), [
+    assert.deepEqual(quoteExcelAutofillNoticeLines({ kind: "read", filled: [], overwritten: [], readCount: 4, conflictCount: 0, warnings: [] }), [
       { text: "폼의 칸이 엑셀과 같습니다 — 채울 칸이 없습니다", tone: "normal" },
     ]);
+  });
+
+  test("🔴 바꾼 칸은 「채웠습니다」가 아니라 제 줄로 — 그 줄이 없으면 금액이 소리 없이 바뀐 것이 된다", () => {
+    const lines = quoteExcelAutofillNoticeLines({
+      kind: "read",
+      filled: ["quoteNumber"],
+      overwritten: ["manualSupplyAmount"],
+      readCount: 4,
+      conflictCount: 1,
+      warnings: [],
+    });
+    assert.deepEqual(lines, [
+      { text: "엑셀에서 빈 칸 1개를 채웠습니다: 발행번호", tone: "normal" },
+      { text: "엑셀 전용 견적서라 폼에 적혀 있던 값을 엑셀 값으로 바꿨습니다: 공급가액", tone: "warning" },
+      {
+        text: "폼에 이미 적힌 값과 다른 칸 1개는 덮지 않았습니다 — 아래 목록에서 엑셀 값으로 바꿀 수 있습니다",
+        tone: "warning",
+      },
+    ]);
+    // 🔴 바꾼 칸뿐이어도 「채울 칸이 없습니다」가 나오면 안 된다 — 바꿔 놓고 안 바꿨다고 하는 꼴이다.
+    assert.deepEqual(
+      quoteExcelAutofillNoticeLines({
+        kind: "read",
+        filled: [],
+        overwritten: ["manualSupplyAmount"],
+        readCount: 4,
+        conflictCount: 0,
+        warnings: [],
+      }),
+      [{ text: "엑셀 전용 견적서라 폼에 적혀 있던 값을 엑셀 값으로 바꿨습니다: 공급가액", tone: "warning" }]
+    );
   });
 
   test("🔴 실패는 사유 한 줄 — 옛 .xls 는 정한 문장 그대로", () => {

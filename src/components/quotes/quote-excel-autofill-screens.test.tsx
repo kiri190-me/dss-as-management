@@ -86,7 +86,7 @@ describe("🔴 (d) 폼 — 엑셀 전용 장만 읽는다", () => {
     assert.ok(form.includes("const excelAutofillPanel = isExcelOnly && excelAutofill !== null ? ("), "엑셀 전용이 아니어도 알림을 그린다");
     assert.ok(
       form.includes(
-        'const excelConflicts = isExcelOnly && excelAutofill?.status === "read" ? planQuoteExcelAutofill(excelFormValues, excelAutofill.fields).conflicts : [];'
+        'const excelConflicts = isExcelOnly && excelAutofill?.status === "read" ? planQuoteExcelAutofill(excelFormValues, excelAutofill.fields, { isExcelOnly }).conflicts : [];'
       ),
       "다른 칸 목록을 지금 값으로 뽑지 않는다"
     );
@@ -110,8 +110,11 @@ describe("🔴 (b) 두 번 고르면 마지막 결과만 · 결과가 온 순간
     assert.ok(discard < indexOrFail(readFn, 'setExcelAutofill({ status: "read"'));
   });
 
-  test("채우는 것은 계획의 fills 뿐 — 고른 때가 아니라 마지막으로 그린 폼 값과 견준다", () => {
-    assert.ok(readFn.includes("const plan = planQuoteExcelAutofill(latestExcelFormValues.current, result.fields);"), readFn);
+  test("채우는 것은 계획의 fills · overwrites 뿐 — 고른 때가 아니라 마지막으로 그린 폼 값과 견준다", () => {
+    assert.ok(
+      readFn.includes("const plan = planQuoteExcelAutofill(latestExcelFormValues.current, result.fields, { isExcelOnly });"),
+      readFn
+    );
     assert.ok(readFn.includes("for (const change of plan.fills) applyExcelValue(change);"), readFn);
     assert.ok(!readFn.includes("plan.conflicts.forEach") && !readFn.includes("of plan.conflicts)"), "다른 칸을 말없이 덮는다");
     assert.ok(form.includes("useEffect(() => { latestExcelFormValues.current = excelFormValues; });"));
@@ -134,6 +137,23 @@ describe("🔴 (b) 두 번 고르면 마지막 결과만 · 결과가 온 순간
       assert.ok(values.includes(` ${name},`), `${name} 가 없다`);
     }
     assert.ok(!values.includes("faultDescriptionText"), "신고증상을 채운다");
+  });
+
+  /**
+   * 🔴 엑셀 전용 장의 공급가액은 적혀 있어도 엑셀 값으로 바꾼다(2026-12-11 사용자 요청).
+   * 무엇이 바뀔지는 quote-excel-autofill.test.ts 가 값으로 재고, 여기서는 폼이 그 결과를
+   * **빈 칸 채우기와 같은 길로 넣고 · 사람에게 알리는가**를 본다.
+   */
+  test("🔴 바꿀 칸(overwrites)도 같은 applyExcelValue 를 타고, 바꿨다는 사실이 알림에 실린다", () => {
+    assert.ok(readFn.includes("for (const change of plan.overwrites) applyExcelValue(change);"), readFn);
+    assert.ok(readFn.includes("overwritten: plan.overwrites.map((change) => change.field),"), readFn);
+    // 읽은 칸 수에도 들어간다 — 빠지면 공급가액만 바뀐 장이 「읽은 값이 없다」로 보인다.
+    assert.ok(
+      readFn.includes("readCount: plan.fills.length + plan.overwrites.length + plan.conflicts.length + plan.unchanged.length,"),
+      readFn
+    );
+    const lines = sliceBetween(form, "const excelAutofillLines =", "const excelAutofillPanel =");
+    assert.ok(lines.includes("overwritten: excelAutofill.overwritten,"), lines);
   });
 });
 
