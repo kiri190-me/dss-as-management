@@ -70,6 +70,12 @@ import { makeContactFolder, type MakeContactFolderFetch } from "./contact-folder
  * 되면 안 된다. 고를 거리의 글자는 domain 이 짓는다(자동 저장이 만드는 폴더와 **같은 이름**
  * 이어야 한다 — contactFolderNewFolderSuggestions).
  *
+ * 🔴 **2026-12-11 — 알약 격자가 드롭다운이 됐다.** 「폴더 이름 템플릿을 알약이 아니라
+ * **드롭다운 형식**으로 바꾸고, 내용을 **이 분류들**로」(수리 건 [파일관리]의 「분류」 칸을
+ * 가리키며). 그래서 고를 거리가 **그 칸과 한 벌**이 됐다 — 사진 다섯이 들어오고 견적서에만
+ * 붙는 두 칸과 `공통` 이 빠져 **열둘에서 열넷**이 됐다(까닭은 domain 머리말). 🔴 **바뀐
+ * 것은 생김새와 거리뿐이고 길은 그대로다** — 고르면 이름 칸에 적히기만 한다.
+ *
  * ── 🔴 **두 겹까지만 판다** (쓰는 분이 정한 것) ─────────────────────────
  * 세 겹째는 **들어가는 단추도 [새 폴더]도 서지 않고**, 그 까닭이 한 줄로 뜬다. 🔴 화면이
  * 막는 것은 가림막일 뿐이고 **통로가 값으로 다시 막는다**(주소는 아무 웹페이지나 만든다 —
@@ -170,9 +176,25 @@ export const SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT =
 export const SHARE_DOC_FOLDER_PICKER_UP_TEXT = "위로";
 export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_TEXT = "새 폴더";
 export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_LABEL = "새 폴더 이름";
-/** 🔴 고른 것이 **곧바로 만들어지지 않는다**는 사실을 미리 말한다(위 머리말의 까닭). */
+/** 🔴 드롭다운의 이름표 (2026-12-11) — 알약 격자가 고르는 칸 하나로 바뀌면서 생겼다. */
+export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_LABEL = "분류에서 고르기";
+/**
+ * 🔴 드롭다운의 **첫 칸**(빈 값) — 창이 열릴 때 서 있는 자리다. 그 자리에서 아래 이름 칸도
+ * 비어 있어야 한다: 열자마자 한 분류가 골라져 있으면 그것이 곧 「이 폴더를 만들어라」다.
+ */
+export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_NONE_TEXT = "고르지 않음";
+/**
+ * 🔴 고른 것이 **곧바로 만들어지지 않는다**는 사실을 미리 말한다(위 머리말의 까닭).
+ *
+ * 🔴 **2026-12-11 에 다시 쓴 글이다.** 그 전 글은 「자주 쓰는 폴더를 **누르면** 아래 칸에
+ * 적힙니다」였는데, 그것은 **알약을 누르던 때**의 말이다. 드롭다운에는 「누르는」 알약이
+ * 없으므로 글이 그대로면 화면이 거짓말을 한다. 🔴 드롭다운은 「고르는 순간 일이 벌어지는」
+ * 꼴로 읽히기 더 쉬워서, **고르는 것과 만드는 것이 다른 일**이라는 사실이 이 한 줄에 더
+ * 또렷이 적혀 있어야 한다. 🔵 이름 칸에 **직접 적어도 된다**는 것도 함께 말한다 — 쓰는
+ * 분의 말이 「분류 목록중에서 선택하든 폴더 명을 적든지」였다.
+ */
 export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT =
-  "자주 쓰는 폴더를 누르면 아래 칸에 적힙니다 — [만들기]를 눌러야 실제로 생깁니다.";
+  "고르면 아래 칸에 적히기만 합니다 — [만들기]를 눌러야 실제로 생깁니다. 아래 칸에 직접 적어도 됩니다.";
 export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_CONFIRM_TEXT = "만들기";
 export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_CANCEL_TEXT = "그만두기";
 export const SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_BUSY_TEXT = "만드는 중…";
@@ -195,6 +217,14 @@ const WARNING_CLASS = "text-xs font-medium text-amber-700 dark:text-amber-400";
  * 이름이 남은 자리를 다 쓰고(`min-w-0 flex-1`), 날짜 · 크기는 밀리지 않는다(`shrink-0`).
  * 🔴 `min-w-0` 을 빼면 긴 이름이 칸을 밀어내 날짜가 다음 줄로 떨어진다.
  */
+/**
+ * 🔴 [새 폴더] 드롭다운에 서는 **고를 거리** — 값도 차례도 domain 이 짓는다
+ * (contactFolderNewFolderSuggestions). 🔴 그릴 때마다 다시 뽑지 않는다: 순수 함수라 답이
+ * 늘 같고, 같은 목록을 쓰는 이웃 화면도 같은 꼴로 한 번만 뽑는다(FilesScreen 의
+ * REPAIR_CASE_UPLOAD_CATEGORIES).
+ */
+const NEW_FOLDER_SUGGESTIONS = contactFolderNewFolderSuggestions();
+
 const ENTRY_ROW_CLASS = "flex items-baseline gap-2 py-1.5";
 const ENTRY_NAME_CLASS = "min-w-0 flex-1 break-all text-left text-sm";
 const ENTRY_META_CLASS = "shrink-0 text-xs tabular-nums whitespace-nowrap text-zinc-500 dark:text-zinc-400";
@@ -450,44 +480,57 @@ export function ShareDocFolderPickerPanel({
       ) : newFolderOpen ? (
         <div className="flex min-w-0 flex-col gap-1">
           {/*
-            🔴 **분류 목록에서 고르거나 이름을 적거나**(2026-12-10 오후 쓰는 분). 고르면
+            🔴 **분류에서 고르거나 이름을 적거나**(2026-12-10 오후 쓰는 분). 고르면
             이름 칸에 적어 줄 뿐이고 만드는 것은 [만들기] 하나다 — 까닭은 머리말에 있다.
             🔴 글자는 domain 이 짓는다(자동 저장이 만드는 폴더와 같은 이름이어야 한다).
           */}
           {/*
-            🔴 **격자로 줄을 세운다**(2026-12-10 오후 — 쓰는 분의 「분류 목록 알약의 정렬을
-            잘 맞춰줘」). 흘려보내던(`flex-wrap`) 때는 줄마다 개수가 5 · 6 · 1 로 들쭉날쭉
-            했고 **「기타」가 혼자 셋째 줄**에 떨어졌다 — 가장 눈에 띄는 자리였다.
+            ── 🔴 **알약 격자 → 드롭다운** (2026-12-11 쓰는 분) ─────────────────
+            「폴더 이름 템플릿을 **알약이 아니라 드롭다운 형식**으로 바꾸고, 내용을 **이
+            분류들**로 바꾸고 싶어」 — 가리킨 것은 수리 건 [파일관리]의 「분류」 칸이다.
+            그래서 생김새와 함께 **고를 거리도** 그 칸과 한 벌이 됐다(열둘 → 열넷 —
+            domain 의 contactFolderNewFolderSuggestions 머리말에 그 결정이 적혀 있다).
 
-            🔴 칸을 **둘 · 셋**으로 둔 까닭은 고를 거리가 **열둘**이기 때문이다(`공통` +
-            서류 분류 열하나). 12 는 2 로도 3 으로도 나누어떨어져 **마지막 줄에 혼자 남는
-            칸이 없다.** 🔵 그 수가 바뀌는 날(분류가 늘거나 줄면) 다시 볼 자리다 — 13 이
-            되면 또 하나가 남는다. 그래도 **줄 끝은 맞는다**(칸 폭이 같다).
+            🔴 **첫 칸은 「고르지 않음」(빈 값)이다** — 창이 열릴 때 아무것도 고르지 않은
+            상태여야 하고, 그때 아래 이름 칸도 비어 있다.
 
-            🔴 **글자가 긴 칸에 맞춰 폭이 커지지 않게** 자른다(`truncate`) — 「결재 견적서
-            PDF」가 칸을 밀면 셋이 한 줄에 못 선다. 잘린 글자는 `title` 로 읽을 수 있고,
-            눌러 보면 아래 이름 칸에 **온전한 글자**가 적힌다.
+            🔴 **고른 칸을 따로 기억하지 않는다 — 이름 칸에서 거꾸로 읽는다.** 두 자리에
+            상태를 두면 서로 다른 말을 하는 날이 온다. 이름 칸을 손으로 고치면 고른 칸이
+            저절로 「고르지 않음」으로 돌아가고, 그것이 사실에 맞다(적은 글자는 더 이상
+            고른 분류가 아니다). 🔵 **손으로 적는 길은 그대로 열려 있다** — 쓰는 분의 말이
+            「분류 목록중에서 선택하든 폴더 명을 적든지」였다.
+
+            🔵 **알약 때의 자르기(`truncate`) 고민은 여기서 사라졌다 — 되살릴 자리가
+            아니다.** 알약은 한 줄에 둘 · 셋이 나란히 서야 해서 「결재 견적서 PDF」 같은 긴
+            글자가 칸을 밀었고, 그래서 글자를 자르고 `title` 로 보게 했다. 고를 거리가
+            **열둘**이어야 했던 까닭(2 로도 3 으로도 나누어떨어져 마지막 줄에 혼자 남는 칸이
+            없다)도 거기서 나왔다. 드롭다운은 **한 줄에 하나씩** 펼치므로 자를 까닭도, 고를
+            거리의 수가 몇이어야 할 까닭도 없다 — 🔴 분류가 늘거나 줄어도 여기는 다시 볼
+            자리가 아니다.
           */}
-          <div
-            className="grid grid-cols-2 gap-1 sm:grid-cols-3"
-            data-share-doc-folder-picker-new-folder-suggestions=""
-          >
-            {contactFolderNewFolderSuggestions().map((name) => (
-              <button
-                key={name}
-                type="button"
-                onClick={() => {
-                  setNewFolderName(name);
-                  setNewFolderError(null);
-                }}
-                title={name}
-                data-share-doc-folder-picker-new-folder-suggestion=""
-                className="truncate rounded-full border border-zinc-300 px-2 py-0.5 text-center text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-              >
-                {name}
-              </button>
-            ))}
-          </div>
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              {SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_LABEL}
+            </span>
+            <select
+              value={NEW_FOLDER_SUGGESTIONS.includes(newFolderName) ? newFolderName : ""}
+              onChange={(event) => {
+                const name = event.target.value;
+                setNewFolderName(name);
+                // 고르기 시작하면 지난 까닭은 치운다 — 아래 이름 칸과 같은 손놀림이다.
+                setNewFolderError(null);
+              }}
+              data-share-doc-folder-picker-new-folder-suggestions=""
+              className="w-full min-w-0 rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-50"
+            >
+              <option value="">{SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_NONE_TEXT}</option>
+              {NEW_FOLDER_SUGGESTIONS.map((name) => (
+                <option key={name} value={name} data-share-doc-folder-picker-new-folder-suggestion="">
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
           <span className={MUTED_CLASS}>{SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT}</span>
           <label className="flex min-w-0 flex-col gap-1">
             <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">

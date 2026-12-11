@@ -25,6 +25,7 @@ import ShareDocFolderPickerDialog, {
   SHARE_DOC_FOLDER_PICKER_FILE_NAME_LABEL,
   SHARE_DOC_FOLDER_PICKER_FILE_NAME_MANY_HINT,
   SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT,
+  SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_NONE_TEXT,
   SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_TEXT,
   SHARE_DOC_FOLDER_PICKER_SAVE_TEXT,
   SHARE_DOC_FOLDER_PICKER_TITLE,
@@ -47,7 +48,11 @@ import ShareDocFolderPickerDialog, {
  *  · 🔴 **라디오가 한 칸도 없다** — 고를 거리가 「목록」에서 「지금 서 있는 자리」로 바뀌었다
  *  · 🔴 단추가 **[취소] / [이 위치에 저장]** 이다(쓰는 분의 말 그대로)
  *  · 🔴 [새 폴더]가 있다 · **두 겹까지**다(들어가기와 만들기가 **같은 판정**을 쓴다)
- *  · 🔴 **기본 자리가 `DATA`** 다 — 있든 없든 거기 선다
+ *  · 🔴 [새 폴더]의 고를 거리가 **드롭다운**이다(2026-12-11) — 알약이 한 칸도 없고, 첫 칸은
+ *    **「고르지 않음」(빈 값)** 이며, 거리는 수리 건 [파일관리]의 「분류」 칸과 **한 벌**이다
+ *  · 🔴 **첫 화면은 연락서 폴더 맨 위**다 — 🔴 여기 「기본 자리가 `DATA`」라고 적혀 있었는데
+ *    그것은 2026-12-10 **낮**의 사실이고, 그날 오후 쓰는 분이 띄워 보고 뒤집었다(아래 ⑤가
+ *    값으로 잰다). 뒤집힌 줄을 머리말이 그대로 들고 있어 2026-12-11 에 맞췄다
  *  · 🔴 창은 **저장 요청을 제 손으로 보내지 않는다**([새 폴더]만 제 자리에서 부른다)
  *  · 🔴 [취소]는 **닫기만** 한다 — 저장 요청이 한 번도 나가지 않는다
  *  · 🔴 줄에서 물려받는 글자 모양(`text-right`·`text-xs`)을 창 안에서 끊는다
@@ -293,36 +298,69 @@ describe("④ 🔴 **[새 폴더]** 와 두 겹 울타리 (2026-12-10)", () => {
     assert.equal(dialogMarkup().includes("data-share-doc-folder-picker-too-deep"), false);
   });
 
-  test("🔴 [새 폴더]에서 **분류 목록을 눌러 고를 수 있다** (2026-12-10 오후 쓰는 분)", () => {
+  test("🔴 [새 폴더]에서 **분류를 드롭다운으로 고른다** (2026-12-11 — 뒤집은 시험)", () => {
     /*
-      「[+새 폴더]를 눌렀을 때, **분류 목록중에서 선택하든 폴더 명을 적든지** 할 수 있도록」.
+      「[+새 폴더]를 눌렀을 때, **분류 목록중에서 선택하든 폴더 명을 적든지** 할 수 있도록」
+      (2026-12-10 오후) → 「폴더 이름 템플릿을 **알약이 아니라 드롭다운 형식**으로 바꾸고,
+      내용을 **이 분류들**로」(2026-12-11 — 수리 건 [파일관리]의 「분류」 칸을 가리키며).
+
       🔴 **이름을 판이 짓지 않는다** — 자동 저장이 만드는 폴더와 같은 이름이어야 하므로
-      domain 의 함수를 그대로 부른다. 그 목록이 라디오 시절의 열둘과 **같은 한 벌**이라,
-      2026-12-10 에 거기서 빠진 둘(견적서 · 회로도)이 여기에도 없다.
+      domain 의 함수를 그대로 부른다. 🔴 **지우지 않고 뒤집는다**: 알약이 슬그머니 돌아오면
+      고르는 법이 둘이 되고, 그때마다 「골라도 곧바로 만들지 않는다」를 두 번 지켜야 한다.
     */
     const names = contactFolderNewFolderSuggestions();
     /*
       🔵 표본: 고를 거리가 실제로 있는가(빈 목록이면 아래가 공짜로 통과한다).
-      🔴 **열둘인 것이 생김새의 근거다** — 알약을 2 · 3 칸 격자로 세워 줄 끝을 맞추는데,
-      12 는 2 로도 3 으로도 나누어떨어져 **마지막 줄에 혼자 남는 칸이 없다**(2026-12-10
-      오후 쓰는 분의 「분류 목록 알약의 정렬을 잘 맞춰줘」 — 그 전에는 「기타」가 혼자
-      셋째 줄에 떨어졌다). 🔵 이 수가 바뀌면 그 생김새를 다시 봐야 한다.
+      🔴 **수가 더는 생김새의 근거가 아니다.** 알약 때는 2 · 3 칸 격자의 줄 끝을 맞추려고
+      **열둘**이어야 했고(12 는 둘로도 셋으로도 나누어떨어진다) 그 수까지 시험이 쥐고
+      있었다. 드롭다운은 한 줄에 하나씩 펼치므로 그 얽매임이 **사라졌다** — 그래서
+      나누어떨어지는지는 더 재지 않고, 수는 「분류 칸과 같은 한 벌인가」로만 잰다.
+      무엇이 들고 나는지는 domain 쪽 시험이 한 줄씩 못 박는다(contact-folder-place.test.ts ⑤).
     */
-    assert.equal(names.length, 12, names.join(","));
-    assert.equal(names.length % 2, 0, "알약이 두 칸 격자에서 혼자 남는다");
-    assert.equal(names.length % 3, 0, "알약이 세 칸 격자에서 혼자 남는다");
-    assert.equal(names[0], "공통", names.join(","));
+    assert.equal(names.length, 14, names.join(","));
+    assert.equal(names[0], "인수 사진", names.join(","));
     assert.ok(names.includes("DATA"), names.join(","));
-    // 🔴 **반대쪽** — 2026-12-10 에 내린 둘은 여기에도 없다.
+    // 🔴 **반대쪽** — 2026-12-10 에 내린 둘은 여기에도 없고, `공통` 은 2026-12-11 에 빠졌다.
     assert.equal(names.includes("견적서"), false, names.join(","));
     assert.equal(names.includes("회로도"), false, names.join(","));
-    // 🔴 고르면 **곧바로 만들지 않는다** — 앱은 폴더를 지우지 않으므로 한 번 누른 실수가
+    assert.equal(names.includes("공통"), false, names.join(","));
+
+    const body = code(dialogSource);
+    /*
+      🔴 **알약이 아니라 고르는 칸 하나**다 — 손잡이(`data-`)는 2026-12-10 의 이름 그대로
+      두고 **달린 곳만** 바뀌었다(알약 격자 → `select`, 알약 → `option`).
+      🔴 「`rounded-full` 이 없다」로 재지 말 것 — 창의 [닫기] ×가 그 글자를 쓴다(실제로
+      한 번 걸렸다). 손잡이가 **어느 꼬리표에 달렸는지**를 재는 쪽이 알약을 정확히 가른다.
+    */
+    const one = body.indexOf('data-share-doc-folder-picker-new-folder-suggestion=""');
+    const all = body.indexOf('data-share-doc-folder-picker-new-folder-suggestions=""');
+    assert.ok(one > 0, "칸 하나하나의 손잡이가 없다");
+    assert.ok(all > 0, "고르는 칸의 손잡이가 없다");
+    assert.ok(body.startsWith("<select", body.lastIndexOf("<", all)), "고르는 칸이 드롭다운이 아니다");
+    assert.ok(body.startsWith("<option", body.lastIndexOf("<", one)), "고를 거리가 아직 알약(단추)이다");
+    // 🔴 **첫 칸은 「고르지 않음」(빈 값)** — 열릴 때 아무것도 고르지 않은 상태여야 한다.
+    assert.ok(body.includes('<option value="">'), "「고르지 않음」 자리가 없다");
+    assert.equal(SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_NONE_TEXT, "고르지 않음");
+    // 🔴 고른 칸을 **따로 기억하지 않는다** — 이름 칸에서 거꾸로 읽는다(두 자리가 다른 말을
+    //    하지 않게). 손으로 고치면 고른 칸이 「고르지 않음」으로 돌아간다.
+    assert.ok(body.includes("NEW_FOLDER_SUGGESTIONS.includes(newFolderName)"), "고른 칸을 따로 기억한다");
+    // 🔴 고르면 **곧바로 만들지 않는다** — 앱은 폴더를 지우지 않으므로 한 번 고른 실수가
     //    되돌릴 수 없는 폴더가 되면 안 된다. 그 사실을 곁말이 미리 말한다.
     assert.ok(
       SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT.includes("[만들기]를 눌러야"),
       SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT
     );
-    const body = code(dialogSource);
+    // 🔴 **알약 전제의 글이 남아 있지 않다** — 「누르면」이라고 적혀 있으면 화면이 거짓말한다.
+    assert.equal(
+      SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT.includes("누르면"),
+      false,
+      SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT
+    );
+    // 🔵 손으로 적는 길이 그대로 열려 있다는 것도 곁말이 말한다(쓰는 분의 「폴더 명을 적든지」).
+    assert.ok(
+      SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT.includes("직접 적어도"),
+      SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT
+    );
     assert.ok(body.includes("setNewFolderName(name);"), "고른 글자를 이름 칸에 안 적는다");
     // 🔴 만드는 자리는 **하나**다 — 고르기가 두 번째 길을 내면 검사가 두 벌이 된다.
     assert.equal(body.match(/makeContactFolder\(/g)?.length, 1, "폴더를 만드는 자리가 둘 이상이다");

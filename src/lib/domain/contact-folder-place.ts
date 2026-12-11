@@ -1,9 +1,8 @@
+import { attachmentCategoriesForOwner } from "./attachment-category";
 import {
-  CONTACT_FOLDER_COMMON_FOLDER_NAME,
   CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH,
   contactFolderCategoryFolderName,
 } from "./contact-folder-naming";
-import { CONTACT_FOLDER_SAVE_TARGET_CATEGORIES } from "./contact-folder-save-targets";
 import { isSafeFileNameString } from "./local/attachments/filename";
 import { checkQuoteFolderRelativePath } from "./quote-folder-link";
 import { isIgnoredShareFolderEntryName, sanitizeShareFolderNamePiece } from "./share-folder-naming";
@@ -79,28 +78,54 @@ export const CONTACT_FOLDER_PLACE_SEPARATOR = "/";
 export const CONTACT_FOLDER_PLACE_DEFAULT: readonly string[] = [];
 
 /**
- * 🔴 **[새 폴더]에서 눌러 고를 수 있는 이름들** (2026-12-10 오후 쓰는 분).
+ * 🔴 **[새 폴더]에서 고를 수 있는 이름들** (2026-12-10 오후 · 2026-12-11 쓰는 분).
  *
  *   「[+새 폴더]를 눌렀을 때, **분류 목록중에서 선택하든 폴더 명을 적든지** 할 수 있도록」
+ *     (2026-12-10 오후)
+ *   「폴더 이름 템플릿을 **알약이 아니라 드롭다운 형식**으로 바꾸고, 내용을 **이 분류들**로」
+ *     (2026-12-11 — 수리 건 [파일관리]의 「분류」 칸을 가리키며)
+ *
+ * ── 🔴 **2026-12-11 — 거리가 「수리 건에서 고를 수 있는 분류」가 됐다** ──────
+ * 그 전에는 2026-11-18 라디오 목록(CONTACT_FOLDER_SAVE_TARGET_CATEGORIES)을 그대로 썼다.
+ * 그 목록은 **가리킨 서류 한 줄**을 어느 분류 폴더에 넣을까를 고르던 것이라 **서류만**
+ * 담고 있었다 — 사진 분류 다섯(인수 사진 · 외관 상태 · 수리 중 · 수리 후 · 출하 사진)이
+ * 빠져 있고, 견적서에 붙는 두 칸(결재 견적서 PDF · 수기 견적서 엑셀)은 들어 있었다.
+ *
+ * 🔴 쓰는 분이 가리킨 것은 **수리 건 [파일관리]의 「분류」 칸**이고, 그 칸의 목록은
+ * `attachmentCategoriesForOwner("REPAIR_CASE")` 하나가 짓는다
+ * (components/repair-cases/files/FilesScreen.tsx 의 REPAIR_CASE_UPLOAD_CATEGORIES).
+ * 그래서 **그 함수를 그대로 부른다** — 두 화면이 한 글자도 갈라질 수 없게. 🔵 그 함수가
+ * 들고 있는 뜻이 「수리 건에 **새로 붙일 수 있는** 분류」라, 위 두 어긋남이 함께 풀린다:
+ * 사진 다섯이 들어오고 견적서 두 칸은 **주인이 견적서**라 저절로 빠진다.
+ *
+ * 🔴 **2026-12-10 에 거둔 다섯은 여기에도 없다**(견적서 · 오실로스코프 데이터 · 로그 파일 ·
+ * 펌웨어 · 회로도). 그 판정도 베끼지 않는다 — 위 함수가 REPAIR_CASE_RETIRED_CATEGORIES 를
+ * 제 안에서 지나기 때문이다(domain/attachment-category.ts). 「분류 전부로」 하고 목록을
+ * 손으로 적으면 **수리 건에서 더 쓰지 않기로 한 분류의 폴더가 다시 생긴다.**
+ *
+ * 🔴 **`공통` 이 빠졌다**(2026-12-11). 쓰는 분이 가리킨 목록에 없다 — 그것은 분류가 아니라
+ * **접수가 만드는 자리**이고, 그 폴더는 종류 공통 서류가 들어올 때 자동 저장이 알아서
+ * 만든다(server/services/create-repair-case.ts · storage/contact-folder-archive.ts 의
+ * copyCommonInto). 🔵 **없어진 기능이 아니다** — 이름 칸에 직접 적으면 지금도 만들 수 있고,
+ * 이미 있는 건에서는 목록에 폴더로 보인다.
  *
  * 🔴 **이름을 여기서 짓지 않는다.** 자동 저장이 만드는 폴더와 **같은 이름**이어야 하므로
- * (다르면 같은 뜻의 폴더가 둘 생긴다) 그 이름을 짓는 함수를 그대로 부른다 —
- * `공통` 은 폴더 이름 상수에서, 나머지 열하나는 contactFolderCategoryFolderName 에서 온다.
+ * (다르면 같은 뜻의 폴더가 둘 생긴다) 그 이름을 짓는 함수를 그대로 부른다
+ * (contactFolderCategoryFolderName — 2026-12-11 실측으로 열넷 모두 글자를 돌려준다).
  *
- * 🔴 **고를 거리도 여기서 정하지 않는다** — 2026-11-18 의 라디오 목록이 쓰던 그 목록
- * (CONTACT_FOLDER_SAVE_TARGET_CATEGORIES)을 그대로 쓴다. 그래서 2026-12-10 에 거기서
- * 빠진 둘(견적서 · 회로도)이 여기에도 **없다** — 라디오가 없어졌다고 그 결정까지 되살리면
- * 수리 건에서 더 쓰지 않기로 한 분류의 폴더가 다시 생긴다.
+ * 🔴 **차례도 여기서 정하지 않는다** — 위 함수가 ATTACHMENT_CATEGORY_CODES 의 차례를
+ * 그대로 내놓는다. 그래서 인수 사진이 처음이고 「기타는 언제나 맨 끝」이 여기서도 지켜진다.
  *
  * 🔵 **골라도 곧바로 만들지 않는다** — 창은 이 글자를 이름 칸에 적어 줄 뿐이고, 사람이
- * [만들기]를 눌러야 생긴다. 앱은 폴더를 **지우지 않으므로**, 잘못 누른 한 번이 되돌릴 수
- * 없는 폴더가 되면 안 된다.
+ * [만들기]를 눌러야 생긴다. 앱은 폴더를 **지우지 않으므로**, 잘못 고른 한 번이 되돌릴 수
+ * 없는 폴더가 되면 안 된다. 🔴 2026-12-11 에 생김새가 알약 격자에서 **드롭다운**으로
+ * 바뀌었어도 그대로다 — 드롭다운은 「고르는 순간 일이 벌어지는」 꼴로 읽히기 쉬워서, 창이
+ * 그 사실을 곁말로 먼저 말한다(SHARE_DOC_FOLDER_PICKER_NEW_FOLDER_SUGGEST_HINT).
  */
 export function contactFolderNewFolderSuggestions(): string[] {
-  const names = [
-    CONTACT_FOLDER_COMMON_FOLDER_NAME,
-    ...CONTACT_FOLDER_SAVE_TARGET_CATEGORIES.map((category) => contactFolderCategoryFolderName(category)),
-  ];
+  const names = attachmentCategoriesForOwner("REPAIR_CASE").map((category) =>
+    contactFolderCategoryFolderName(category)
+  );
   return names.filter((name): name is string => name !== null && name.length > 0);
 }
 

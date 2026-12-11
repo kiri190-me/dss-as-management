@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  REPAIR_CASE_RETIRED_CATEGORIES,
+  attachmentCategoriesForOwner,
+  attachmentCategoryLabels,
+} from "./attachment-category";
+import {
   CONTACT_FOLDER_COMMON_FOLDER_NAME,
   CONTACT_FOLDER_DATA_FOLDER_NAME,
   CONTACT_FOLDER_UPLOAD_FOLDER_MAX_NAME_LENGTH,
@@ -23,7 +28,6 @@ import {
   isContactFolderPlaceSegment,
   readContactFolderPlace,
 } from "./contact-folder-place";
-import { CONTACT_FOLDER_SAVE_TARGET_CATEGORIES } from "./contact-folder-save-targets";
 
 /**
  * ============================================================================
@@ -225,31 +229,70 @@ describe("④ 🔴 **[새 폴더] 이름은 거절형**이다 — 바꿔서 만�
   });
 });
 
-describe("⑤ 🔴 [새 폴더]의 **고를 거리** (2026-12-10 오후 쓰는 분)", () => {
-  test("🔴 이름을 **짓지 않고** 폴더 이름 짓는 함수에서 가져온다", () => {
+describe("⑤ 🔴 [새 폴더]의 **고를 거리** (2026-12-10 오후 · 2026-12-11 쓰는 분)", () => {
+  test("🔴 수리 건 [파일관리]의 「분류」 칸과 **한 벌**이다 (2026-12-11 — 뒤집은 시험)", () => {
+    /*
+      🔴 **2026-12-11 에 재는 것이 바뀐 자리다.** 예전 글은 「열둘이고 맨 앞이 `공통`,
+      나머지는 2026-11-18 라디오 목록(CONTACT_FOLDER_SAVE_TARGET_CATEGORIES)」이었다.
+      쓰는 분이 수리 건 [파일관리]의 「분류」 칸을 가리키며 「내용을 **이 분류들**로」라고
+      해서 거리가 그 칸과 같은 한 벌이 됐다. 🔴 **지우지 않고 뒤집는다** — 옛 목록이
+      슬그머니 돌아오면 두 화면이 다른 분류를 내놓는다.
+    */
     const names = contactFolderNewFolderSuggestions();
-    // 🔵 표본: 비어 있지 않은가.
-    assert.equal(names.length, CONTACT_FOLDER_SAVE_TARGET_CATEGORIES.length + 1, names.join(","));
-    assert.equal(names.length, 12, names.join(","));
-    // 🔴 맨 앞은 `공통` — 분류가 아니라 **지금까지의 자리**라 따로 선다.
-    assert.equal(names[0], CONTACT_FOLDER_COMMON_FOLDER_NAME);
-    // 🔴 나머지는 **분류 폴더 이름을 짓는 그 함수**가 지은 글자 그대로다. 손으로 적으면
-    //    자동 저장이 만드는 폴더와 이름이 갈려 같은 뜻의 폴더가 둘 생긴다.
+    // 🔵 표본: 비어 있지 않은가(빈 목록이면 아래 「없다」들이 전부 공짜로 통과한다).
+    assert.ok(names.length > 0, names.join(","));
+    // 🔴 그 칸의 목록을 짓는 **그 함수**다(FilesScreen 의 REPAIR_CASE_UPLOAD_CATEGORIES).
+    const categories = attachmentCategoriesForOwner("REPAIR_CASE");
+    assert.equal(names.length, categories.length, names.join(","));
+    assert.equal(names.length, 14, names.join(","));
+    // 🔴 이름을 **짓지 않는다** — 분류 폴더 이름을 짓는 그 함수가 지은 글자 그대로다.
+    //    손으로 적으면 자동 저장이 만드는 폴더와 이름이 갈려 같은 뜻의 폴더가 둘 생긴다.
     assert.deepEqual(
-      names.slice(1),
-      CONTACT_FOLDER_SAVE_TARGET_CATEGORIES.map((category) => contactFolderCategoryFolderName(category))
+      names,
+      categories.map((category) => contactFolderCategoryFolderName(category))
     );
+    // 🔴 차례도 여기서 정하지 않는다 — 분류 목록의 차례 그대로라 인수 사진이 처음이고
+    //    「기타는 언제나 맨 끝」이 이 창에서도 지켜진다.
+    assert.equal(names[0], "인수 사진", names.join(","));
+    assert.equal(names.at(-1), "기타", names.join(","));
     // 🔴 `DATA` 는 [DATA에 저장]이 꽂는 **그 폴더와 같은 글자**여야 한다.
     assert.ok(names.includes(CONTACT_FOLDER_DATA_FOLDER_NAME), names.join(","));
   });
 
-  test("🔴 2026-12-10 에 내린 둘(견적서 · 회로도)이 **여기에도 없다**", () => {
+  test("🔴 ① 2026-12-10 에 거둔 **다섯이 하나도 없다** — ② 새 다섯은 다 있다", () => {
     const names = contactFolderNewFolderSuggestions();
-    assert.equal(names.includes("견적서"), false, names.join(","));
-    assert.equal(names.includes("회로도"), false, names.join(","));
-    // 🔴 **반대쪽** — 이름이 닮은 견적서 두 칸은 그대로 선다(셋이 함께 사라져도 통과하지 않게).
-    assert.ok(names.includes("결재 견적서 PDF"), names.join(","));
-    assert.ok(names.includes("수기 견적서 엑셀"), names.join(","));
+    // 🔵 무엇을 재는지 먼저 — 거둔 다섯의 이름표가 실제로 이 글자들인가. 이름표가 바뀌면
+    //    아래 「없다」가 엉뚱한 글자를 찾아 공짜로 통과한다.
+    const retired = REPAIR_CASE_RETIRED_CATEGORIES.map((category) => attachmentCategoryLabels[category]);
+    assert.deepEqual(retired, ["견적서", "오실로스코프 데이터", "로그 파일", "펌웨어", "회로도"]);
+    for (const label of retired) {
+      assert.equal(names.includes(label), false, `수리 건에서 거둔 분류가 돌아왔다: ${label}`);
+    }
+    // 🔴 **반대쪽** — 2026-12-11 에 새로 들어온 사진 다섯은 하나도 빠지지 않는다. 위 줄만
+    //    재면 목록이 통째로 좁아져도 통과한다.
+    for (const label of ["인수 사진", "외관 상태", "수리 중", "수리 후", "출하 사진"]) {
+      assert.ok(names.includes(label), `새로 들어와야 할 분류가 없다: ${label}`);
+    }
+  });
+
+  test("🔴 ③ **`공통` 이 없다** (2026-12-11) — 분류가 아니라 접수가 만드는 자리다", () => {
+    /*
+      🔴 2026-12-10 까지는 **맨 앞**이 `공통` 이었다. 쓰는 분이 가리킨 목록에 그것이 없어
+      내렸다 — 분류가 아니라 **접수가 종류 공통 서류를 넣으며 만드는 자리**이고, 그 폴더는
+      자동 저장이 알아서 만든다. 🔵 **길이 막힌 것은 아니다** — 이름 칸에 직접 적으면
+      지금도 만들 수 있다(아래 마지막 시험이 그 글자가 쓸 수 있는 이름인지도 잰다).
+    */
+    const names = contactFolderNewFolderSuggestions();
+    // 🔵 무엇을 재는지 — 그 글자가 실제로 `공통` 이다(상수가 바뀌어 공짜로 통과하지 않게).
+    assert.equal(CONTACT_FOLDER_COMMON_FOLDER_NAME, "공통");
+    assert.equal(names.includes(CONTACT_FOLDER_COMMON_FOLDER_NAME), false, names.join(","));
+    // 🔴 **함께 내려간 둘** — 견적서에만 붙는 칸이라 수리 건의 분류 칸에도 없다.
+    assert.equal(names.includes("결재 견적서 PDF"), false, names.join(","));
+    assert.equal(names.includes("수기 견적서 엑셀"), false, names.join(","));
+    // 🔴 **반대쪽** — 서류 분류는 그대로 선다. 「없다」만 재면 목록이 비어도 통과한다.
+    for (const label of ["검사 보고서", "수리 보고서", "교산 문서", "고객사 문서", "점검표", "통문증", "수리 의뢰서"]) {
+      assert.ok(names.includes(label), `서류 분류가 사라졌다: ${label}`);
+    }
   });
 
   test("🔴 고를 거리가 **그대로 자리가 될 수 있다** — 골라 만든 폴더로 저장이 된다", () => {
