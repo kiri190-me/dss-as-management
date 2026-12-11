@@ -34,7 +34,9 @@ import {
  * 않는다** — 도우미가 실제로 Excel 을 부르는지는 사람이 눈으로 확인할 몫이다.
  *
  * 여기서 못 박는 것:
- *  · 🔴 건너뛰는 장(엑셀 전용 · 앱 양식 없는 종류)은 **통로를 부르지도 주소를 열지도 않는다**
+ *  · 🔴 건너뛰는 장(앱 양식 없는 종류)은 **통로를 부르지도 주소를 열지도 않는다**
+ *  · 🔴 **엑셀 전용은 건너뛰지 않는다**(2026-12-11) — 저장 쪽이 붙인 수기 엑셀을 견적서
+ *    폴더에 꽂으므로 바꿀 원본이 있다. 판정은 여전히 `canRenderQuoteDocument` **한 벌**이다
  *  · 🔴 설정이 비면 **아무것도 하지 않는다**(주소를 열지 않는다)
  *  · 🔴 「전에도 있었다」와 「방금 생겼다」를 가른다
  *  · 🔴 확인은 **몇 번 보고 상한에서 멈춘다**
@@ -89,11 +91,11 @@ function harness(answers: readonly Answer[]) {
 const SUBJECT = { kind: "DOMESTIC" as StoredQuoteKind, isExcelOnly: false };
 
 describe("🔴 건너뛰는 장은 건너뛴다 — 저장 쪽과 같은 판정", () => {
-  test("엑셀 전용 — 통로를 부르지도, 주소를 열지도 않는다", async () => {
+  test("앱 양식이 없는 종류 — 통로를 부르지도, 주소를 열지도 않는다", async () => {
     const h = harness([found()]);
     const outcome = await runQuoteSavePdfConvert({
       quoteId: QUOTE_ID,
-      subject: { kind: "DOMESTIC", isExcelOnly: true },
+      subject: { kind: "FUTURE_KIND" as StoredQuoteKind, isExcelOnly: false },
       env: h.env,
     });
     assert.equal(outcome.kind, "SKIPPED");
@@ -103,16 +105,34 @@ describe("🔴 건너뛰는 장은 건너뛴다 — 저장 쪽과 같은 판정"
     assert.equal(outcome.checks, 0);
   });
 
-  test("앱 양식이 없는 종류 — 같은 자물쇠에 걸린다", async () => {
-    const h = harness([found()]);
+  /**
+   * 🔴 2026-12-11 — **엑셀 전용은 더 이상 건너뛰지 않는다.** 저장 쪽이 그 장의 붙인 수기
+   * 엑셀을 견적서 폴더에 꽂게 되었으므로(services/quote-issue.ts 의
+   * archiveAttachedExcelOnSave) 바꿀 원본이 그 폴더에 있다. 전에는 이 자리에서 SKIPPED 로
+   * 끝났다 — 그 시험을 **지운 것이 아니라 뒤집었다.**
+   */
+  test("🔴 엑셀 전용 — 통로를 묻고 주소를 연다(건너뛰지 않는다)", async () => {
+    const h = harness([found(), found({ pdfExists: true, pdfModifiedAt: "2026-12-11T01:00:00.000Z" })]);
     const outcome = await runQuoteSavePdfConvert({
       quoteId: QUOTE_ID,
-      subject: { kind: "FUTURE_KIND" as StoredQuoteKind, isExcelOnly: false },
+      subject: { kind: "DOMESTIC", isExcelOnly: true },
       env: h.env,
     });
-    assert.equal(outcome.kind, "SKIPPED");
-    assert.deepEqual(h.urls, []);
-    assert.deepEqual(h.opened, []);
+    assert.equal(outcome.kind, "CREATED");
+    assert.equal(h.urls[0], quoteArchivePdfUrl(QUOTE_ID));
+    assert.equal(h.opened.length, 1, "🔴 엑셀 전용인데 변환 주소를 열지 않았다");
+    assert.equal(parseQuoteFolderXlsx2PdfLink(h.opened[0]), `${FOLDER}/${SOURCE}`);
+  });
+
+  test("🔴 앱 양식이 없는 종류라도 **엑셀 전용이면** 간다 — 판정은 여전히 한 벌이다", async () => {
+    const h = harness([found(), found({ pdfExists: true, pdfModifiedAt: "2026-12-11T01:00:00.000Z" })]);
+    const outcome = await runQuoteSavePdfConvert({
+      quoteId: QUOTE_ID,
+      subject: { kind: "FUTURE_KIND" as StoredQuoteKind, isExcelOnly: true },
+      env: h.env,
+    });
+    assert.equal(outcome.kind, "CREATED");
+    assert.equal(h.opened.length, 1);
   });
 });
 
@@ -236,8 +256,41 @@ describe("🔴 onConvertStart — 주소를 연 뒤 한 번", () => {
     assert.deepEqual(calls, [1]);
   });
 
-  test("🔴 엑셀 전용 견적서는 **부르지 않는다** — 변환 팝업 없이 바로 저장 팝업이다", async () => {
+  test("🔴 앱 양식이 없는 종류는 **부르지 않는다** — 변환 팝업 없이 바로 저장 팝업이다", async () => {
     const h = harness([found()]);
+    let started = 0;
+    const outcome = await runQuoteSavePdfConvert({
+      quoteId: QUOTE_ID,
+      subject: { kind: "FUTURE_KIND" as StoredQuoteKind, isExcelOnly: false },
+      onConvertStart: () => (started += 1),
+      env: h.env,
+    });
+    assert.equal(outcome.kind, "SKIPPED");
+    assert.equal(started, 0);
+    assert.deepEqual(h.urls, []);
+  });
+
+  /**
+   * 🔴 2026-12-11 — 엑셀 전용 장도 **진짜 변환이 돈다.** 전에는 바로 위 시험이 「엑셀
+   * 전용은 부르지 않는다」였다(지운 것이 아니라 뒤집었다). 팝업이 떴다 지는 깜빡임은
+   * 여전히 없다 — 붙인 엑셀을 아직 안 올린 장은 통로가 `no-source` 로 답해 **주소를 열기
+   * 전에** 끝나기 때문이다(그 길은 아래 「주소를 열기 전에 끝나는 길」이 함께 잰다).
+   */
+  test("🔴 엑셀 전용 견적서도 변환이 시작되면 부른다 — 주소를 연 그 뒤", async () => {
+    const h = harness([found(), found({ pdfExists: true, pdfModifiedAt: "2026-12-11T01:00:00.000Z" })]);
+    const calls: number[] = [];
+    const outcome = await runQuoteSavePdfConvert({
+      quoteId: QUOTE_ID,
+      subject: { kind: "DOMESTIC", isExcelOnly: true },
+      onConvertStart: () => calls.push(h.opened.length),
+      env: h.env,
+    });
+    assert.equal(outcome.kind, "CREATED");
+    assert.deepEqual(calls, [1]);
+  });
+
+  test("🔴 엑셀을 아직 안 올린 엑셀 전용 장은 깜빡이지 않는다 — no-source 로 그 앞에서 끝난다", async () => {
+    const h = harness([{ status: "no-source" }]);
     let started = 0;
     const outcome = await runQuoteSavePdfConvert({
       quoteId: QUOTE_ID,
@@ -245,9 +298,9 @@ describe("🔴 onConvertStart — 주소를 연 뒤 한 번", () => {
       onConvertStart: () => (started += 1),
       env: h.env,
     });
-    assert.equal(outcome.kind, "SKIPPED");
+    assert.equal(outcome.kind, "NO_SOURCE");
     assert.equal(started, 0);
-    assert.deepEqual(h.urls, []);
+    assert.deepEqual(h.opened, []);
   });
 
   test("🔴 주소를 열기 전에 끝나는 길에서는 부르지 않는다 — 깜빡임이 없다", async () => {
@@ -355,6 +408,46 @@ describe("🔴 「전에도 있었다」와 「방금 생겼다」를 가른다"
     const outcome = await runQuoteSavePdfConvert({ quoteId: QUOTE_ID, subject: SUBJECT, env: h.env });
     assert.equal(outcome.kind, "CREATED");
     assert.equal(outcome.checks, 2);
+  });
+
+  /**
+   * ==========================================================================
+   * 🔴 「폴더가 그대로인데 PDF 만 새로 생겼다」가 **정상**이 되었다 (2026-12-11)
+   * ==========================================================================
+   * 엑셀 전용 장의 저장은 견적서 폴더에 같은 내용의 엑셀이 이미 있으면 **한 자도 쓰지
+   * 않는다**(storage/quote-archive.ts 의 `unchanged` — 사용자 요구 「같은 내용의 엑셀이라면
+   * 엑셀은 폴더에 저장 안해도 돼」). 그러면 원본의 수정 시각이 움직이지 않은 채 PDF 만
+   * 새로 생긴다. 판정이 **PDF 만** 보고 있어야 그 장에서도 맞는다 — 원본이 바뀌었는지를
+   * 섞어 보기 시작하면 그 흔한 장이 통째로 「아직 안 보입니다」가 된다.
+   * ==========================================================================
+   */
+  test("🔴 원본이 한 자도 안 바뀌어도 PDF 가 새로 생기면 CREATED", async () => {
+    const before = found({ pdfExists: true, pdfModifiedAt: "2026-12-10T01:00:00.000Z" });
+    const after = found({ pdfExists: true, pdfModifiedAt: "2026-12-11T01:00:00.000Z" });
+    // 🔵 무엇을 재는지 — 두 답의 **원본 쪽은 글자 하나 다르지 않다**.
+    assert.equal(before.relativePath, after.relativePath);
+    assert.equal(before.sourceName, after.sourceName);
+
+    const h = harness([before, after]);
+    const outcome = await runQuoteSavePdfConvert({
+      quoteId: QUOTE_ID,
+      subject: { kind: "DOMESTIC", isExcelOnly: true },
+      env: h.env,
+    });
+    assert.equal(outcome.kind, "CREATED");
+    assert.equal(outcome.checks, 1);
+  });
+
+  test("🔴 같은 장의 반대쪽 — 원본도 PDF 도 그대로면 「만들었다」고 하지 않는다", async () => {
+    const same = found({ pdfExists: true, pdfModifiedAt: "2026-12-10T01:00:00.000Z" });
+    const h = harness([same, same]);
+    const outcome = await runQuoteSavePdfConvert({
+      quoteId: QUOTE_ID,
+      subject: { kind: "DOMESTIC", isExcelOnly: true },
+      env: h.env,
+    });
+    assert.equal(outcome.kind, "STALE");
+    assert.equal(outcome.lines[1].text, QUOTE_SAVE_PDF_STALE_TEXT);
   });
 
   test("🔴 수정 시각을 못 읽으면 「만들었다」고 말하지 않는다", async () => {

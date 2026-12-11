@@ -22,6 +22,8 @@ import { describe, test } from "node:test";
  *    (사내 견적서 폴더의 파일 2,100 개 가운데 542 개가 사람이 올린 결재본이다)
  *  · 🔴 **지우기를 늘리지 않았다** — `unlink` 는 저장 모듈에 한 군데뿐이고 `rm` · `rename` 은 0
  *  · 🔴 **저장은 감사(EXCEL_EXPORT)를 남기지 않는다** — 그 기록의 뜻은 「받아 갔다」이다
+ *  · 🔴 **엑셀 전용 장은 붙인 수기 엑셀을 꽂는다**(2026-12-11) — 받기와 같은 도우미를 지나고,
+ *    첨부 칸은 건드리지 않으며, 「같은 내용이면 안 쓴다」를 제 손으로 다시 짓지 않는다
  * ============================================================================
  */
 
@@ -248,6 +250,8 @@ describe("덮어쓰기는 견적서 엑셀에만 — 결재본은 지금 그대�
  */
 
 const onSaveBody = bodyOf(service, "export async function archiveQuoteDocumentOnSave(");
+/** 🔴 엑셀 전용 장이 타는 길(2026-12-11) — 붙인 수기 엑셀을 견적서 폴더에 꽂는다. */
+const attachedBody = bodyOf(service, "async function archiveAttachedExcelOnSave(");
 
 describe("저장에 딸린 길 — 받기와 같은 도우미를 지난다", () => {
   test("🔴 받기의 ①②③ 도우미를 그대로 쓴다 — 두 벌로 짜지 않았다", () => {
@@ -271,15 +275,31 @@ describe("저장에 딸린 길 — 받기와 같은 도우미를 지난다", () 
     assert.equal(onSaveBody.includes("contentType"), false, "내려받기용 값을 만든다");
   });
 
-  test("🔴 만들 수 없는 장은 조용히 건너뛴다 — 오류가 아니다", () => {
+  test("🔴 앱 양식이 없는 종류는 조용히 건너뛴다 — 오류가 아니다", () => {
     assert.ok(onSaveBody.includes("quote.isExcelOnly"), "엑셀 전용 장을 가리지 않는다");
     assert.ok(onSaveBody.includes("canRenderQuoteDocument(quote)"), "앱 양식이 없는 종류를 가리지 않는다");
-    assert.ok(onSaveBody.includes('status: "skipped", reason: "EXCEL_ONLY"'), "엑셀 전용이 skipped 가 아니다");
     assert.ok(onSaveBody.includes('status: "skipped", reason: "KIND_NOT_SUPPORTED"'), "종류가 skipped 가 아니다");
     // 🔴 엑셀 전용을 **먼저** 본다 — canRenderQuoteDocument 는 엑셀 전용이면 늘 참이다.
     assert.ok(
       onSaveBody.indexOf("quote.isExcelOnly") < onSaveBody.indexOf("canRenderQuoteDocument(quote)"),
       "🔴 엑셀 전용 장이 앱 양식 길로 샌다"
+    );
+  });
+
+  /**
+   * 🔴 2026-12-11 — **엑셀 전용 장은 더 이상 건너뛰지 않는다.** 전에는 이 자리가
+   * `skipped: "EXCEL_ONLY"` 였다(지운 것이 아니라 뒤집었다). 건너뛰면 견적서 폴더에
+   * PDF 로 바꿀 원본이 없어, 저장 뒤의 엑셀 → PDF 변환이 그 장에서만 영영 안 돈다.
+   */
+  test("🔴 엑셀 전용 장은 **건너뛰지 않고** 붙인 엑셀 길로 간다", () => {
+    assert.equal(
+      onSaveBody.includes('reason: "EXCEL_ONLY"'),
+      false,
+      "🔴 엑셀 전용이 다시 건너뛰기로 돌아갔다 — 폴더에 바꿀 원본이 안 들어간다"
+    );
+    assert.ok(
+      onSaveBody.includes("return await archiveAttachedExcelOnSave(quote, input);"),
+      "엑셀 전용 장이 붙인 엑셀 길로 가지 않는다"
     );
   });
 
@@ -306,6 +326,10 @@ describe("저장에 딸린 길 — 받기와 같은 도우미를 지난다", () 
     assert.ok(guard < work, "🔴 설정을 보기 전에 디스크를 건드린다");
   });
 
+  test("🔴 엑셀 전용 길도 감사를 남기지 않는다 — 저장은 「받아 갔다」가 아니다", () => {
+    assert.equal(attachedBody.includes("recordQuoteExport"), false, "🔴 저장마다 받기 감사가 쌓인다");
+  });
+
   test("🔴 [견적서 받기](issueQuoteFile)의 길은 그대로다", () => {
     const issueBody = bodyOf(service, "export async function issueQuoteFile(");
     assert.ok(issueBody.includes("canRenderQuoteDocument(quote)"), "받기의 관문이 사라졌다");
@@ -323,5 +347,68 @@ describe("저장에 딸린 길 — 받기와 같은 도우미를 지난다", () 
     ]) {
       assert.ok(rendered.includes(line), `받기에서 ${line} 가 사라졌다`);
     }
+  });
+});
+
+/*
+ * ============================================================================
+ * 🔴 엑셀 전용 장의 저장 — **붙인 수기 엑셀**을 견적서 폴더에 꽂는다 (2026-12-11)
+ * ============================================================================
+ * 사용자 요구: 「수기 견적서를 넣고 저장을 누르면 그 엑셀을 토대로 PDF 가 만들어지도록」
+ * 「같은 내용의 엑셀이라면 엑셀은 폴더에 저장 안해도 돼」.
+ *
+ * 실제 동작(폴더에 무엇이 생기고 두 번째 저장이 `unchanged` 인지)은 시험 DB 에서
+ * lib/server/services/quote-issue.integration.test.ts 가 **파일을 세어** 본다. 여기서
+ * 지키는 것은 **길이 두 벌로 갈라지지 않는가**다 — 받기 통로(issueAttachedExcel)와 같은
+ * 도우미를 지나는가, 첨부 칸을 건드리지 않는가, 같은 내용 판정을 제 손으로 다시 짓지
+ * 않는가.
+ * ============================================================================
+ */
+
+describe("엑셀 전용 장의 저장 — 받기와 같은 도우미, 첨부 칸은 그대로", () => {
+  test("🔵 무엇을 재는지 — 그 함수가 원본에 있다", () => {
+    assert.ok(attachedBody.length > 0, "archiveAttachedExcelOnSave 를 찾지 못했다");
+  });
+
+  test("🔴 받기의 엑셀 전용 갈래와 같은 도우미를 지난다 — 두 벌로 짜지 않았다", () => {
+    for (const helper of [
+      "decideQuoteDownloadSource(quote, await listLiveQuoteAttachments(quote.id))",
+      "decideAttachmentDownload({",
+      "await copyToArchive({",
+    ]) {
+      assert.ok(attachedBody.includes(helper), `${helper} 를 지나지 않는다`);
+    }
+    // 🔴 공유폴더에 쓰는 것은 견적서 엑셀뿐이다 — 결재본 종류로 쓰지 않는다.
+    assert.ok(attachedBody.includes('fileKind: "QUOTE_FILE"'), "견적서 엑셀로 쓰지 않는다");
+    assert.equal(attachedBody.includes("SIGNED_PDF"), false, "🔴 엑셀 전용 길이 결재본을 건드린다");
+  });
+
+  test("🔴 첨부 칸을 건드리지 않는다 — 제 파일로 제 칸을 밀어내지 않는다", () => {
+    assert.equal(attachedBody.includes("placeInExcelSlot"), false, "🔴 칸의 파일을 칸에 되올린다");
+    assert.equal(attachedBody.includes("createAttachmentRecord"), false, "🔴 첨부 기록을 만든다");
+    assert.ok(attachedBody.includes('attachment: { status: "skipped" }'), "칸 결과가 skipped 가 아니다");
+  });
+
+  test("🔴 「같은 내용이면 안 쓴다」 잣대를 제 손으로 다시 만들지 않았다", () => {
+    for (const forbidden of ["sha256Hex", "createHash", "readdir(", "readFile(", "writeFile"]) {
+      assert.equal(attachedBody.includes(forbidden), false, `🔴 ${forbidden} 로 제 잣대를 만든다`);
+    }
+    // 그 판정은 저장 모듈 한 곳이다 — 위 「내용이 같으면 안 쓴다」 묶음이 그 자리를 지킨다.
+    assert.ok(storage.includes("async function findSameContentFile("), "저장 모듈의 잣대가 사라졌다");
+  });
+
+  test("🔴 던지지 않는다 · 바이트를 돌려주지 않는다 · 사유 · 로그에 경로가 없다", () => {
+    assert.equal(/\bthrow\b/.test(attachedBody), false, "🔴 던지면 견적서 저장이 뒤집힌다");
+    assert.equal(/\bok:\s*true\b/.test(attachedBody), false, "받기의 응답 모양을 흉내 낸다");
+    assert.equal(attachedBody.includes("contentType"), false, "내려받기용 값을 만든다");
+    assert.equal(attachedBody.includes("relativePath"), false, "로그 · 사유에 경로가 섞인다");
+    assert.equal(/console\.error\([^;]*\.message/.test(attachedBody), false, "오류 message 를 로그에 적는다");
+  });
+
+  test("🔴 공유폴더가 꺼져 있으면 붙인 파일을 **읽지도 않는다**", () => {
+    const guard = attachedBody.indexOf("if (archiveRoot === null)");
+    const read = attachedBody.indexOf(".read(attachment.storedPath)");
+    assert.ok(guard >= 0, "꺼졌을 때의 길이 없다");
+    assert.ok(read > guard, "🔴 설정을 보기 전에 첨부를 읽는다");
   });
 });

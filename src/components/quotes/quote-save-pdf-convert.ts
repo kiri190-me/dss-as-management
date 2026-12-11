@@ -12,10 +12,14 @@ import type { QuoteIssueNoticeLine } from "./quote-issue-messages";
  * 없다 — **쓰는 분 PC 의 Excel** 이 한다(server/quote-folder-helper.ts 의 `xlsx2pdf/` 명령).
  *
  * 저장이 끝나면 다음 차례다:
- *  1) 🔴 **건너뛸 장은 여기서 끝난다** — 엑셀 전용 · 앱 양식이 없는 종류. 저장 쪽
+ *  1) 🔴 **건너뛸 장은 여기서 끝난다** — 앱 양식이 없는 종류. 저장 쪽
  *     (services/quote-issue.ts 의 archiveQuoteDocumentOnSave)이 쓰는 **같은 판정**을 가져다
  *     쓴다(domain/quote-document-support.ts). 베껴 적으면 종류가 하나 늘 때 한쪽만 열린다.
  *     건너뛰면 통로를 **부르지도 않고** 주소를 **열지도 않는다**.
+ *     🔴 **엑셀 전용은 2026-12-11 부터 건너뛰지 않는다** — 저장 쪽이 그 장의 **붙인 수기
+ *     엑셀**을 견적서 폴더에 꽂게 되었고(같은 날 조각), 그러면 바꿀 원본이 그 폴더에 있다.
+ *     판정이 `canRenderQuoteDocument` 하나로 줄어든 까닭이 이것이다 — 그 함수는 엑셀
+ *     전용이면 종류와 무관하게 참이라, **두 쪽이 보는 답이 여전히 한 벌**이다.
  *  2) 통로에 묻는다(GET …/archive-folder/pdf) — 🔴 **주소를 열기 전에 한 번**. 이것이
  *     「전에도 있었다」를 가르는 **기준**이다(아래).
  *  3) `dss-folder://xlsx2pdf/?p=…` 를 **숨은 iframe** 으로 연다 — 기존 열기 흐름과 **같은
@@ -54,7 +58,9 @@ import type { QuoteIssueNoticeLine } from "./quote-issue-messages";
  * 🔴 **도우미 주소를 연 바로 뒤**, 곧 위 4)의 기다림이 시작되는 그 지점이다.
  *   · 그 앞에서 끝나는 길(건너뛴 장 · 설정 꺼짐 · 폴더 없음 · 원본 없음 · 주소 못 만듦 ·
  *     못 엶)은 통로 한 번이면 끝나므로, 팝업이 떴다 지는 **깜빡임**이 생기지 않게 **부르지
- *     않는다.** 🔴 그래서 엑셀 전용 견적서는 지금과 한 글자도 다르지 않다.
+ *     않는다.** 🔴 **엑셀 전용 견적서도 2026-12-11 부터 이 팝업을 본다** — 붙인 엑셀이
+ *     폴더에 있으면 변환이 실제로 돌기 때문이다(아직 안 올린 장은 `no-source` 로 그 앞에서
+ *     끝나 지금처럼 팝업이 없다).
  *   · 이 모듈은 팝업을 모른다 — 부르는 화면이 무엇을 할지 정한다(이 파일에 `showSavePopup`
  *     이 한 글자도 없는지 quote-save-pdf-convert.test.ts 가 본다).
  *
@@ -235,7 +241,10 @@ const BROWSER_ENVIRONMENT: QuoteSavePdfEnvironment = {
 // ── 결과 ─────────────────────────────────────────────────────────────────
 
 export type QuoteSavePdfOutcomeKind =
-  /** 🔴 할 일이 없는 장 — 엑셀 전용 · 앱 양식이 없는 종류. **아무것도 하지 않았다.** */
+  /**
+   * 🔴 할 일이 없는 장 — 앱 양식이 없는 종류. **아무것도 하지 않았다.**
+   * 🔴 엑셀 전용은 여기가 **아니다**(2026-12-11) — 붙인 엑셀이 그 폴더의 원본이다.
+   */
   | "SKIPPED"
   /** 공유폴더 저장이 꺼져 있다 — 🔴 통로에 묻기만 하고 주소를 열지 않았다. */
   | "DISABLED"
@@ -309,10 +318,11 @@ export async function runQuoteSavePdfConvert({
   onConvertStart?: () => void;
   env?: Partial<QuoteSavePdfEnvironment>;
 }): Promise<QuoteSavePdfOutcome> {
-  // 🔴 1) 건너뛰는 장 — 저장 쪽(archiveQuoteDocumentOnSave)과 **같은 차례 · 같은 판정**이다.
-  //    엑셀 전용을 먼저 본다: canRenderQuoteDocument 는 엑셀 전용이면 종류와 무관하게 참이다.
+  // 🔴 1) 건너뛰는 장 — 저장 쪽(archiveQuoteDocumentOnSave)과 **같은 판정 하나**다.
+  //    🔴 엑셀 전용은 이 판정에 걸리지 않는다(그 함수가 늘 참을 낸다) — 일부러 그렇다.
+  //    저장 쪽이 붙인 수기 엑셀을 폴더에 꽂으므로 바꿀 원본이 있다(머리말 1)).
   //    여기서 끝나면 통로를 부르지도, 주소를 열지도 않는다.
-  if (subject.isExcelOnly || !canRenderQuoteDocument(subject)) return notice("SKIPPED", []);
+  if (!canRenderQuoteDocument(subject)) return notice("SKIPPED", []);
 
   const env: QuoteSavePdfEnvironment = { ...BROWSER_ENVIRONMENT, ...overrides };
 

@@ -313,8 +313,21 @@ export async function archiveSignedQuotePdf(input: {
  *  · 🔴 **실패해도 던지지 않는다** — 값으로만 돌려준다. 공유폴더가 늦거나 꺼져 있다고 사람이
  *    적은 견적서가 되돌아가면 안 된다(부르는 쪽인 server/actions/quotes.ts 의 규율).
  *
+ * ── 🔴 엑셀 전용 장은 **붙인 엑셀을 그대로 꽂는다** (2026-12-11) ──────────
+ * 2026-12-10 까지 이 자리는 `skipped` 로 끝났고, 까닭은 「붙인 엑셀이 그 장의 문서이고 앱이
+ * 만들지 않는다」였다. 🔴 그런데 **만들지 않는 것과 꽂지 않는 것은 다른 말**이다 — 사람의
+ * 서류함(견적서 폴더)에는 그 엑셀이 있어야 하고, 그것이 있어야 저장 뒤의 **엑셀 → PDF**
+ * 변환이 바꿀 원본을 찾는다(components/quotes/quote-save-pdf-convert.ts 가 그 폴더에서
+ * 이름 규칙이 정한 `.xlsx` 를 찾아 도우미 주소를 연다). 사용자 요구 2026-12-11:
+ * 「수기 견적서를 넣고 저장을 누르면 그 엑셀을 토대로 PDF 가 만들어지도록」.
+ *
+ * 그래서 [견적서 받기]의 엑셀 전용 갈래(issueAttachedExcel)와 **같은 차례**로 간다 —
+ * 아래 archiveAttachedExcelOnSave. 🔴 **첨부 칸은 건드리지 않는다**(그 칸의 파일이 바로
+ * 지금 꽂는 그 파일이다). 🔴 **같은 내용이면 올리지 않는다**는 공유폴더 저장 모듈이 이미
+ * 하고 있다(storage/quote-archive.ts 의 「내용이 같으면 새로 쓰지 않는다」 — `unchanged`).
+ *
  * ── 🔴 조용히 건너뛰는 장 ───────────────────────────────────────────────
- *  · `isExcelOnly` — **사람이 붙인 엑셀이 그 장의 문서다.** 앱이 만들지 않는다.
+ *  · 엑셀 전용인데 **붙인 엑셀이 없다** — 아직 안 올렸을 뿐이다(EXCEL_NOT_ATTACHED).
  *  · `canRenderQuoteDocument` 가 false — 앱 양식이 아직 없는 종류. **오류가 아니다**
  *    (「지금은 적고 저장해 둘 수 있다」가 그 상태의 정상이다 — quote-document-support.ts).
  *
@@ -325,11 +338,28 @@ export async function archiveSignedQuotePdf(input: {
 
 export type QuoteSaveArchiveResult =
   /** 할 일이 없었다 — **오류가 아니다.** */
-  | { status: "skipped"; reason: "EXCEL_ONLY" | "KIND_NOT_SUPPORTED" }
-  /** 둘 다 시도했다. 각각의 결과는 안에 있다(공유폴더가 `disabled` · `failed` 일 수 있다). */
+  | { status: "skipped"; reason: "EXCEL_NOT_ATTACHED" | "KIND_NOT_SUPPORTED" }
+  /**
+   * 공유폴더까지 갔다. 각각의 결과는 안에 있다(공유폴더가 `disabled` · `failed` 일 수 있다).
+   * 🔴 엑셀 전용 장은 첨부 칸을 건드리지 않으므로 `attachment` 가 늘 `skipped` 다.
+   */
   | { status: "done"; archive: QuoteIssueArchiveResult; attachment: QuoteIssueAttachmentResult }
-  /** 엑셀을 만들지 못했다 · 견적서가 사라졌다 · 예상 밖. 🔴 견적서 저장 자체는 그대로다. */
-  | { status: "failed"; reason: "QUOTE_MISSING" | "TEMPLATE_UNAVAILABLE" | "RENDER_FAILED" | "UNEXPECTED" };
+  /**
+   * 엑셀을 만들지 못했다 · 붙인 엑셀을 쓸 수 없다 · 견적서가 사라졌다 · 예상 밖.
+   * 🔴 견적서 저장 자체는 그대로다.
+   */
+  | {
+      status: "failed";
+      reason:
+        | "QUOTE_MISSING"
+        | "TEMPLATE_UNAVAILABLE"
+        | "RENDER_FAILED"
+        /** 붙인 엑셀이 악성코드 검사에 막혔다 — 받기 통로의 SCAN_BLOCKED 와 같은 판정이다. */
+        | "EXCEL_SCAN_BLOCKED"
+        /** 붙인 엑셀의 실물을 읽지 못했다(경로가 저장 루트 밖 · 파일이 없다). */
+        | "EXCEL_READ_FAILED"
+        | "UNEXPECTED";
+    };
 
 export type ArchiveQuoteDocumentOnSaveInput = {
   quoteId: string;
@@ -358,9 +388,9 @@ export async function archiveQuoteDocumentOnSave(
       console.error("[quote-issue] 저장에 딸린 견적서 엑셀 — 견적서를 다시 읽지 못했다", { quoteId: input.quoteId });
       return { status: "failed", reason: "QUOTE_MISSING" };
     }
-    // 🔴 붙인 엑셀이 그 장의 문서다 — 앱이 만들지 않는다(위 머리말). 종류보다 먼저 본다:
-    //    canRenderQuoteDocument 는 엑셀 전용이면 종류와 무관하게 참이기 때문이다.
-    if (quote.isExcelOnly) return { status: "skipped", reason: "EXCEL_ONLY" };
+    // 🔴 붙인 엑셀이 그 장의 문서다 — 앱이 만들지 않고 **붙인 것을 그대로 꽂는다**(위 머리말).
+    //    종류보다 먼저 본다: canRenderQuoteDocument 는 엑셀 전용이면 종류와 무관하게 참이다.
+    if (quote.isExcelOnly) return await archiveAttachedExcelOnSave(quote, input);
     if (!canRenderQuoteDocument(quote)) return { status: "skipped", reason: "KIND_NOT_SUPPORTED" };
 
     let workbook: Buffer;
@@ -403,6 +433,100 @@ export async function archiveQuoteDocumentOnSave(
     });
     return { status: "failed", reason: "UNEXPECTED" };
   }
+}
+
+/**
+ * ============================================================================
+ * 🔴 엑셀 전용 견적서의 [저장] — **붙인 수기 엑셀**을 견적서 폴더에 꽂는다 (2026-12-11)
+ * ============================================================================
+ * [견적서 받기]의 엑셀 전용 갈래(issueAttachedExcel)와 **같은 차례 · 같은 도우미**다 —
+ * 같은 고르기(download-source.ts) · 같은 검사 판정(decideAttachmentDownload) · 같은 읽기 ·
+ * 같은 copyToArchive. 다른 것은 셋뿐이고, 셋 다 바로 위 archiveQuoteDocumentOnSave 와 같은
+ * 까닭이다: **바이트를 돌려주지 않고**, **감사(EXCEL_EXPORT)를 남기지 않고**, **던지지 않는다.**
+ *
+ * ── 🔴 첨부 칸은 건드리지 않는다 ────────────────────────────────────────
+ * 여기서 꽂는 바이트는 **그 칸에 들어 있는 바로 그 파일**이다. 칸에 되올리면 제 파일로
+ * 제 칸을 밀어내 첨부 휴지통만 쌓인다(앱 양식 길의 placeInExcelSlot 은 앱이 **새로 만든**
+ * 바이트를 넣는 자리라 성질이 다르다). 그래서 `attachment` 는 늘 `skipped` 다 — 받기 쪽
+ * 엑셀 전용 갈래가 내는 값과 같은 글자다.
+ *
+ * ── 🔴 「같은 내용이면 올리지 않는다」는 **저장 모듈이 이미 한다** ───────
+ * 사용자 요구 2026-12-11: 「수기 엑셀의 경우 이미 견적서 폴더에 저장되어 있는 경우가 있으니까
+ * 같은 내용의 엑셀이라면 엑셀은 폴더에 저장 안해도 돼.」 그 판정을 여기서 새로 짓지 않는다 —
+ * storage/quote-archive.ts 의 findSameContentFile 이 **이번 이름의 후보들**(`이름`,
+ * `이름 (2)` …)을 보고 크기가 같을 때만 내용을 읽어 맞춘 뒤, 같으면 `unchanged` 로 **디스크를
+ * 한 자도 쓰지 않고** 그 파일의 자리를 돌려준다. 🔵 잣대는 sha256 이 아니라 **바이트 전체
+ * 비교**다(Buffer.equals) — 같은 물음에 더 센 답이라 새 잣대를 들이지 않았다.
+ *
+ * ── 🔴 공유폴더가 꺼져 있으면 붙인 파일을 **읽지도 않는다** ─────────────
+ * 이 길은 첨부 칸을 건드리지 않으므로, 공유폴더가 없으면 할 일이 하나도 없다. 앱 양식 길은
+ * 칸에 올려야 해서 끝까지 가지만 여기는 아니다 — 저장할 때마다 최대 20MB 를 공연히 읽지
+ * 않는다.
+ *
+ * ── 로그 ────────────────────────────────────────────────────────────────
+ * 견적서 id · 첨부 id · 오류 코드만. 파일 이름 · 폴더 이름 · 경로 · 오류 message 는 적지 않는다.
+ * ============================================================================
+ */
+async function archiveAttachedExcelOnSave(
+  quote: QuoteEditData,
+  input: ArchiveQuoteDocumentOnSaveInput
+): Promise<QuoteSaveArchiveResult> {
+  // 🔴 설정이 비면 디스크(공유폴더도 첨부 저장소도)를 한 번도 보지 않는다.
+  const archiveRoot = input.archiveRoot === undefined ? resolveQuoteArchiveRoot() : input.archiveRoot;
+  if (archiveRoot === null) {
+    return { status: "done", archive: { status: "disabled" }, attachment: { status: "skipped" } };
+  }
+
+  // 받기와 같은 고르기 — 휴지통이 아닌, 칸에 지금 붙어 있는 그 엑셀이다.
+  const source = decideQuoteDownloadSource(quote, await listLiveQuoteAttachments(quote.id));
+  if (source.kind !== "ATTACHED_EXCEL") {
+    // 아직 안 올렸을 뿐이다 — 저장은 끝났고 사람이 나중에 올리면 그때 꽂힌다.
+    return { status: "skipped", reason: "EXCEL_NOT_ATTACHED" };
+  }
+  const { attachment, extension } = source;
+
+  // 받기와 같은 판정 — 여기까지 온 파일은 살아 있는 견적서의 살아 있는 파일이라 막는 것은
+  // 검사 상태뿐이다. 🔴 막힌 파일을 사람의 서류함에 꽂지 않는다.
+  const decision = decideAttachmentDownload({
+    repairCaseId: null,
+    productModelId: null,
+    quoteId: quote.id,
+    isDeleted: attachment.isDeleted,
+    quoteInTrash: false,
+    malwareScanStatus: attachment.malwareScanStatus,
+  });
+  if (!decision.allowed) {
+    console.error("[quote-issue] 저장에 딸린 수기 엑셀 — 검사에 막혀 공유폴더에 꽂지 않았다", {
+      quoteId: quote.id,
+      attachmentId: attachment.id,
+    });
+    return { status: "failed", reason: "EXCEL_SCAN_BLOCKED" };
+  }
+
+  let bytes: Buffer;
+  try {
+    // 저장 루트 밖을 가리키는 경로는 어댑터가 AttachmentPathError 로 거절한다.
+    bytes = await readAllBytes(await (input.storage ?? getAttachmentStorage()).read(attachment.storedPath));
+  } catch (error) {
+    console.error("[quote-issue] 저장에 딸린 수기 엑셀을 읽지 못했다", {
+      quoteId: quote.id,
+      attachmentId: attachment.id,
+      code: errorCodeOf(error),
+    });
+    return { status: "failed", reason: "EXCEL_READ_FAILED" };
+  }
+
+  const archive = await copyToArchive({
+    quoteId: quote.id,
+    archiveRoot,
+    quoteDate: quote.quoteDate,
+    naming: archiveNamingOf(quote),
+    bytes,
+    // 확장자는 붙인 파일의 것 그대로다(xlsx · xls) — 받기 쪽과 같다.
+    target: { fileKind: "QUOTE_FILE", extension },
+  });
+
+  return { status: "done", archive, attachment: { status: "skipped" } };
 }
 
 // ─────────────────────────────────────────────────── 공유폴더

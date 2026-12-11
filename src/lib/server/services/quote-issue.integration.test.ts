@@ -809,8 +809,30 @@ describe("케이블 견적서 — 제 양식으로 발행되고 세 곳에 남�
  */
 
 /** 🔴 archiveRoot 는 필수다 — `undefined` 를 넘기면 설정(실제 공유폴더)을 읽는다. */
-function onSave(quoteId: string, archiveRoot: string | null) {
-  return archiveQuoteDocumentOnSave({ quoteId, actorUserId, archiveRoot, storage });
+function onSave(quoteId: string, archiveRoot: string | null, storageOverride: StorageAdapter = storage) {
+  return archiveQuoteDocumentOnSave({ quoteId, actorUserId, archiveRoot, storage: storageOverride });
+}
+
+/**
+ * 읽기 횟수를 세는 저장소 — 같은 어댑터에 그대로 위임한다. 🔴 `{ ...storage }` 로 베끼지
+ * 않는다: 어댑터가 클래스라 메서드가 `this` 를 잃는다.
+ */
+function readCountingStorage(inner: StorageAdapter): { adapter: StorageAdapter; reads: () => number } {
+  let reads = 0;
+  const adapter: StorageAdapter = {
+    writeTemp: (stream, options) => inner.writeTemp(stream, options),
+    commit: (tempPath, relPath) => inner.commit(tempPath, relPath),
+    stash: (relPath) => inner.stash(relPath),
+    discard: (tempPath) => inner.discard(tempPath),
+    read: (relPath) => {
+      reads += 1;
+      return inner.read(relPath);
+    },
+    delete: (relPath) => inner.delete(relPath),
+    exists: (relPath) => inner.exists(relPath),
+    sweepTemp: (olderThanMs) => inner.sweepTemp(olderThanMs),
+  };
+  return { adapter, reads: () => reads };
 }
 
 describe("저장에 딸린 견적서 엑셀 — 공유폴더 + 첨부 칸, 감사는 남기지 않는다", () => {
@@ -906,23 +928,175 @@ describe("저장에 딸린 견적서 엑셀 — 공유폴더 + 첨부 칸, 감�
     }
   );
 
-  test("🔴 ⑥ 엑셀 전용 견적서는 조용히 건너뛴다 — 오류가 아니고 아무것도 쓰지 않는다", async () => {
-    const quote = await createTestQuote(excelOnlyFields("SAVE-EXCEL"));
+  /*
+   * ==========================================================================
+   * 🔴 ⑥ 엑셀 전용 장 — **붙인 수기 엑셀**이 견적서 폴더에 들어간다 (2026-12-11)
+   * ==========================================================================
+   * 2026-12-10 까지 ⑥ 은 「조용히 건너뛴다 — 아무것도 쓰지 않는다」였다. **그 시험을 지운
+   * 것이 아니라 뒤집었다**(사용자 요구 2026-12-11): 「수기 견적서를 넣고 저장을 누르면 그
+   * 엑셀을 토대로 PDF 가 만들어지도록」. 서류함에 그 엑셀이 있어야 저장 뒤의 변환이 바꿀
+   * 원본을 찾는다(components/quotes/quote-save-pdf-convert.ts).
+   *
+   * 🔴 **첨부 칸은 여전히 건드리지 않는다** — 꽂는 바이트가 바로 그 칸의 파일이다.
+   * ==========================================================================
+   */
+  test("🔴 ⑥ 엑셀 전용 견적서 — 붙인 수기 엑셀이 폴더에 들어가고 첨부 칸은 그대로다", async () => {
+    const fields = excelOnlyFields("SAVE-EXCEL");
+    const quote = await createTestQuote(fields);
     const content = new Uint8Array(Buffer.from("사람이 붙인 엑셀", "utf8"));
     await attachStoredFile(quote.id, "QUOTE_EXCEL", content, "xlsx");
     const before = await quoteAttachmentRows(quote.id);
     const archiveRoot = await makeTempRoot("dss-qi-save-");
+    const naming = namingOf(fields);
+    const folder = `${YEAR_FOLDER}/${quoteArchiveFolderName(naming)}`;
+    const fileName = quoteArchiveFileName(naming, { extension: "xlsx" });
 
     const result = await onSave(quote.id, archiveRoot);
 
-    assert.deepEqual(result, { status: "skipped", reason: "EXCEL_ONLY" });
-    assert.deepEqual(await readdir(archiveRoot), [], "🔴 공유폴더에 아무것도 쓰지 않았다");
+    assert.deepEqual(result, {
+      status: "done",
+      archive: { status: "saved", relativePath: `${folder}/${fileName}`, multipleFolderMatches: false },
+      attachment: { status: "skipped" },
+    });
+    // 🔴 꽂힌 것은 **붙인 파일 그대로**다 — 앱이 무엇을 만들어 넣지 않는다.
+    assert.ok((await readFile(absoluteIn(archiveRoot, `${folder}/${fileName}`))).equals(Buffer.from(content)));
+    // 🔴 이름은 **저장 뒤 PDF 변환 통로가 찾는 그 이름**이다(같은 함수 · 같은 확장자) —
+    //    어긋나면 변환이 `no-source` 로 끝나 PDF 가 영영 안 생긴다.
+    assert.deepEqual(await filesIn(archiveRoot, folder), [fileName]);
+    assert.ok(fileName.endsWith(".xlsx"), fileName);
+
     assert.deepEqual(
       (await quoteAttachmentRows(quote.id)).map((row) => [row.id, row.isDeleted]).sort(),
       before.map((row) => [row.id, row.isDeleted]).sort(),
       "🔴 사람이 붙인 엑셀이 밀려났다"
     );
+    assert.equal(await exportAuditCount(quote.id), 0, "🔴 저장이 받기 감사를 남겼다");
+  });
+
+  test("🔴 ⑥-1 같은 내용이면 두 번째 저장은 **쓰지 않는다** — 사용자 요구 그대로", async () => {
+    const fields = excelOnlyFields("SAVE-EXCEL-SAME");
+    const quote = await createTestQuote(fields);
+    const content = new Uint8Array(Buffer.from("두 번 저장해도 같은 수기 엑셀", "utf8"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", content, "xlsx");
+    const archiveRoot = await makeTempRoot("dss-qi-save-");
+    const naming = namingOf(fields);
+    const folder = `${YEAR_FOLDER}/${quoteArchiveFolderName(naming)}`;
+    const fileName = quoteArchiveFileName(naming, { extension: "xlsx" });
+    const target = absoluteIn(archiveRoot, `${folder}/${fileName}`);
+
+    const first = await onSave(quote.id, archiveRoot);
+    assert.equal(first.status, "done", JSON.stringify(first));
+    if (first.status !== "done") throw new Error("unreachable");
+    assert.equal(first.archive.status, "saved");
+    // 🔵 무엇을 재는지 — 첫 저장이 **실제로 파일을 만들었다.**
+    const stamp = (await stat(target)).mtimeMs;
+
+    // 수정 시각의 눈금이 거칠 수 있어 한 틈을 둔다 — 「안 썼다」를 시각으로도 재기 위해서다.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const again = await onSave(quote.id, archiveRoot);
+
+    assert.deepEqual(again, {
+      status: "done",
+      archive: { status: "unchanged", relativePath: `${folder}/${fileName}`, multipleFolderMatches: false },
+      attachment: { status: "skipped" },
+    });
+    // 🔴 ` (2)` 가 생기지 않았고, 그 한 장도 **건드리지 않았다.**
+    assert.deepEqual(await filesIn(archiveRoot, folder), [fileName]);
+    assert.equal((await stat(target)).mtimeMs, stamp, "🔴 같은 내용인데 다시 썼다");
+  });
+
+  test("🔴 ⑥-2 붙인 엑셀을 바꾸면 그 한 장을 덮어쓴다 — ` (2)` 가 쌓이지 않는다", async () => {
+    const fields = excelOnlyFields("SAVE-EXCEL-EDIT");
+    const quote = await createTestQuote(fields);
+    const archiveRoot = await makeTempRoot("dss-qi-save-");
+    const naming = namingOf(fields);
+    const folder = `${YEAR_FOLDER}/${quoteArchiveFolderName(naming)}`;
+    const fileName = quoteArchiveFileName(naming, { extension: "xlsx" });
+
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("첫 판")), "xlsx");
+    assert.equal((await onSave(quote.id, archiveRoot)).status, "done");
+
+    // 칸을 새 파일로 바꾼다(올리기 통로와 같은 차례) — 저장은 **마지막 판**을 꽂아야 한다.
+    const second = new Uint8Array(Buffer.from("고쳐서 다시 붙인 판"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", second, "xlsx");
+
+    const result = await onSave(quote.id, archiveRoot);
+
+    assert.equal(result.status, "done", JSON.stringify(result));
+    if (result.status !== "done") throw new Error("unreachable");
+    assert.equal(result.archive.status, "saved");
+    assert.deepEqual(await filesIn(archiveRoot, folder), [fileName], "🔴 번호 붙은 사본이 쌓였다");
+    assert.ok(
+      (await readFile(absoluteIn(archiveRoot, `${folder}/${fileName}`))).equals(Buffer.from(second)),
+      "마지막 판이 남지 않았다"
+    );
+  });
+
+  test("🔴 ⑥-3 아직 안 올린 장은 skipped — 오류가 아니고 아무것도 쓰지 않는다", async () => {
+    const quote = await createTestQuote(excelOnlyFields("SAVE-EXCEL-NONE"));
+    const archiveRoot = await makeTempRoot("dss-qi-save-");
+
+    const result = await onSave(quote.id, archiveRoot);
+
+    assert.deepEqual(result, { status: "skipped", reason: "EXCEL_NOT_ATTACHED" });
+    assert.deepEqual(await readdir(archiveRoot), [], "🔴 공유폴더에 무엇인가를 썼다");
     assert.equal(await exportAuditCount(quote.id), 0);
+  });
+
+  test("🔴 ⑥-4 검사에 막힌 엑셀은 서류함에 꽂지 않는다 — EXCEL_SCAN_BLOCKED", async () => {
+    const quote = await createTestQuote(excelOnlyFields("SAVE-EXCEL-BLOCKED"));
+    const file = await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("막힌 파일")), "xlsx");
+    // 이 스위트가 만든 행만 손으로 바꾼다(받기 쪽 SCAN_BLOCKED 시험과 같은 방법).
+    await db.update(attachments).set({ malwareScanStatus: "INFECTED" }).where(eq(attachments.id, file.id));
+    const archiveRoot = await makeTempRoot("dss-qi-save-");
+
+    const { value: result, logged } = await captureConsoleError(() => onSave(quote.id, archiveRoot));
+
+    assert.deepEqual(result, { status: "failed", reason: "EXCEL_SCAN_BLOCKED" });
+    assert.deepEqual(await readdir(archiveRoot), [], "🔴 막힌 파일이 서류함에 들어갔다");
+    assert.equal(logged.includes(archiveRoot), false, "로그에 경로가 들어갔다");
+    assert.equal(await exportAuditCount(quote.id), 0);
+  });
+
+  test("🔴 ⑥-5 실물이 없으면 EXCEL_READ_FAILED — 폴더는 비어 있고 던지지 않는다", async () => {
+    const quote = await createTestQuote(excelOnlyFields("SAVE-EXCEL-NOFILE"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("놓지 않은 파일")), "xlsx", {
+      placeFile: false,
+    });
+    const archiveRoot = await makeTempRoot("dss-qi-save-");
+
+    const { value: result } = await captureConsoleError(() => onSave(quote.id, archiveRoot));
+
+    assert.deepEqual(result, { status: "failed", reason: "EXCEL_READ_FAILED" });
+    assert.deepEqual(await readdir(archiveRoot), []);
+  });
+
+  test("🔴 ⑥-6 공유폴더가 꺼져 있으면 disabled — 붙인 파일을 **읽지도 않는다**", async () => {
+    const quote = await createTestQuote(excelOnlyFields("SAVE-EXCEL-OFF"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("읽히면 안 되는 파일")), "xlsx");
+    const watched = readCountingStorage(storage);
+
+    const result = await onSave(quote.id, null, watched.adapter);
+
+    assert.deepEqual(result, {
+      status: "done",
+      archive: { status: "disabled" },
+      attachment: { status: "skipped" },
+    });
+    assert.equal(watched.reads(), 0, "🔴 꺼져 있는데 최대 20MB 를 읽었다");
+    assert.equal(await exportAuditCount(quote.id), 0);
+  });
+
+  test("🔵 읽기를 세는 저장소가 실제로 센다 — ⑥-6 이 공짜로 통과하지 않는지", async () => {
+    const quote = await createTestQuote(excelOnlyFields("SAVE-EXCEL-COUNT"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("한 번은 읽힌다")), "xlsx");
+    const archiveRoot = await makeTempRoot("dss-qi-save-");
+    const watched = readCountingStorage(storage);
+
+    const result = await onSave(quote.id, archiveRoot, watched.adapter);
+
+    assert.equal(result.status, "done", JSON.stringify(result));
+    assert.equal(watched.reads(), 1, "같은 저장소로 켜고 쟀을 때는 한 번 읽는다");
   });
 
   test(
