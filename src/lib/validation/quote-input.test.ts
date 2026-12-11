@@ -368,8 +368,14 @@ test("공급처 글자와 같은 폭을 넘으면 거절한다 — customers.nam
 
 /**
  * ============================================================================
- * 엑셀 전용 견적서 (2026-09-15 Q2) — 줄은 비어야 하고, 공급가액은 필수다
+ * 엑셀 전용 견적서 (2026-09-15 Q2) — 줄은 비어야 하고, 🔴 공급가액은 **비워도 된다**
  * ============================================================================
+ * 🔴 **2026-12-11 에 뒤집힌 규칙이 하나 있다.** 2026-09-15 에는 공급가액이 **필수**였는데,
+ * 쓰는 분이 「공란이면 저장이 안 된다」고 알려 와 걷었다(quote-input.ts 의 「엑셀 전용
+ * 견적서의 규칙」 2번). 그래서 이 묶음은 **양쪽을 다 못 박는다**:
+ *  · 비어도 통과하고, 그때 값은 **null 로 남는다**(「0」으로 접지 않는다 — 무상 견적과 다르다).
+ *  · 줄 금지(규칙 ①)와 「엑셀 전용이 아니면 비어야 한다」(규칙 ③)는 **그대로 문다.**
+ *  · 형식이 틀린 금액(-1 · 삼백만 …)은 **여전히 거절**된다 — 비는 것과 틀린 것은 다르다.
  */
 test("엑셀 전용: 안 보내면 꺼짐이고 수기 금액은 null — 옛 요청이 그대로 동작한다", () => {
   const data = ok(MINIMAL);
@@ -394,14 +400,21 @@ test("엑셀 전용: 필수 넷 + 공급가액이면 통과한다 — 금액은 
   assert.match(missing.subject, /품명/);
 });
 
-test("엑셀 전용: 공급가액이 비면 거절한다 — 품목이 없으니 금액이 나올 곳이 이 칸뿐이다", () => {
-  for (const value of [undefined, null, "", "   "]) {
-    assert.match(
-      errors({ ...MINIMAL, isExcelOnly: true, manualSupplyAmount: value }).manualSupplyAmount,
-      /공급가액/,
-      JSON.stringify(value)
-    );
+test("🔴 엑셀 전용: 공급가액이 비어도 저장된다 (2026-12-11) — 값은 null 로 남고 「0」으로 접지 않는다", () => {
+  for (const value of [undefined, null, "", "   ", ",", " , "]) {
+    const data = ok({ ...MINIMAL, isExcelOnly: true, manualSupplyAmount: value });
+    assert.equal(data.isExcelOnly, true, JSON.stringify(value));
+    // 🔴 여기서 "0" 이 나오면 무상 견적과 구분이 사라진다 — 둘은 뜻이 다르다.
+    assert.equal(data.manualSupplyAmount, null, JSON.stringify(value));
   }
+  // 「비었다」와 「0」이 **서로 다른 값으로** 저장된다는 것을 한 줄에서 맞대 본다.
+  assert.equal(ok({ ...MINIMAL, isExcelOnly: true, manualSupplyAmount: "0" }).manualSupplyAmount, "0");
+  assert.equal(ok({ ...MINIMAL, isExcelOnly: true, manualSupplyAmount: "" }).manualSupplyAmount, null);
+  // 🔴 규칙 ①은 그대로 문다 — 금액을 비워도 줄이 있으면 거절이다(둘이 섞이지 않았다).
+  assert.match(
+    errors({ ...MINIMAL, isExcelOnly: true, items: [{ partNameText: "냉각 팬", quantity: 1, unitPrice: "1000" }] }).items,
+    /엑셀 전용/
+  );
 });
 
 test("엑셀 전용: 공급가액의 형식 · 폭 · 음수는 다른 금액 칸과 같이 거절하고, 형식 오류 문장을 덮지 않는다", () => {
@@ -453,7 +466,15 @@ test("엑셀 전용 규칙 함수 — 검증과 mutation 이 함께 보는 한 �
     quoteExcelOnlyFieldErrors({ isExcelOnly: false, manualSupplyAmount: null, items: [{}], workScopeLines: [{}], repairTasks: [{}] }),
     {}
   );
-  assert.deepEqual(Object.keys(quoteExcelOnlyFieldErrors({ isExcelOnly: true, manualSupplyAmount: null, ...empty })), [
+  // 🔴 2026-12-11 — 엑셀 전용에서 금액이 비어도 오류가 **하나도** 없다(예전에는 여기에
+  // manualSupplyAmount 가 있었다). 규칙 ①·③ 은 아래에서 여전히 무는지 함께 잰다.
+  assert.deepEqual(quoteExcelOnlyFieldErrors({ isExcelOnly: true, manualSupplyAmount: null, ...empty }), {});
+  assert.deepEqual(Object.keys(quoteExcelOnlyFieldErrors({ isExcelOnly: true, manualSupplyAmount: null, items: [{}], workScopeLines: [{}], repairTasks: [{}] })), [
+    "items",
+    "workScopeLines",
+    "repairTasks",
+  ]);
+  assert.deepEqual(Object.keys(quoteExcelOnlyFieldErrors({ isExcelOnly: false, manualSupplyAmount: "1000", ...empty })), [
     "manualSupplyAmount",
   ]);
 });

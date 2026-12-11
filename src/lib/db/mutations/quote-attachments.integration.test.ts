@@ -68,7 +68,8 @@ import type { StorageAdapter } from "@/lib/storage/storage-adapter";
  *     것만** 돌아온다(칸 교체로 간 옛 파일 · 사람이 따로 지운 파일은 남는다).
  *  6. **영구 삭제 · 15일 정리** — PURGE 스냅숏에 붙었던 첨부 id, 첨부 행 · 실물은 남고
  *     연결만 풀린다.
- *  7. **엑셀 전용 저장** — 줄이 있으면 거절 · 금액 필수 · 일반 견적서에 수기 금액 거절.
+ *  7. **엑셀 전용 저장** — 줄이 있으면 거절 · 🔴 **금액은 비워도 저장된다**(2026-12-11 — DB
+ *     CHECK 둘이 NULL 을 받는지 값으로 본다) · 일반 견적서에 수기 금액 거절.
  *  8. **금액 한 곳** — 목록 · 수리 건 탭 · 내자 정리 연결 금액 · PURGE 스냅숏이 수기 공급가액.
  *  9. **조회** — 수정 화면의 칸별 파일 · 목록의 hasSignedPdf/hasExcel · 받기의 파일 고르기.
  *
@@ -843,13 +844,41 @@ describe("엑셀 전용 견적서 저장", () => {
     assert.equal((await readQuote(existing.id)).version, existing.version, "거절된 수정은 version 도 그대로다");
   });
 
-  test("금액이 비면 거절 · 일반 견적서에 수기 금액은 거절 — DB CHECK 에 닿기 전에 막는다", async () => {
+  /**
+   * 🔴 **2026-12-11 에 앞 절반이 뒤집혔다.** 예전에는 「금액이 비면 거절」이었는데, 쓰는 분이
+   * 「공급가액 칸이 공란이면 저장이 안 된다」고 알려 와 필수를 걷었다
+   * (validation/quote-input.ts 의 「엑셀 전용 견적서의 규칙」 2번). 여기서 **DB 까지 가 보는**
+   * 까닭은 CHECK 둘이 NULL 을 정말로 받는지를 **값으로** 확인하기 위해서다 —
+   * quotes_manual_supply_amount_excel_only(엑셀 전용이 아니면 NULL) ·
+   * quotes_manual_supply_amount_not_negative(NULL 이거나 0 이상) 둘 다 NULL 을 막지 않는다.
+   * 뒤쪽 절반(일반 견적서에 수기 금액 → 거절, 규칙 ③)은 **한 글자도 바뀌지 않았다.**
+   */
+  test("🔴 금액이 비어도 저장된다(2026-12-11, DB CHECK 가 NULL 을 받는다) · 일반 견적서에 수기 금액은 여전히 거절", async () => {
     const missingAmount = await createQuote({
       fields: excelOnlyFields("SAVE-NO-AMOUNT", { manualSupplyAmount: null }),
       actorUserId,
     });
-    assert.equal(missingAmount.ok === false && missingAmount.code, "VALIDATION_ERROR");
-    assert.ok(missingAmount.ok === false && missingAmount.fieldErrors?.manualSupplyAmount);
+    assert.equal(missingAmount.ok, true, JSON.stringify(missingAmount));
+    if (!missingAmount.ok) return;
+    touchedQuoteIds.push(missingAmount.id);
+    const savedRow = await readQuote(missingAmount.id);
+    assert.equal(savedRow.isExcelOnly, true);
+    // 🔴 NULL 로 들어가 있어야 한다 — "0.00" 이면 무상 견적과 구분이 사라진 것이다.
+    assert.equal(savedRow.manualSupplyAmount, null);
+    // 목록의 금액도 null(화면이 「—」로 그린다) — 0 으로 접지 않는다.
+    const listed = (await listQuotes()).find((row) => row.id === missingAmount.id);
+    assert.ok(listed, "목록에 없다");
+    assert.equal(listed.supplyAmount, null);
+
+    // 빈 칸으로 저장한 장에 나중에 금액을 적어 넣을 수 있다 — 그때는 그 값이 그대로 들어간다.
+    const filled = await updateQuote({
+      id: missingAmount.id,
+      expectedVersion: savedRow.version,
+      fields: excelOnlyFields("SAVE-NO-AMOUNT", { manualSupplyAmount: "1500000.00" }),
+      actorUserId,
+    });
+    assert.equal(filled.ok, true, JSON.stringify(filled));
+    assert.equal((await readQuote(missingAmount.id)).manualSupplyAmount, "1500000.00");
 
     const regularWithAmount = await createQuote({
       fields: quoteFields("SAVE-REGULAR-AMOUNT", { manualSupplyAmount: "1000" }),
@@ -919,8 +948,9 @@ describe("금액 한 곳 — 목록 · 수리 건 탭 · 내자 정리 연결 �
     // 수리 건의 견적서 탭도 같은 몸통이다 — 수리 건이 없는 장이라 여기서는 빈 목록만 본다.
     assert.deepEqual(await listQuotesForRepairCase("not-a-uuid"), []);
 
-    // 🔴 엑셀 전용인데 금액이 비어 있는 옛 행(검증을 거치지 않았다 — 이 스위트의 행만 손으로
-    // 바꾼다)은 null — 0 으로 접지 않는다(화면이 「—」로 그린다).
+    // 🔴 엑셀 전용인데 금액이 비어 있는 장은 null — 0 으로 접지 않는다(화면이 「—」로 그린다).
+    // 2026-12-11 부터는 그런 장을 그대로 저장할 수 있다(7절) — 여기서는 이미 만들어 둔 이
+    // 스위트의 행을 손으로 비워 같은 상태를 만든다.
     await db.update(quotes).set({ manualSupplyAmount: null }).where(eq(quotes.id, excelOnly.id));
     assert.equal((await find(excelOnly.id)).supplyAmount, null);
   });
@@ -948,7 +978,8 @@ describe("금액 한 곳 — 목록 · 수리 건 탭 · 내자 정리 연결 �
     assert.equal(item.amountExcludingVat, "777000.00", "원본 칸은 손 값 그대로 — 덮지 않는다");
     assert.equal(item.displayQuoteNumber, `${QUOTE_NUMBER_PREFIX}DOMESTIC`);
 
-    // 금액을 알 수 없는 엑셀 전용 장(손으로 비운 옛 행)은 싣지 않는다 — 손으로 적은 금액이 보인다.
+    // 금액을 알 수 없는 엑셀 전용 장(2026-12-11 부터 그대로 저장된다)은 싣지 않는다 —
+    // 내자 줄에 사람이 손으로 적어 둔 금액이 그대로 보인다.
     await db.update(quotes).set({ manualSupplyAmount: null }).where(eq(quotes.id, quote.id));
     item = await find();
     assert.equal(item.displayAmountExcludingVat, "777000.00");

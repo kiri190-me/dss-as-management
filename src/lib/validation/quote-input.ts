@@ -303,7 +303,12 @@ export type QuoteFields = {
   isExcelOnly: boolean;
   /**
    * 엑셀 전용 견적서의 공급가액(부가세 별도) — numeric 이라 문자열이다. **엑셀 전용일
-   * 때만** 값이 있고 그때는 필수다. 엑셀 전용이 아니면 늘 null 이다(DB CHECK 와 같은 규칙).
+   * 때만** 값이 있고, 🔴 **비어 있어도 된다**(2026-12-11 — 아래 quoteExcelOnlyFieldErrors
+   * 머리말 2번). 엑셀 전용이 **아니면** 늘 null 이다(DB CHECK 와 같은 규칙).
+   *
+   * 🔴 `null` 은 **「금액을 아직 모른다」**이고 `"0"`(무상 견적)과 **다르다** — 목록 · 내자
+   * 정리는 null 을 빈칸으로 그리고 합계에서 뺀다(domain/quote-list.ts 의
+   * quoteSupplyAmountOf 는 "0.00" 으로 접지 않는다).
    */
   manualSupplyAmount: string | null;
   repairTasks: QuoteRepairTaskInput[];
@@ -512,7 +517,7 @@ export function validateQuoteFields(raw: Record<string, unknown>): ValidateQuote
   });
   for (const [key, message] of Object.entries(excelOnlyErrors)) {
     // 형식 오류가 이미 붙은 칸은 덮지 않는다 — 「형식이 틀렸다」가 더 정확한 말이다
-    // (형식이 틀린 금액은 null 로 오므로 여기서 「비었다」로 다시 읽힌다).
+    // (형식이 틀린 금액은 null 로 오므로 아래 규칙에는 「비어 있는 것」으로 보인다).
     if (!(key in fieldErrors)) fieldErrors[key] = message;
   }
 
@@ -557,7 +562,7 @@ export function validateQuoteFields(raw: Record<string, unknown>): ValidateQuote
 
 /**
  * ============================================================================
- * 엑셀 전용 견적서의 규칙 — 한 곳 (2026-09-15 Q2)
+ * 엑셀 전용 견적서의 규칙 — 한 곳 (2026-09-15 Q2 · 🔴 2번은 2026-12-11 에 바뀌었다)
  * ============================================================================
  * 엑셀 전용 견적서는 손으로 만든 엑셀이 곧 보낸 문서다(schema/quotes.ts 의
  * is_excel_only). 그래서:
@@ -565,8 +570,21 @@ export function validateQuoteFields(raw: Record<string, unknown>): ValidateQuote
  *  1. **부품 · 작업 내역 · 고른 수리 작업이 하나도 없어야 한다.** 있으면 오류다 —
  *     조용히 지우지 않는다. 사람이 적어 둔 줄이 저장 한 번에 사라지면, 그 장을 일반
  *     견적서로 되돌렸을 때 무엇을 적었는지 되찾을 길이 없다.
- *  2. **공급가액이 필수다.** 품목이 없으니 금액이 나올 곳이 이 칸뿐이다. 0 은 허용한다
- *     (무상 견적 — DB CHECK quotes_manual_supply_amount_not_negative 와 같은 규칙).
+ *  2. 🔴 **공급가액은 비워 둘 수 있다 (2026-12-11 — 바뀐 규칙).** 2026-09-15 에는 **필수**였다:
+ *     품목이 없으니 금액이 나올 곳이 이 칸뿐이라는 까닭이었고 그 까닭 자체는 지금도 맞다.
+ *     그런데 **쓰는 분이 「공급가액 칸이 공란이면 저장이 안 된다」**고 알려 와 필수를 걷었다 —
+ *     그 장의 금액은 붙인 엑셀에 적혀 있고, **앱이 그 값을 늘 읽어낼 수 있는 것이 아니다.**
+ *     수식만 들어 있고 계산값이 저장돼 있지 않은 파일이 실제로 있어
+ *     (xlsx/handwritten-quote-reader.ts 의 「공급가 칸에 저장된 계산값이 없어 공급가액을 비워
+ *     두었습니다」 경고), 사람이 손으로 옮겨 적기 전에는 빈 칸인 채로 저장할 수밖에 없다.
+ *     🔴 **그래도 저장은 되어야 한다** — 금액 한 칸 때문에 나머지를 못 적어 두는 쪽이 나쁘다.
+ *
+ *     🔴 **비운 것과 0 은 다르다.** 비우면 그 장의 금액은 **「아직 모른다」(null)** 가 되어
+ *     목록 · 수리 건의 견적서 탭 · 내자 정리의 연결 금액에서 빈칸(「—」)으로 보이고 **합계에서
+ *     빠진다**(domain/quote-list.ts 의 quoteSupplyAmountOf — "0.00" 으로 접지 않는다).
+ *     `0` 은 **무상 견적**이라는 실제 값이라 지금까지처럼 그대로 받는다(DB CHECK
+ *     quotes_manual_supply_amount_not_negative 와 같은 규칙). 🔴 **빈 값을 `"0"` 으로 바꿔
+ *     저장하지 마라** — 그 순간 둘을 가를 길이 영영 사라진다.
  *  3. 엑셀 전용이 **아니면** 공급가액은 비어 있어야 한다 — DB CHECK
  *     quotes_manual_supply_amount_excel_only 와 같은 규칙을 검증에서 먼저 본다. 거기서
  *     처음 걸리면 사람에게는 「일시적으로 저장할 수 없습니다」로만 보인다.
@@ -603,9 +621,16 @@ export function quoteExcelOnlyFieldErrors(fields: {
       errors.repairTasks =
         "엑셀 전용 견적서에는 수리 작업을 고를 수 없습니다. 고른 수리 작업을 모두 뺀 뒤 저장해 주세요.";
     }
-    if (fields.manualSupplyAmount === null) {
-      errors.manualSupplyAmount = "엑셀 전용 견적서는 공급가액(부가세 별도)을 입력해 주세요.";
-    }
+    /**
+     * 🔴 **공급가액이 비어도 막지 않는다**(2026-12-11 — 머리말 2번). 여기에 「입력해 주세요」를
+     * 다시 세우면 쓰는 분이 겪은 그 일이 그대로 돌아온다. 빈 값은 **「금액을 아직 모른다」**는
+     * 뜻이고, 읽는 쪽은 그 뜻을 이미 그대로 받는다(domain/quote-list.ts 의 quoteSupplyAmountOf
+     * 가 null 을 내고, 화면과 내자 정리가 빈칸으로 그린다).
+     *
+     * 🔴 **형식이 틀린 금액은 여전히 거절된다** — 그 일은 normalizeAmount 가 한다(부르는 쪽에서
+     * 먼저 돈다). 「-1」·「삼백만」은 null 이 되어 여기까지 오지만, 그 칸에는 이미 형식 오류가
+     * 붙어 있어 저장이 서지 않는다.
+     */
   } else if (fields.manualSupplyAmount !== null) {
     errors.manualSupplyAmount =
       "공급가액은 엑셀 전용 견적서에만 손으로 적습니다. 엑셀 전용을 켜거나 공급가액을 비워 주세요.";

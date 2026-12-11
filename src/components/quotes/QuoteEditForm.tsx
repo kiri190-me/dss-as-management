@@ -3568,11 +3568,13 @@ export default function QuoteEditForm({
           <ExcelOnlySwitch checked={isExcelOnly} disabled={disabled} onToggle={(next) => toggleExcelOnly(next)} />
           {isExcelOnly && (
             <div className="max-w-md">
+              {/* 🔴 **별표(required)를 떼었다**(2026-12-11 사용자 요청 — validation/quote-input.ts 의
+                  「엑셀 전용 견적서의 규칙」 2번). 비워 두고도 저장된다. 붙여 두면 화면이 거짓말을
+                  하고, 쓰는 분은 저장이 막히는 줄 알고 아무 숫자나 적게 된다. */}
               <Field
                 label="공급가액(부가세 별도)"
                 error={fieldErrors.manualSupplyAmount}
-                required
-                hint="엑셀에 적은 공급가액 그대로"
+                hint="엑셀에 적은 공급가액 그대로 — 모르면 비워 두어도 저장됩니다"
               >
                 {/* 세 자리마다 콤마를 붙여 보여 준다 — 들고 있는 값은 콤마 없는 그대로다. */}
                 <AmountInput value={manualSupplyAmount} onValueChange={setManualSupplyAmount} placeholder="0" className={editInputClass} disabled={disabled} />
