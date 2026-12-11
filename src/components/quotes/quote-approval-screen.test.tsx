@@ -863,11 +863,19 @@ describe("🔴 저장 결과 팝업 둘", () => {
     assert.ok(flattened.includes("QUOTE_SAVE_NOTICE_TITLES[saveNotice]"));
   });
 
-  test("🔴 「안 바뀜」은 **머문다** — 넘어가지도, PDF 를 만들지도 않는다", () => {
+  /**
+   * 🔵 2026-12-11 에 이 시험의 이름이 「넘어가지도, **PDF 를 만들지도** 않는다」였다.
+   * 사용자 요청으로 **엑셀 전용 장만** 그 뒷말이 뒤집혔다 — 「저장을 누를 때마다 저장 →
+   * 엑셀 → PDF 동작을 하도록 해줘」. 🔴 **머문다는 것은 그대로**이고(그것이 여기서 지키는
+   * 것이다), 변환을 다시 부르는 쪽의 울타리는 quote-save-pdf-screens.test.ts 의 전용
+   * 묶음이 양쪽에서 잰다. 🔴 이름을 안 고치면 다음 사람이 「PDF 를 만들지 않는다」를 믿는다.
+   */
+  test("🔴 「안 바뀜」은 **머문다** — 넘어가지 않는다(엑셀 전용의 변환만 돈다)", () => {
     const branch = editFormSource.slice(unchangedAt, rejectedAt);
-    assert.ok(!branch.includes("convertSavedQuoteToPdf"), "안 바뀐 저장이 PDF 를 만든다");
     assert.ok(!branch.includes("showSavePopup("), "안 바뀐 저장이 저장 팝업을 띄운다");
     assert.ok(!branch.includes("leaving = true"), "안 바뀐 저장이 화면을 떠난다");
+    // 🔴 변환은 **머무는 길**로만 부른다 — 넘기는 팝업으로 끝맺으면 이 알림이 안 보인다.
+    assert.ok(branch.includes("convertSavedQuoteToPdf(savedQuote.id, { stayHere: true })"), branch);
   });
 
   test("🔴 저장 **결과**는 서버가 돌려준 낱말로만 가른다 — 폼이 결재를 다시 읽지 않는다", () => {

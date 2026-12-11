@@ -19,6 +19,8 @@ import { describe, test } from "node:test";
  *  · 🔴 건너뛰는 판정도 폼이 다시 적지 않는다 — 흐름에 `{ kind, isExcelOnly }` 를 넘긴다
  *  · 🔴 **도는 중은 팝업이다**(2026-10-12) — 변환이 시작될 때만 뜨고, 끝나면 「완료되었습니다」로
  *    바뀌며, 실패하면 팝업을 닫고 이 화면에 남는다
+ *  · 🔴 **「안 바뀜」도 엑셀 전용이면 변환을 다시 시도한다**(2026-12-11) — 그 밖에는 하지 않고,
+ *    다시 시도하는 길은 **떠나지 않는다**(아래 전용 묶음 둘: 갈래 하나 · 머무는 길의 끝맺음)
  * ============================================================================
  */
 
@@ -70,12 +72,17 @@ describe("🔴 저장이 끝난 뒤에 부른다 — 저장을 막지 않는다"
   test("🔴 변환은 저장 응답을 받은 **뒤**다 — 저장 호출을 감싸지 않는다", () => {
     const save = indexOrFail(submit, "const result = savedQuote ? await updateQuoteAction(");
     const ok = indexOrFail(submit, "if (!result.ok) {");
-    for (const call of ["convertSavedQuoteToPdf(savedQuote.id)", "convertSavedQuoteToPdf(result.id)"]) {
+    for (const call of [
+      "convertSavedQuoteToPdf(savedQuote.id)",
+      "convertSavedQuoteToPdf(result.id)",
+      // 🔵 2026-12-11 — 「안 바뀜」의 다시 시도(아래 전용 묶음). 이것도 저장 응답을 받은 뒤다.
+      "convertSavedQuoteToPdf(savedQuote.id, { stayHere: true })",
+    ]) {
       assert.ok(indexOrFail(submit, call) > save, `${call} 이 저장보다 앞이다`);
       assert.ok(indexOrFail(submit, call) > ok, `${call} 이 저장 결과 판정보다 앞이다`);
     }
-    // 변환을 부르는 자리는 둘뿐이다(만들기 · 고치기).
-    assert.equal(submit.split("await convertSavedQuoteToPdf(").length - 1, 2);
+    // 변환을 부르는 자리는 셋이다(만들기 · 고치기 · 🔵 2026-12-11 「안 바뀜」의 다시 시도).
+    assert.equal(submit.split("await convertSavedQuoteToPdf(").length - 1, 3);
   });
 
   test("🔴 고치기 — 그 가지 안, 팝업 앞. 읽을 것이 남으면 넘어가지 않는다", () => {
@@ -144,14 +151,66 @@ describe("🔴 자동 반려 알림을 닫은 뒤에도 변환은 돈다", () =>
     assert.ok(unchanged < convert, "「안 바뀜」이 변환 뒤에 있다");
     assert.ok(rejected < convert, "「자동 반려」가 변환 뒤에 있다");
   });
+});
 
-  test("🔴 「안 바뀜」은 변환도 하지 않는다 — 한 글자도 저장되지 않았다", () => {
-    const branch = sliceBetween(
-      submit,
-      'result.outcome === "UNCHANGED"',
-      'result.outcome === "APPROVAL_AUTO_REJECTED"'
+/**
+ * ============================================================================
+ * 🔴 **뒤집은 규칙** — 「안 바뀜」도 **엑셀 전용이면** 변환을 다시 시도한다 (2026-12-11)
+ * ============================================================================
+ * 2026-10-31 부터 이 자리의 시험 이름은 「안 바뀜은 변환도 하지 않는다 — 한 글자도
+ * 저장되지 않았다」였다. 🔴 **그 이름이 가리키던 설계가 바뀌었다**(사용자 요청):
+ * 「무언가 오류로 인해서 한번에 변환되지 않는 경우도 있을 수 있으니까 저장을 누를 때마다
+ * 저장 → 엑셀 → PDF 동작을 하도록 해줘.」
+ *
+ * 왜 그 길이 막혀 있었나 — 「바뀌었는가」를 재는 비교는 **붙인 엑셀을 한 글자도 보지
+ * 않는다**(domain/quote-change-detection.ts). 그래서 엑셀만 새로 붙이고 [저장]을 누르면
+ * 견적서 칸이 그대로라 이 갈래로 오고, 거기서 끝나 PDF 가 **영영** 만들어지지 않았다.
+ * 서버 쪽은 이미 반대였다 — 저장 액션이 「안 바뀜」에서도 서류함에 그 장의 문서를 다시
+ * 꽂는다(server/actions/quotes.ts). 그 태도를 화면 쪽 변환에도 맞춘 것이다.
+ *
+ * 🔴 **양쪽을 같은 세기로 잰다.** 엑셀 전용이면 **부른다**는 것만 재면, 울타리를 걷어
+ * 일반 견적서까지 도는 날에도 시험이 초록으로 남는다 — 울타리가 그 한 줄에 있는지도 잰다.
+ * 🔴 그리고 **떠나지 않는다**는 것은 그대로다(저장 팝업 없음 · 넘어가는 깃발 없음).
+ * ============================================================================
+ */
+describe("🔴 「안 바뀜」 — 엑셀 전용만 변환을 다시 시도한다", () => {
+  const branch = sliceBetween(submit, 'result.outcome === "UNCHANGED"', 'result.outcome === "APPROVAL_AUTO_REJECTED"');
+
+  test("🔵 무엇을 재는지 — 그 갈래를 원본에서 찾았다", () => {
+    assert.ok(branch.length > 0);
+    assert.ok(branch.includes('setSaveNotice("UNCHANGED");'), branch);
+  });
+
+  test("🔴 엑셀 전용이면 **머무는 길**로 변환을 부른다", () => {
+    assert.ok(
+      branch.includes("if (isExcelOnly) await convertSavedQuoteToPdf(savedQuote.id, { stayHere: true });"),
+      branch
     );
-    assert.equal(branch.includes("convertSavedQuoteToPdf"), false, branch);
+  });
+
+  test("🔴 울타리가 **그 한 줄에** 있다 — 빼면 일반 견적서까지 변환한다", () => {
+    // 이 갈래에서 변환을 부르는 자리는 하나뿐이고, 그 바로 앞이 엑셀 전용 울타리다.
+    assert.equal(branch.split("await convertSavedQuoteToPdf(").length - 1, 1, branch);
+    const at = indexOrFail(branch, "await convertSavedQuoteToPdf(");
+    assert.ok(branch.slice(0, at).endsWith("if (isExcelOnly) "), branch.slice(0, at).slice(-120));
+  });
+
+  test("🔴 **저장을 한 번 더 부르지 않는다** — 감사 이력과 수정 시각이 거짓이 된다", () => {
+    for (const action of ["updateQuoteAction(", "createQuoteAction("]) {
+      assert.equal(branch.includes(action), false, branch);
+    }
+  });
+
+  test("🔴 그래도 **떠나지 않는다** — 저장 팝업도, 넘어가는 깃발도 없다", () => {
+    assert.equal(branch.includes("showSavePopup("), false, branch);
+    assert.equal(branch.includes("leaving = true"), false, branch);
+  });
+
+  test("🔴 저장 결과를 알리는 말은 그대로다 — 「저장하지 않았습니다」가 참이다", () => {
+    const texts = read("src/components/quotes/quote-save-texts.ts");
+    assert.ok(texts.includes('UNCHANGED: "바뀐 내용이 없어 저장하지 않았습니다.",'), "저장 결과 문구가 바뀌었다");
+    // 🔴 변환을 다시 했다고 「저장했습니다」로 바꾸지 않는다 — 한 글자도 쓰지 않은 것이 사실이다.
+    assert.ok(branch.includes('setSaveNotice("UNCHANGED");'), branch);
   });
 });
 
@@ -160,8 +219,10 @@ describe("🔴 폼은 주소를 만들지 않는다 — 흐름 하나에 맡긴�
 
   test("흐름을 부르고, 건너뛰는 판정에 쓸 값만 넘긴다", () => {
     assert.ok(
+      // 🔵 2026-12-11 에 이름이 하나 늘었다 — QUOTE_SAVE_PDF_SAVED_TEXT. 「머무는 길」에서
+      //    첫 줄을 걷을 때 글자를 베껴 적지 않고 그 상수로 견주기 때문이다(아래 전용 시험).
       form.includes(
-        'import { QUOTE_SAVE_PDF_DONE_POPUP_TEXT, QUOTE_SAVE_PDF_RUNNING_POPUP_TEXT, runQuoteSavePdfConvert, } from "@/components/quotes/quote-save-pdf-convert";'
+        'import { QUOTE_SAVE_PDF_DONE_POPUP_TEXT, QUOTE_SAVE_PDF_RUNNING_POPUP_TEXT, QUOTE_SAVE_PDF_SAVED_TEXT, runQuoteSavePdfConvert, } from "@/components/quotes/quote-save-pdf-convert";'
       ),
       "흐름을 가져오지 않는다"
     );
@@ -261,8 +322,34 @@ describe("🔴 도는 중은 팝업이다", () => {
   test("🔴 「도는 중」 칸은 더 이상 쓰지 않는다 — 줄은 끝난 뒤에만 찬다", () => {
     assert.equal(raw.includes("QUOTE_SAVE_PDF_RUNNING_TEXT"), false, "흐릿한 칸의 글이 폼에 남아 있다");
     assert.equal(/setPdfNoticeLines\(\[\{ text:/.test(form), false, form.slice(0, 0));
-    // 결과 줄은 흐름이 낸 그대로 한 번만 담는다.
-    assert.ok(helper.includes("setPdfNoticeLines(outcome.lines);"), helper);
+    // 결과 줄은 흐름이 낸 그대로 한 번만 담는다 — 폼이 문장을 지어내지 않는다.
+    assert.ok(helper.includes("setPdfNoticeLines(lines);"), helper);
+  });
+
+  /**
+   * ──────────────────────────────────────────────────────────────────────
+   * 🔴 **머무는 길**(stayHere) — 「안 바뀜」의 다시 시도가 끝맺는 방식 (2026-12-11)
+   * ──────────────────────────────────────────────────────────────────────
+   * 그 길은 떠나지 않고 곧바로 「바뀐 내용이 없습니다」 알림을 띄운다. 그래서 둘이 다르다:
+   * 진행 팝업을 **끝맺지 않고 걷고**, 결과 줄의 **첫 줄을 걷는다**.
+   * ──────────────────────────────────────────────────────────────────────
+   */
+  test("🔴 머무는 길은 진행 팝업을 **끝맺지 않고 걷는다** — 끝맺으면 스스로 목록으로 넘긴다", () => {
+    assert.ok(helper.includes('if (stayHere) { cancelSavePopupProgress(); return canLeave ? "SAVED" : "STAY"; }'), helper);
+    // 🔴 「완료되었습니다」보다 **앞**에서 갈린다 — 뒤에 두면 이미 넘어가는 중이라 알림이 안 보인다.
+    assert.ok(indexOrFail(helper, "if (stayHere) {") < indexOrFail(helper, "finishSavePopupProgress("), helper);
+  });
+
+  test("🔴 머무는 길은 「견적서는 저장되었습니다.」를 **걷는다** — 그 길에서는 거짓이다", () => {
+    // 🔴 걷는 것은 **그 상수 하나**뿐이고, 지금까지의 길은 흐름이 낸 줄 그대로다.
+    assert.ok(
+      helper.includes(
+        "const lines = stayHere ? outcome.lines.filter((line) => line.text !== QUOTE_SAVE_PDF_SAVED_TEXT) : outcome.lines;"
+      ),
+      helper
+    );
+    // 🔵 글자를 베껴 적지 않는다 — 문장이 바뀌는 날 한쪽만 고쳐지지 않게.
+    assert.equal(raw.includes('"견적서는 저장되었습니다."'), false, "폼이 그 문장을 글자로 들고 있다");
   });
 });
 

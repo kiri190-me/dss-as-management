@@ -182,6 +182,7 @@ import QuoteSavePdfNotice from "@/components/quotes/QuoteSavePdfNotice";
 import {
   QUOTE_SAVE_PDF_DONE_POPUP_TEXT,
   QUOTE_SAVE_PDF_RUNNING_POPUP_TEXT,
+  QUOTE_SAVE_PDF_SAVED_TEXT,
   runQuoteSavePdfConvert,
 } from "@/components/quotes/quote-save-pdf-convert";
 import type { QuoteIssueNoticeLine } from "@/components/quotes/quote-issue-messages";
@@ -718,7 +719,11 @@ function todayInSeoul(): string {
  *  · `"STAY"`  — 사람이 읽을 것이 남았다. 이 화면에 머문다(노란 칸 + [목록으로]).
  *  · `"POPUP"` — **진행 중 팝업**이 「완료되었습니다」로 바뀌어 그 팝업이 목록으로 넘긴다.
  *                🔴 저장 팝업을 또 띄우면 그 글자를 덮으므로 띄우지 않는다.
- *  · `"SAVED"` — 변환이 시작된 적이 없다(엑셀 전용 등). 지금까지 그대로 저장 팝업이다.
+ *  · `"SAVED"` — 넘기는 일을 팝업에 맡기지 않았다. 변환이 시작된 적이 없거나(폴더에 바꿀
+ *                원본이 아직 없는 장), **머무는 길**이라 진행 팝업을 끝맺지 않고 걷었다
+ *                (아래 convertSavedQuoteToPdf 의 `stayHere`). 지금까지 그대로 저장 팝업이다.
+ *                🔵 2026-12-11 — 「엑셀 전용 장」은 더 이상 이 보기가 아니다. 저장이 붙인 수기
+ *                엑셀을 견적서 폴더에 꽂게 되어 그 장도 변환이 실제로 돈다.
  */
 type QuoteSavePdfNext = "STAY" | "POPUP" | "SAVED";
 
@@ -2579,9 +2584,31 @@ export default function QuoteEditForm({
    *  · 🔴 **실패하면 팝업을 닫는다**(`cancel`) — 그다음은 지금과 같다. 노란 칸 + [목록으로]가
    *    이 화면에 남는다. 「Excel 이 없는 PC 」 따위는 사람이 **읽어야 하는** 알림이라 0.5초 뒤
    *    사라지는 팝업으로는 전할 수 없다.
+   *
+   * ── 🔴 **머무는 길**(`stayHere`) — 「안 바뀜」 저장의 다시 시도 (2026-12-11) ──
+   * 엑셀 전용 장은 **한 글자도 안 바뀐 저장**에서도 변환을 다시 시도한다(saveQuote 의 그
+   * 갈래). 그 길은 떠나지 않고 **이 화면에 머물며** 곧바로 「바뀐 내용이 없습니다」 알림을
+   * 띄우므로, 끝맺는 방식 둘이 달라진다:
+   *
+   *  · 🔴 진행 팝업을 **끝맺지 않고 걷는다**(`cancel`). 끝맺으면 그 팝업이 0.5초 뒤 **스스로
+   *    목록으로 넘겨** 버려서, 바로 뒤에 띄우는 그 알림이 **한 번도 보이지 않는다** — 저장
+   *    결과 갈래 둘을 변환보다 **먼저** 둔 까닭과 똑같은 고장이다(saveQuote 의 그 자리).
+   *  · 🔴 결과 줄의 **첫 줄만 걷는다** — 「견적서는 저장되었습니다.」(QUOTE_SAVE_PDF_SAVED_TEXT)
+   *    가 그 길에서는 **거짓**이기 때문이다. 흐름은 모든 결과의 첫 줄에 그 말을 넣는데
+   *    (quote-save-pdf-convert.ts 의 savedFirst) 안 바뀐 저장은 DB 에 한 글자도 쓰지 않았다.
+   *    같은 화면에 「저장하지 않았습니다」와 「저장되었습니다」가 나란히 서면 어느 쪽도 못
+   *    믿게 된다. 나머지 줄(바꿨다 · 못 바꿨다)은 그대로 남아 **이번에 무슨 일이 있었는지**를
+   *    말한다 — 알림만 뜨면 PDF 를 다시 만들고도 아무 일도 안 한 것처럼 읽힌다.
+   *    🔵 글자를 베껴 적지 않고 내보낸 상수로 견준다. 문장을 고치는 날 한쪽만 고쳐지지 않게.
+   *
+   * 🔴 팝업을 **띄우는 자리는 그대로 하나**다(`onConvertStart`). 이 길이라고 미리 띄우면
+   * 변환이 시작되지 않는 장(폴더에 원본이 아직 없는 장)에서 팝업이 떴다 지는 깜빡임이 된다.
    * ============================================================================
    */
-  async function convertSavedQuoteToPdf(quoteId: string): Promise<QuoteSavePdfNext> {
+  async function convertSavedQuoteToPdf(
+    quoteId: string,
+    { stayHere = false }: { stayHere?: boolean } = {}
+  ): Promise<QuoteSavePdfNext> {
     setPdfConverting(true);
     // 변환이 **시작됐는가** — 팝업을 띄웠는가와 같은 말이다(흐름이 주소를 연 뒤에만 참).
     let converting = false;
@@ -2598,10 +2625,17 @@ export default function QuoteEditForm({
           });
         },
       });
-      setPdfNoticeLines(outcome.lines);
+      // 🔴 머무는 길에서는 첫 줄(「견적서는 저장되었습니다.」)이 거짓이다 — 그 한 줄만 걷는다(머리말).
+      const lines = stayHere ? outcome.lines.filter((line) => line.text !== QUOTE_SAVE_PDF_SAVED_TEXT) : outcome.lines;
+      setPdfNoticeLines(lines);
       const canLeave = outcome.kind === "SKIPPED" || outcome.kind === "DISABLED" || outcome.kind === "CREATED";
       // 팝업을 띄운 적이 없으면 지금까지와 똑같다 — 저장 팝업을 띄우거나, 화면에 남는다.
       if (!converting) return canLeave ? "SAVED" : "STAY";
+      // 🔴 머무는 길은 **끝맺지 않고 걷는다** — 끝맺으면 팝업이 스스로 목록으로 넘긴다(머리말).
+      if (stayHere) {
+        cancelSavePopupProgress();
+        return canLeave ? "SAVED" : "STAY";
+      }
       if (!canLeave) {
         cancelSavePopupProgress();
         return "STAY";
@@ -2723,10 +2757,38 @@ export default function QuoteEditForm({
         if (result.outcome === "UNCHANGED") {
           /**
            * 🔴 **한 글자도 저장되지 않았다** — 판 번호도 그대로다. 그러니
-           * PDF 변환도 하지 않고 **이 화면에 머문다**: 사람이 고칠 것이 있어서
-           * 눌렀을 가능성이 높고, 넘어가 버리면 적던 자리를 다시 찾아야 한다.
-           * 단추는 아래 finally 가 되살린다(`leaving` 을 켜지 않는다).
+           * **이 화면에 머문다**: 사람이 고칠 것이 있어서 눌렀을 가능성이 높고,
+           * 넘어가 버리면 적던 자리를 다시 찾아야 한다. 단추는 아래 finally 가
+           * 되살린다(`leaving` 을 켜지 않는다).
+           *
+           * ── 🔴 엑셀 전용 장만은 **변환을 다시 시도한다** (2026-12-11 사용자 요청) ──
+           * 「무언가 오류로 인해서 한번에 변환되지 않는 경우도 있을 수 있으니까 저장을
+           * 누를 때마다 저장 → 엑셀 → PDF 동작을 하도록 해줘.」
+           *
+           * 🔴 **전에는 여기가 막다른 길이었다.** 「바뀌었는가」를 재는 비교는 붙인
+           * 엑셀을 **한 글자도 보지 않는다**(domain/quote-change-detection.ts 는 칸 ·
+           * 품목 · 수리 작업 · 작업 내역만 본다). 그래서 엑셀만 새로 붙이고 [저장]을
+           * 누르면 견적서 칸이 그대로라 이리로 오고, 그대로 끝나 PDF 가 **영영**
+           * 만들어지지 않았다 — 다시 눌러도 같았다.
+           *
+           * 🔴 **안 바뀜에서도 바꿀 원본이 있다.** 저장 액션은 `UNCHANGED` 에서도
+           * 서류함에 그 장의 문서를 다시 꽂고(server/actions/quotes.ts 의
+           * archiveDocumentAfterSave — 「안 바뀜에서도 그대로 부른다」), 엑셀 전용이면
+           * 그것이 **붙인 수기 엑셀**이다. 이 줄이 도는 시점에 그 일은 이미 끝나 있다.
+           *
+           * 🔴 **저장을 한 번 더 부르지 않는다.** 변환만 다시 돈다 — 변환하자고 억지로
+           * 저장하면 감사 이력과 수정 시각이 거짓이 된다.
+           *
+           * 🔴 **엑셀 전용이 아닌 장은 지금 그대로**다(부르지 않는다). 2026-12-11 에 쓰는
+           * 분이 **엑셀 전용만** 다시 시도하는 쪽을 골랐다 — 넓히면 안 바뀐 저장마다 모든
+           * 견적서가 변환 상한(10초)까지 기다리는 길이 생긴다. 🔵 그 장들의 PDF 가 없을 때
+           * 되살리는 길은 지금도 있다: 한 글자라도 고쳐 저장하면 지금까지의 변환이 돈다.
+           *
+           * 🔴 **머무는 길**로 부른다(`stayHere`) — 돌아온 값을 보지 않는 까닭도 그것이다.
+           * 어느 결과든 이 화면에 남고, 바로 아래 알림이 저장 결과를 말한다. 변환 결과는
+           * 그 알림 곁의 칸에 남는다(convertSavedQuoteToPdf 머리말 「머무는 길」).
            */
+          if (isExcelOnly) await convertSavedQuoteToPdf(savedQuote.id, { stayHere: true });
           setSaveNotice("UNCHANGED");
           return;
         }
