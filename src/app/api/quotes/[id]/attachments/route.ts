@@ -25,7 +25,7 @@ import { ATTACHMENT_OWNER_PERMISSIONS } from "@/lib/domain/attachment-download-p
 import { buildQuoteAttachmentStoredPath } from "@/lib/domain/attachment-path";
 import { QuoteAttachmentRejectedError, createAttachmentRecord } from "@/lib/db/mutations/attachments";
 import { getQuoteAttachmentUploadTarget } from "@/lib/db/queries/attachments";
-import { archiveSignedQuotePdf } from "@/lib/server/services/quote-issue";
+import { archiveSignedQuotePdf, archiveUploadedQuoteExcel } from "@/lib/server/services/quote-issue";
 import { getAttachmentStorage } from "@/lib/storage/local-fs-adapter";
 import { resolveQuoteArchiveRoot } from "@/lib/storage/quote-archive";
 import { AttachmentTooLargeError } from "@/lib/storage/storage-adapter";
@@ -70,8 +70,21 @@ import { AttachmentTooLargeError } from "@/lib/storage/storage-adapter";
  * 결재 PDF 칸의 기록이 **성공한 뒤에만** 그 견적서의 공유폴더 폴더에 `… - 有印.pdf` 로
  * 복사한다(services/quote-issue.ts 의 archiveSignedQuotePdf — 던지지 않는다). 결과는 201
  * 응답의 `archive` 칸에만 싣는다(domain/quote-issue-result.ts 의 모양 — 저장 · 같은 내용 ·
- * 실패 · 꺼짐). 🔴 공유폴더가 실패해도 응답 코드와 기존 칸은 그대로다. 수기 엑셀 칸 올리기는
- * 복사하지 않는다 — `archive: null`.
+ * 실패 · 꺼짐). 🔴 공유폴더가 실패해도 응답 코드와 기존 칸은 그대로다.
+ *
+ * ── 🔴 수기 엑셀도 **엑셀 전용 견적서면** 공유폴더에 꽂는다 (2026-12-11) ───
+ * 같은 자리 · 같은 태도다 — 기록이 성공한 **뒤**, 던지지 않는 함수 하나
+ * (services/quote-issue.ts 의 archiveUploadedQuoteExcel), 실패해도 201 과 기존 칸은 그대로.
+ * 🔴 **엑셀 전용 장에서만** 꽂는다 — 앱 양식 장의 「수기 견적서 엑셀」은 참고용이고 그 장의
+ * 문서는 앱이 같은 이름으로 만들어 넣는다(울타리가 두 겹인 까닭은 그 함수 머리말에 있다).
+ *
+ * 🔴 **그 결과는 응답에 싣지 않는다 — `archive` 는 결재 PDF 쪽 그대로 수기 엑셀이면 `null`**
+ * 이다. 까닭 둘: ① 공유폴더 결과의 `relativePath` 에는 **폴더 이름(공급처 · S/N)** 이 들어
+ * 있고, 이 칸을 읽는 화면은 결재 PDF 일 때만 줄을 짓는다(quote-issue-messages.ts 의
+ * quoteUploadArchiveNoticeLines — 다른 칸은 빈 배열). 보여 주지도 않을 경로를 브라우저로
+ * 내보낼 까닭이 없다. ② 사람이 알아야 할 실패는 바로 뒤에 오는 **엑셀 → PDF 변환**이
+ * 폴더를 다시 읽어 제 말로 알린다(components/quotes/quote-save-pdf-convert.ts). 서버 쪽
+ * 기록은 그 함수가 남기는 로그다.
  *
  * ⚠️ 4번(파일 이동)과 5번(DB)을 뒤집지 않는다 — 다른 통로와 같은 까닭이다.
  * ============================================================================
@@ -297,6 +310,19 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         })
       : null;
 
+  // ── 7) 수기 엑셀이고 엑셀 전용 견적서면 그 엑셀도 공유폴더에 (2026-12-11) ────
+  // 6)과 같은 자리 · 같은 태도다 — 기록이 성공한 뒤, 던지지 않는 함수 하나. 돌려주는 값을
+  // 쓰지 않는 것은 위 머리말의 「응답에 싣지 않는다」때문이다(경로가 응답에 섞이지 않게).
+  // 🔴 이 줄 뒤로는 거절(fail)이 없다 — 폴더에 못 꽂아도 사람이 올린 파일은 남아야 한다.
+  if (category === "QUOTE_EXCEL") {
+    await archiveUploadedQuoteExcel({
+      quoteId: target.id,
+      actorUserId: actingUser.id,
+      archiveRoot: resolveQuoteArchiveRoot(),
+      storage,
+    });
+  }
+
   return NextResponse.json(
     {
       id: created.id,
@@ -308,7 +334,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       uploadedAt: created.uploadedAt,
       // 같은 칸의 옛 파일 — 첨부 휴지통으로 갔다(없으면 빈 배열). 화면이 「바꿨다」고 알릴 근거.
       displacedAttachmentIds: created.displacedAttachmentIds,
-      // 공유폴더 사본의 결과 — 결재 PDF 만(수기 엑셀 칸은 null). 모양은 domain/quote-issue-result.ts.
+      // 공유폴더 사본의 결과 — **결재 PDF 만**(수기 엑셀 칸은 꽂고도 null, 위 머리말의
+      // 「응답에 싣지 않는다」). 모양은 domain/quote-issue-result.ts.
       archive,
     },
     { status: 201 }

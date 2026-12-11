@@ -412,3 +412,71 @@ describe("엑셀 전용 장의 저장 — 받기와 같은 도우미, 첨부 칸
     assert.ok(read > guard, "🔴 설정을 보기 전에 첨부를 읽는다");
   });
 });
+
+/*
+ * ============================================================================
+ * 🔴 **올리는 그 순간**에도 꽂는다 — archiveUploadedQuoteExcel (2026-12-11)
+ * ============================================================================
+ * [저장] 하나로는 모자랐다. **새 견적서**를 만들며 엑셀을 붙이는 길은 [저장] → (첨부
+ * 올리기) → (PDF 변환) 차례라, 저장에 딸린 꽂기가 돌 때 첨부가 아직 없다. 그래서 올리기
+ * 통로(api/quotes/[id]/attachments)가 기록을 만든 뒤 제 손으로 꽂는다.
+ *
+ * 실제 동작(폴더에 무엇이 생기는가 · 앱 양식 장은 그대로인가 · 두 번 꽂히지 않는가)은 시험
+ * DB 에서 lib/server/services/quote-issue.integration.test.ts 가 **파일을 세어** 본다.
+ * 여기서 지키는 것은 **길이 두 벌로 갈라지지 않는가**다 — 꽂는 일은 바로 위
+ * archiveAttachedExcelOnSave 한 자리뿐이고, 이 함수는 울타리와 catch 만 두른다.
+ * ============================================================================
+ */
+
+const uploadedBody = bodyOf(service, "export async function archiveUploadedQuoteExcel(");
+
+describe("올리는 그 순간 꽂기 — 울타리만 두르고 몸통은 저장 길을 그대로 쓴다", () => {
+  test("🔵 무엇을 재는지 — 그 함수가 원본에 있다", () => {
+    assert.ok(uploadedBody.length > 0, "archiveUploadedQuoteExcel 을 찾지 못했다");
+  });
+
+  test("🔴 제 손으로 꽂지 않는다 — archiveAttachedExcelOnSave 한 자리를 거친다", () => {
+    assert.ok(uploadedBody.includes("return await archiveAttachedExcelOnSave(quote, input);"), "위임하지 않는다");
+    for (const forbidden of [
+      "copyToArchive",
+      "saveToQuoteArchive",
+      "decideQuoteDownloadSource",
+      "listLiveQuoteAttachments",
+      "decideAttachmentDownload",
+      "placeInExcelSlot",
+      "createAttachmentRecord",
+      "recordQuoteExport",
+    ]) {
+      assert.equal(uploadedBody.includes(forbidden), false, `🔴 ${forbidden} 로 두 번째 길을 짓는다`);
+    }
+    // 부르는 자리는 둘(저장 · 올리기) + 선언 하나. 늘면 꽂는 길이 또 갈라진 것이다.
+    assert.equal(occurrences(service, "archiveAttachedExcelOnSave"), 3, "꽂는 길이 셋이 됐다");
+  });
+
+  /**
+   * 🔵 **실측(2026-12-11)**: 이 한 줄을 지워도 오늘은 앱 양식 장의 파일이 덮이지 않았다 —
+   * 몸통이 쓰는 고르기(download-source.ts)가 앱 양식 장에 `TEMPLATE` 을 내서 그 전에
+   * 멈춘다(그때의 값은 `EXCEL_NOT_ATTACHED`). 그래도 이 줄을 글자로 못 박는 까닭은 그
+   * 안쪽 판정이 **「받기가 무엇을 내려줄까」**를 정하는 규칙이지 이 금지의 근거가 아니기
+   * 때문이다 — 그 규칙이 바뀌는 날 이 줄이 없으면 아무 신호 없이 덮이기 시작한다.
+   */
+  test("🔴 엑셀 전용 장에서만 꽂는다 — 앱 양식 장의 문서는 앱이 같은 이름으로 만들어 넣는다", () => {
+    assert.ok(
+      uploadedBody.includes('if (!quote.isExcelOnly) return { status: "skipped", reason: "NOT_EXCEL_ONLY" };'),
+      "🔴 바깥 울타리가 없다 — 안쪽 판정 하나에 사람의 서류함이 걸린다"
+    );
+    // 🔴 울타리가 **위임보다 앞**이다 — 뒤로 가면 덮어쓴 뒤에 되돌릴 길이 없다.
+    assert.ok(
+      uploadedBody.indexOf("quote.isExcelOnly") < uploadedBody.indexOf("archiveAttachedExcelOnSave("),
+      "🔴 꽂고 나서 가린다"
+    );
+  });
+
+  test("🔴 던지지 않는다 — 올리기의 201 을 되돌리지 않는다 · 로그 · 사유에 경로가 없다", () => {
+    assert.equal(/\bthrow\b/.test(uploadedBody), false, "🔴 던지면 올린 파일이 거절로 보인다");
+    assert.ok(uploadedBody.includes("} catch (error) {"), "바깥 catch 가 없다");
+    assert.ok(uploadedBody.includes('reason: "UNEXPECTED"'), "예상 밖을 값으로 바꾸지 않는다");
+    assert.equal(uploadedBody.includes("relativePath"), false, "로그 · 사유에 경로가 섞인다");
+    assert.equal(/console\.error\([^;]*\.message/.test(uploadedBody), false, "오류 message 를 로그에 적는다");
+  });
+});

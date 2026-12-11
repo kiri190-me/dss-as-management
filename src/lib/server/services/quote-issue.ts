@@ -338,7 +338,19 @@ export async function archiveSignedQuotePdf(input: {
 
 export type QuoteSaveArchiveResult =
   /** 할 일이 없었다 — **오류가 아니다.** */
-  | { status: "skipped"; reason: "EXCEL_NOT_ATTACHED" | "KIND_NOT_SUPPORTED" }
+  | {
+      status: "skipped";
+      reason:
+        | "EXCEL_NOT_ATTACHED"
+        | "KIND_NOT_SUPPORTED"
+        /**
+         * 🔴 **앱 양식 장에 붙은 수기 엑셀이다**(2026-12-11) — 올리기 길(archiveUploadedQuoteExcel)
+         * 에서만 난다. 그 장의 「수기 견적서 엑셀」 칸은 참고용이지 그 장의 문서가 아니고,
+         * 그 장의 문서는 앱이 **같은 이름으로** 만들어 넣는다(겹치면 덮어쓴다 — QUOTE_FILE 은
+         * 이름 줄기가 같으면 덮어쓰는 규칙이다). 울타리의 까닭은 그 함수 머리말에 있다.
+         */
+        | "NOT_EXCEL_ONLY";
+    }
   /**
    * 공유폴더까지 갔다. 각각의 결과는 안에 있다(공유폴더가 `disabled` · `failed` 일 수 있다).
    * 🔴 엑셀 전용 장은 첨부 칸을 건드리지 않으므로 `attachment` 가 늘 `skipped` 다.
@@ -527,6 +539,74 @@ async function archiveAttachedExcelOnSave(
   });
 
   return { status: "done", archive, attachment: { status: "skipped" } };
+}
+
+/**
+ * ============================================================================
+ * 🔴 수기 엑셀을 **올리는 그 순간** 견적서 폴더에도 꽂는다 (2026-12-11)
+ * ============================================================================
+ * 바로 위 archiveAttachedExcelOnSave 를 **올리기 통로**(api/quotes/[id]/attachments)가
+ * 부를 수 있게 하는 얇은 겉면이다. 몸통은 한 줄도 베끼지 않았다 — 같은 고르기 · 같은 검사
+ * 판정 · 같은 copyToArchive 를 그대로 지난다.
+ *
+ * ── 왜 [저장] 하나로는 모자랐나 ─────────────────────────────────────────
+ * **새 견적서**를 만들며 엑셀을 붙이는 길은 차례가 이렇다(화면 쪽 QuoteEditForm):
+ *
+ *   [저장] → createQuote → archiveQuoteDocumentOnSave   ← 🔴 이때는 첨부가 아직 없다
+ *          → 들고 있던 파일 올리기(이 통로)              ← 수기 엑셀은 여기서 비로소 생긴다
+ *          → 저장 뒤 엑셀 → PDF 변환
+ *
+ * 새 견적서 화면은 고른 파일을 **들고 있다가 견적서를 만든 뒤에** 올린다(견적서 id 가
+ * 있어야 붙일 수 있다). 그래서 저장에 딸린 꽂기는 `EXCEL_NOT_ATTACHED` 로 끝나고, 이어지는
+ * 변환은 폴더에서 바꿀 원본을 찾지 못해 끝난다 — 쓰는 분이 말한 「수기 견적서를 넣고 저장」이
+ * 바로 그 길이라 첫 저장에서 아무것도 생기지 않았다. 올리기가 제 손으로 꽂으면 그 구멍이
+ * 메워진다(두 번째 저장부터 되던 것이 첫 번째부터 된다).
+ *
+ * ── 🔴 엑셀 전용 장에서만 꽂는다 — 울타리가 **두 겹**이다 ───────────────
+ * 앱 양식 장(`isExcelOnly === false`)에도 「수기 견적서 엑셀」 칸이 있지만 그 칸의 파일은
+ * **참고용**이고 그 장의 문서가 아니다. 그 장의 문서는 앱이 만들어 **같은 이름으로** 폴더에
+ * 넣으므로, 거기에 사람이 붙인 파일을 꽂으면 앱이 만든 엑셀을 덮어쓴다(저장 모듈은
+ * `QUOTE_FILE` 이면 이름 줄기가 같을 때 덮어쓴다, 2026-10-06).
+ *
+ * 🔵 **실측(2026-12-11)**: 아래 `isExcelOnly` 한 줄을 지워도 오늘은 덮어쓰이지 않는다 —
+ * archiveAttachedExcelOnSave 가 쓰는 고르기(download-source.ts)가 앱 양식 장에 `TEMPLATE`
+ * 을 내서 `EXCEL_NOT_ATTACHED` 로 끝난다. 그래도 이 줄을 둔다: 그 안쪽 판정은 **「받기가
+ * 무엇을 내려줄까」**를 정하는 규칙이라 이 금지의 근거가 아니다. 그 규칙이 「앱 양식 장도
+ * 붙인 엑셀을 내려준다」로 바뀌는 날, 이 줄이 없으면 **아무 신호 없이** 사람의 서류함에서
+ * 앱이 만든 엑셀이 덮이기 시작한다.
+ *
+ * ── 🔴 올리기를 막지 않는다 ─────────────────────────────────────────────
+ * **던지지 않는다.** 공유폴더가 꺼졌거나 · 늦거나 · 쓰기가 막혀도 사람이 올린 파일은 이미
+ * 시스템에 남았고 그 201 을 되돌리지 않는다(결재 PDF 쪽 archiveSignedQuotePdf 와 같은
+ * 태도). 그래서 바깥 catch 가 있고, 부르는 쪽은 이 값을 보고 흐름을 바꾸지 않는다.
+ *
+ * ── 로그 ────────────────────────────────────────────────────────────────
+ * 견적서 id · 오류 코드만. 파일 이름 · 폴더 이름 · 경로 · 오류 message 는 적지 않는다
+ * (폴더 이름에 공급처와 S/N 이 들어 있다).
+ * ============================================================================
+ */
+export async function archiveUploadedQuoteExcel(
+  input: ArchiveQuoteDocumentOnSaveInput
+): Promise<QuoteSaveArchiveResult> {
+  try {
+    // 형식이 틀린 id 로 DB 를 때리지 않는다(받기 · 저장 통로와 같은 관문).
+    const quote = isValidQuoteId(input.quoteId) ? await getQuoteForEdit(input.quoteId) : null;
+    if (!quote) {
+      // 방금 첨부를 붙인 장이라 일어나지 않아야 한다 — 그 사이 휴지통으로 갔을 때뿐이다.
+      console.error("[quote-issue] 방금 올린 수기 엑셀 — 견적서를 다시 읽지 못했다", { quoteId: input.quoteId });
+      return { status: "failed", reason: "QUOTE_MISSING" };
+    }
+    // 🔴 울타리(위 머리말) — 앱 양식 장의 참고용 엑셀을 서류함에 꽂지 않는다.
+    if (!quote.isExcelOnly) return { status: "skipped", reason: "NOT_EXCEL_ONLY" };
+    return await archiveAttachedExcelOnSave(quote, input);
+  } catch (error) {
+    // 조회가 터졌다 · 저장소 설정이 비었다 — 여기까지 올라온 것은 전부 값으로 바꿔 돌려준다.
+    console.error("[quote-issue] 방금 올린 수기 엑셀에서 예상치 못한 오류", {
+      quoteId: input.quoteId,
+      code: errorCodeOf(error),
+    });
+    return { status: "failed", reason: "UNEXPECTED" };
+  }
 }
 
 // ─────────────────────────────────────────────────── 공유폴더

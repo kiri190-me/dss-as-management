@@ -3,7 +3,7 @@ import "../../../../scripts/load-env";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -38,6 +38,7 @@ import type { QuoteFields } from "@/lib/validation/quote-input";
 import {
   archiveQuoteDocumentOnSave,
   archiveSignedQuotePdf,
+  archiveUploadedQuoteExcel,
   issueQuoteFile,
   type IssueQuoteFileOutcome,
 } from "./quote-issue";
@@ -1167,6 +1168,167 @@ describe("저장에 딸린 견적서 엑셀 — 공유폴더 + 첨부 칸, 감�
   });
 });
 
+// ─────────────────────────────── 올리는 그 순간 꽂기 (2026-12-11)
+
+/*
+ * ============================================================================
+ * 🔴 수기 엑셀을 **올리는 그 순간** 견적서 폴더에도 꽂는다 — archiveUploadedQuoteExcel
+ * ============================================================================
+ * 바로 위 묶음(저장에 딸린 길)이 메우지 못하는 구멍 하나를 메운다. **새 견적서**를 만들며
+ * 엑셀을 붙이면 차례가 [저장] → (첨부 올리기) → (PDF 변환)이라, 저장에 딸린 꽂기는 그때
+ * 첨부가 없어 `EXCEL_NOT_ATTACHED` 로 끝난다. 쓰는 분이 말한 「수기 견적서를 넣고 저장」이
+ * 바로 그 길이라 **첫 저장에 아무것도 생기지 않았다**(두 번째 저장부터 되던 것).
+ *
+ * 여기서 재는 것은 넷이다:
+ *  · 🔴 엑셀 전용 장이면 올린 그 바이트가 **변환이 찾는 그 이름**으로 폴더에 들어간다
+ *  · 🔴 **앱 양식 장에는 한 자도 쓰지 않는다** — 그 칸의 엑셀은 참고용이고, 그 장의 문서는
+ *    앱이 같은 이름으로 만들어 넣는다(가짜 앱 엑셀을 미리 놓고 **건드렸는지** 본다)
+ *  · 🔴 올리기가 꽂은 뒤 [저장]이 또 꽂아도 **디스크는 안 쓴다**(unchanged · 수정 시각 그대로)
+ *  · 🔴 어떤 끝에서도 **던지지 않는다** — 올리기 통로의 201 을 되돌리지 않기 위해서다
+ * ============================================================================
+ */
+
+/** 올리기 통로가 기록을 만든 **뒤에** 부르는 그 함수 — 루트는 늘 임시 폴더다. */
+function onUpload(quoteId: string, archiveRoot: string | null, storageOverride: StorageAdapter = storage) {
+  return archiveUploadedQuoteExcel({ quoteId, actorUserId, archiveRoot, storage: storageOverride });
+}
+
+describe("올리는 그 순간 — archiveUploadedQuoteExcel", () => {
+  test("🔴 엑셀 전용 장 — 올린 그 엑셀이 변환이 찾는 이름으로 폴더에 들어가고 칸은 그대로다", async () => {
+    const fields = excelOnlyFields("UP-EXCEL");
+    const quote = await createTestQuote(fields);
+    const content = new Uint8Array(Buffer.from("새 견적서에 붙여 올린 엑셀", "utf8"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", content, "xlsx");
+    const before = await quoteAttachmentRows(quote.id);
+    const archiveRoot = await makeTempRoot("dss-qi-up-");
+    const naming = namingOf(fields);
+    const folder = `${YEAR_FOLDER}/${quoteArchiveFolderName(naming)}`;
+    const fileName = quoteArchiveFileName(naming, { extension: "xlsx" });
+
+    const result = await onUpload(quote.id, archiveRoot);
+
+    assert.deepEqual(result, {
+      status: "done",
+      archive: { status: "saved", relativePath: `${folder}/${fileName}`, multipleFolderMatches: false },
+      attachment: { status: "skipped" },
+    });
+    // 🔴 꽂힌 것은 **올린 파일 그대로**이고, 이름은 저장 뒤 PDF 변환 통로가 찾는 그 이름이다.
+    assert.deepEqual(await filesIn(archiveRoot, folder), [fileName]);
+    assert.ok((await readFile(absoluteIn(archiveRoot, `${folder}/${fileName}`))).equals(Buffer.from(content)));
+    assert.ok(fileName.endsWith(".xlsx"), fileName);
+    // 🔴 첨부 칸은 건드리지 않는다 — 꽂은 바이트가 바로 그 칸의 파일이다.
+    assert.deepEqual(
+      (await quoteAttachmentRows(quote.id)).map((row) => [row.id, row.isDeleted]).sort(),
+      before.map((row) => [row.id, row.isDeleted]).sort(),
+      "🔴 사람이 올린 엑셀이 밀려났다"
+    );
+    assert.equal(await exportAuditCount(quote.id), 0, "🔴 올리기가 받기 감사를 남겼다");
+  });
+
+  test("🔴 앱 양식 장에는 한 자도 쓰지 않는다 — 앱이 만든 엑셀을 덮어쓰지 않는다", async () => {
+    const fields = quoteFields("UP-APPFORM"); // isExcelOnly: false — 앱 양식 장이다
+    const quote = await createTestQuote(fields);
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("참고용으로 붙인 엑셀")), "xlsx");
+    // 🔵 무엇을 재는지 — 그 장에 **엑셀이 실제로 붙어 있다.** 비어 있으면 어느 울타리든 통과한다.
+    assert.equal((await liveExcel(quote.id)).length, 1, "표본이 비었다 — 붙인 엑셀이 없다");
+
+    const archiveRoot = await makeTempRoot("dss-qi-up-");
+    const naming = namingOf(fields);
+    const folder = `${YEAR_FOLDER}/${quoteArchiveFolderName(naming)}`;
+    const fileName = quoteArchiveFileName(naming, { extension: "xlsx" });
+    /**
+     * 앱이 만들어 놓은 견적서 엑셀 자리에 가짜를 놓는다. 🔵 **실측(2026-12-11)**: 울타리
+     * (archiveUploadedQuoteExcel 의 `isExcelOnly`)를 지워도 이 파일은 덮이지 않았다 —
+     * 안쪽 고르기(download-source.ts)가 앱 양식 장에 `TEMPLATE` 을 내서 그 전에 멈춘다.
+     * 그래서 아래 **값(NOT_EXCEL_ONLY)이 바깥 울타리를 지키고**, 이 바이트 · 수정 시각
+     * 단언은 **두 겹이 다 무너지는 날**을 지키는 뒷막이다(QUOTE_FILE 은 이름 줄기가 같으면
+     * 덮어쓴다 — 2026-10-06).
+     */
+    const appMade = Buffer.from("앱이 만든 견적서 엑셀", "utf8");
+    const target = absoluteIn(archiveRoot, `${folder}/${fileName}`);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, appMade);
+    const stamp = (await stat(target)).mtimeMs;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const result = await onUpload(quote.id, archiveRoot);
+
+    assert.deepEqual(result, { status: "skipped", reason: "NOT_EXCEL_ONLY" });
+    assert.deepEqual(await filesIn(archiveRoot, folder), [fileName], "🔴 번호 붙은 사본이 생겼다");
+    assert.ok((await readFile(target)).equals(appMade), "🔴 앱이 만든 엑셀을 덮어썼다");
+    assert.equal((await stat(target)).mtimeMs, stamp, "🔴 앱이 만든 엑셀을 건드렸다");
+  });
+
+  test("🔴 올리기가 꽂은 뒤 [저장]이 또 꽂아도 디스크는 안 쓴다 — unchanged · 수정 시각 그대로", async () => {
+    const fields = excelOnlyFields("UP-TWICE");
+    const quote = await createTestQuote(fields);
+    const content = new Uint8Array(Buffer.from("올리고 바로 저장해도 한 장", "utf8"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", content, "xlsx");
+    const archiveRoot = await makeTempRoot("dss-qi-up-");
+    const naming = namingOf(fields);
+    const folder = `${YEAR_FOLDER}/${quoteArchiveFolderName(naming)}`;
+    const fileName = quoteArchiveFileName(naming, { extension: "xlsx" });
+    const target = absoluteIn(archiveRoot, `${folder}/${fileName}`);
+
+    const uploaded = await onUpload(quote.id, archiveRoot);
+    assert.equal(uploaded.status, "done", JSON.stringify(uploaded));
+    if (uploaded.status !== "done") throw new Error("unreachable");
+    // 🔵 무엇을 재는지 — 올리기가 **실제로 파일을 만들었다.**
+    assert.equal(uploaded.archive.status, "saved");
+    const stamp = (await stat(target)).mtimeMs;
+
+    // 수정 시각의 눈금이 거칠 수 있어 한 틈을 둔다 — 「안 썼다」를 시각으로도 재기 위해서다.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const saved = await onSave(quote.id, archiveRoot);
+
+    assert.deepEqual(saved, {
+      status: "done",
+      archive: { status: "unchanged", relativePath: `${folder}/${fileName}`, multipleFolderMatches: false },
+      attachment: { status: "skipped" },
+    });
+    assert.deepEqual(await filesIn(archiveRoot, folder), [fileName], "🔴 ` (2)` 가 쌓였다");
+    assert.equal((await stat(target)).mtimeMs, stamp, "🔴 같은 내용인데 다시 썼다");
+  });
+
+  test("칸이 비어 있으면 skipped · 공유폴더가 꺼져 있으면 disabled(읽지도 않는다)", async () => {
+    const empty = await createTestQuote(excelOnlyFields("UP-NONE"));
+    const archiveRoot = await makeTempRoot("dss-qi-up-");
+    assert.deepEqual(await onUpload(empty.id, archiveRoot), { status: "skipped", reason: "EXCEL_NOT_ATTACHED" });
+    assert.deepEqual(await readdir(archiveRoot), [], "🔴 공유폴더에 무엇인가를 썼다");
+
+    const off = await createTestQuote(excelOnlyFields("UP-OFF"));
+    await attachStoredFile(off.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("읽히면 안 되는 파일")), "xlsx");
+    const watched = readCountingStorage(storage);
+
+    assert.deepEqual(await onUpload(off.id, null, watched.adapter), {
+      status: "done",
+      archive: { status: "disabled" },
+      attachment: { status: "skipped" },
+    });
+    assert.equal(watched.reads(), 0, "🔴 꺼져 있는데 최대 20MB 를 읽었다");
+  });
+
+  test("🔴 던지지 않는다 — 없는 견적서 · 틀린 id · 실물 없는 첨부 전부 값으로", async () => {
+    const archiveRoot = await makeTempRoot("dss-qi-up-");
+
+    const { value: gone, logged } = await captureConsoleError(() => onUpload(randomUUID().toLowerCase(), archiveRoot));
+    assert.deepEqual(gone, { status: "failed", reason: "QUOTE_MISSING" });
+    assert.equal(logged.includes(archiveRoot), false, "로그에 경로가 들어갔다");
+
+    const { value: badId } = await captureConsoleError(() => onUpload("not-a-uuid", archiveRoot));
+    assert.deepEqual(badId, { status: "failed", reason: "QUOTE_MISSING" });
+
+    const quote = await createTestQuote(excelOnlyFields("UP-NOFILE"));
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(Buffer.from("놓지 않은 파일")), "xlsx", {
+      placeFile: false,
+    });
+    const { value: noFile } = await captureConsoleError(() => onUpload(quote.id, archiveRoot));
+    assert.deepEqual(noFile, { status: "failed", reason: "EXCEL_READ_FAILED" });
+
+    assert.deepEqual(await readdir(archiveRoot), [], "🔴 실패한 길이 폴더에 무엇인가를 남겼다");
+  });
+});
+
 // ─────────────────────────────────────────────────── 결재 PDF 복사
 
 describe("결재 PDF 복사 — archiveSignedQuotePdf", () => {
@@ -1331,5 +1493,45 @@ describe("라우트 — 문지기 순서 · 권한 · 이름 · 헤더를 소스
     assert.ok(between.includes('category === "SIGNED_QUOTE_PDF"'), "결재 PDF 칸일 때만 불러야 한다");
     assert.ok(route.slice(archiveAt).includes("{ status: 201 }"));
     assert.ok(route.includes("displacedAttachmentIds: created.displacedAttachmentIds,"), "기존 칸은 그대로");
+  });
+
+  /**
+   * 🔴 2026-12-11 — 올리기 통로가 **수기 엑셀도** 꽂는다(엑셀 전용 장에서만). 동작은 위
+   * 「올리는 그 순간」 묶음이 시험 DB 에서 파일을 세어 본다. 여기서 지키는 것은 **끼운
+   * 자리**다 — 기록 뒤인가 · 칸을 가리는가 · 🔴 **꽂기가 실패해도 올리기는 성공하는가** ·
+   * 🔴 **응답에 폴더 경로가 한 글자도 안 들어가는가**(폴더 이름에 공급처와 S/N 이 있다).
+   */
+  test("올리기 통로 — 수기 엑셀 꽂기는 기록 뒤 · QUOTE_EXCEL 칸일 때만 · 올리기를 막지 않는다", () => {
+    // 🔴 주석을 걷고 잰다 — 머리말이 까닭을 설명하느라 적은 낱말(relativePath …)이 아니라
+    //    **코드**를 봐야 한다. 걷지 않으면 아래 「경로가 없다」가 주석 한 줄에 걸려 운다.
+    const code = readSource(UPLOAD_ROUTE)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    const recordAt = code.indexOf("created = await createAttachmentRecord({");
+    const excelAt = code.indexOf("await archiveUploadedQuoteExcel({");
+    assert.ok(recordAt >= 0, "기록하는 자리가 없다");
+    assert.ok(excelAt > recordAt, "🔴 꽂기가 기록보다 앞이다 — 칸에 안 붙은 파일을 서류함에 꽂는다");
+    assert.ok(
+      code.slice(recordAt, excelAt).includes('if (category === "QUOTE_EXCEL") {'),
+      "🔴 칸을 가리지 않는다 — 결재 PDF 까지 엑셀 길로 간다"
+    );
+
+    // 🔴 그 줄 뒤로 거절이 없다 — 공유폴더가 꺼졌거나 실패해도 사람이 올린 파일은 남는다.
+    const tail = code.slice(excelAt);
+    assert.equal(tail.includes("fail("), false, "🔴 공유폴더 때문에 올리기를 거절한다");
+    assert.equal(tail.split("return ").length - 1, 1, "그 뒤의 끝이 하나가 아니다");
+    assert.ok(tail.includes("return NextResponse.json("), "끝이 201 응답이 아니다");
+    assert.ok(tail.includes("{ status: 201 }"), "응답 코드가 바뀌었다");
+
+    // 🔴 결과를 값으로 받지 않는다 → 응답에 실릴 길이 없다. 경로라는 낱말 자체가 코드에 없다.
+    assert.equal(/=\s*await archiveUploadedQuoteExcel\(/.test(code), false, "🔴 꽂기 결과를 어딘가에 싣는다");
+    assert.equal(code.includes("relativePath"), false, "🔴 응답 · 로그에 공유폴더 경로가 섞인다");
+    assert.ok(code.includes("      archive,\n    },"), "응답의 공유폴더 칸이 바뀌었다");
+
+    // 🔴 결재 PDF 쪽은 한 글자도 건드리지 않았다 — 갈래의 모양 그대로.
+    assert.ok(
+      code.includes('category === "SIGNED_QUOTE_PDF"\n      ? await archiveSignedQuotePdf({'),
+      "🔴 결재 PDF 갈래가 바뀌었다"
+    );
   });
 });
