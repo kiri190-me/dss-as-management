@@ -1276,6 +1276,26 @@ export default function QuoteEditForm({
   const [saveNotice, setSaveNotice] = useState<QuoteSaveNoticeKind | null>(null);
   /**
    * ==========================================================================
+   * 🔴 그 알림에 **이어 붙이는** PDF 변환 결과 줄 (2026-12-11)
+   * ==========================================================================
+   * 쓰는 분이 본 화면에는 이 둘이 **나란히** 서 있었다:
+   *   · 팝업  — 「바뀐 내용이 없어 저장하지 않았습니다.」
+   *   · 노란 칸 — 「엑셀을 PDF 로 바꿔 같은 폴더에 넣었습니다.」
+   * 🔴 **둘 다 참인데 한 사람 눈에는 한 사건이라 모순으로 읽힌다**(「이 알림이 뜨는데
+   * pdf는 만들어 지고 있어」). 그래서 **지우지 않고 한 벌로 잇는다** — 팝업이 저장
+   * 결과에 이어 「이번에 PDF 는 어떻게 됐는지」까지 한 자리에서 말한다.
+   *
+   * 🔴 **글을 여기서 지어내지 않는다.** 변환 흐름이 낸 줄 그대로다
+   * (quote-save-pdf-convert.ts) — 성공이면 「…넣었습니다」, 실패면 그 실패 문장이
+   * 온다. 지어내면 「만들었습니다」가 실패한 장에도 붙는 날이 온다.
+   *
+   * 🔴 **머무는 길에서만 찬다**(`stayHere` — 지금은 「안 바뀜 × 엑셀 전용」 하나).
+   * 그 밖의 길은 변환이 끝나면 팝업이 스스로 목록으로 넘기거나 노란 칸만 남으므로
+   * 이 줄이 낄 자리가 없다 — 엑셀 전용이 아닌 장의 알림은 한 글자도 달라지지 않는다.
+   */
+  const [saveNoticeExtraLines, setSaveNoticeExtraLines] = useState<string[]>([]);
+  /**
+   * ==========================================================================
    * 🔴 [저장]을 눌렀는데 **결재가 올라가 있어 먼저 묻는 중**인가 (2026-11-19)
    * ==========================================================================
    * 바로 위 `saveNotice` 와 **짝이자 반대**다: 저쪽은 저장이 **끝난 뒤** 「됐다」를
@@ -2628,6 +2648,10 @@ export default function QuoteEditForm({
       // 🔴 머무는 길에서는 첫 줄(「견적서는 저장되었습니다.」)이 거짓이다 — 그 한 줄만 걷는다(머리말).
       const lines = stayHere ? outcome.lines.filter((line) => line.text !== QUOTE_SAVE_PDF_SAVED_TEXT) : outcome.lines;
       setPdfNoticeLines(lines);
+      // 🔴 머무는 길은 곧바로 「바뀐 내용이 없습니다」 팝업이 뜬다 — 그 팝업에 **이 줄을 이어**
+      //    붙여 둘이 모순으로 읽히지 않게 한다(위 saveNoticeExtraLines). 흐름이 낸 줄 그대로라
+      //    성공 · 실패에 맞는 문장이 저절로 따라온다.
+      if (stayHere) setSaveNoticeExtraLines(lines.map((line) => line.text));
       const canLeave = outcome.kind === "SKIPPED" || outcome.kind === "DISABLED" || outcome.kind === "CREATED";
       // 팝업을 띄운 적이 없으면 지금까지와 똑같다 — 저장 팝업을 띄우거나, 화면에 남는다.
       if (!converting) return canLeave ? "SAVED" : "STAY";
@@ -2648,6 +2672,8 @@ export default function QuoteEditForm({
         name: pdfError instanceof Error ? pdfError.name : typeof pdfError,
       });
       setPdfNoticeLines([]);
+      // 🔴 이어 붙일 줄도 함께 걷는다 — 남겨 두면 지난번 변환의 말이 이번 알림에 붙는다.
+      setSaveNoticeExtraLines([]);
       // 🔴 떠 있는 진행 팝업을 걷는다 — 안 그러면 아무 말 없이 떠 있는 채로 사람이 갇힌다.
       if (converting) cancelSavePopupProgress();
       return "SAVED";
@@ -2709,6 +2735,9 @@ export default function QuoteEditForm({
     setIsSubmitting(true);
     setSubmitError(null);
     setFieldErrors({});
+    // 🔴 지난번 [저장] 때 이어 붙였던 변환 결과 줄을 **먼저 비운다** — 안 비우면 이번에 변환을
+    //    부르지 않은 저장(엑셀 전용이 아닌 장)의 알림에 지난번 말이 따라붙는다.
+    setSaveNoticeExtraLines([]);
 
     // 새 장을 만든 뒤에는 화면을 옮기는 중이다. 그 사이에 단추를 되살리면
     // 사람이 한 번 더 눌러 같은 견적서가 두 장 만들어진다 — 아래 finally 가
@@ -2787,6 +2816,11 @@ export default function QuoteEditForm({
            * 🔴 **머무는 길**로 부른다(`stayHere`) — 돌아온 값을 보지 않는 까닭도 그것이다.
            * 어느 결과든 이 화면에 남고, 바로 아래 알림이 저장 결과를 말한다. 변환 결과는
            * 그 알림 곁의 칸에 남는다(convertSavedQuoteToPdf 머리말 「머무는 길」).
+           *
+           * 🔴 **그리고 그 결과 줄이 알림 안에도 이어 붙는다**(2026-12-11 — 위
+           * `saveNoticeExtraLines`). 「저장하지 않았습니다」와 「PDF 로 바꿔 넣었습니다」가
+           * 각각 따로 서면 한 사람 눈에는 모순으로 읽힌다 — 둘 다 참이므로 지우지 않고
+           * 한 벌로 잇는다. 이 줄이 변환을 부른 **뒤**에 있어야 그 결과가 담긴다.
            */
           if (isExcelOnly) await convertSavedQuoteToPdf(savedQuote.id, { stayHere: true });
           setSaveNotice("UNCHANGED");
@@ -3278,11 +3312,14 @@ export default function QuoteEditForm({
            · 「승인요청이 반려되었습니다」 → 닫으면 지금까지의 마무리를 이어 탄다
              (PDF 변환 → 저장 팝업 → 왔던 곳으로). 그 사이 단추는 잠긴 채다.
         🔴 저절로 닫히는 저장 팝업을 쓰지 않는다 — 읽기 전에 사라진다(NoticePopup 머리말).
+        🔴 **줄이 하나 더 붙을 수 있다**(2026-12-11 — saveNoticeExtraLines): 「안 바뀜 × 엑셀
+           전용」은 그 자리에서 PDF 변환을 다시 돌리므로, 그 결과를 저장 결과 바로 아래에
+           이어 적는다. 그 길이 아니면 비어 있어 지금까지와 한 글자도 다르지 않다.
       */}
       {saveNotice !== null && (
         <NoticePopup
           title={QUOTE_SAVE_NOTICE_TITLES[saveNotice]}
-          lines={[QUOTE_SAVE_NOTICE_LINES[saveNotice]]}
+          lines={[QUOTE_SAVE_NOTICE_LINES[saveNotice], ...saveNoticeExtraLines]}
           onClose={() => {
             const closed = saveNotice;
             setSaveNotice(null);

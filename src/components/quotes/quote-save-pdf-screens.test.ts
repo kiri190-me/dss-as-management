@@ -214,6 +214,80 @@ describe("🔴 「안 바뀜」 — 엑셀 전용만 변환을 다시 시도한�
   });
 });
 
+/**
+ * ============================================================================
+ * 🔴 **두 알림을 한 벌로 잇는다** (2026-12-11 사용자 지적)
+ * ============================================================================
+ * 쓰는 분의 화면에는 이 둘이 **나란히** 서 있었다:
+ *   · 팝업   — 「바뀐 내용이 없어 저장하지 않았습니다.」
+ *   · 노란 칸 — 「엑셀을 PDF 로 바꿔 같은 폴더에 넣었습니다.」
+ * 둘 다 참인데 한 사람 눈에는 **한 사건**이라 모순으로 읽힌다(「이 알림이 뜨는데 pdf는
+ * 만들어 지고 있어」). 🔴 그래서 **지우지 않고 잇는다** — 팝업이 저장 결과 줄 **뒤에**
+ * 변환 결과 줄을 이어 적어, 무슨 일이 있었는지가 한 자리에서 끝난다.
+ *
+ * 🔴 **문장을 폼이 지어내지 않는다.** 이어 붙는 줄은 변환 흐름이 낸 그대로라
+ * 성공이면 「…넣었습니다」, 실패면 그 실패 문장이 저절로 따라온다 — 지어내면
+ * 「만들었습니다」가 실패한 장에도 붙는 날이 온다.
+ * 🔴 **머무는 길에서만** 찬다 — 엑셀 전용이 아닌 장의 알림은 한 글자도 달라지지 않는다.
+ * ============================================================================
+ */
+describe("🔴 「안 바뀜」 알림에 변환 결과를 이어 붙인다", () => {
+  const helper = sliceBetween(form, "async function convertSavedQuoteToPdf(", "async function handleSubmit(");
+  const branch = sliceBetween(submit, 'result.outcome === "UNCHANGED"', 'result.outcome === "APPROVAL_AUTO_REJECTED"');
+
+  test("🔵 무엇을 재는지 — 이어 붙일 줄을 담는 자리가 폼에 있다", () => {
+    assert.ok(
+      form.includes("const [saveNoticeExtraLines, setSaveNoticeExtraLines] = useState<string[]>([]);"),
+      "이어 붙일 줄을 담는 상태가 없다"
+    );
+  });
+
+  test("🔴 팝업은 저장 결과 줄 **뒤에** 잇는다 — 「저장하지 않았습니다」가 여전히 첫 줄이다", () => {
+    assert.ok(
+      form.includes("lines={[QUOTE_SAVE_NOTICE_LINES[saveNotice], ...saveNoticeExtraLines]}"),
+      "알림이 변환 결과를 잇지 않는다"
+    );
+  });
+
+  test("🔴 **머무는 길에서만** 찬다 — 울타리가 그 한 줄에 있다", () => {
+    assert.ok(helper.includes("if (stayHere) setSaveNoticeExtraLines(lines.map((line) => line.text));"), helper);
+    // 채우는 자리는 하나뿐이고, 그 바로 앞이 머무는 길의 울타리다.
+    assert.equal(helper.split("setSaveNoticeExtraLines(lines").length - 1, 1, helper);
+    const at = indexOrFail(helper, "setSaveNoticeExtraLines(lines");
+    assert.ok(helper.slice(0, at).endsWith("if (stayHere) "), helper.slice(0, at).slice(-120));
+  });
+
+  test("🔴 흐름이 낸 줄 그대로다 — 폼이 변환 결과 문장을 **글자로 들고 있지 않다**", () => {
+    for (const sentence of [
+      "엑셀을 PDF 로 바꿔 같은 폴더에 넣었습니다",
+      "PDF 는 다시 만들었습니다",
+      "전에 만든 PDF 가 그대로입니다",
+      "PDF 가 아직 보이지 않습니다",
+    ]) {
+      // 🔵 주석을 걷은 코드로 센다 — 까닭을 적은 머리말에 그 문장이 보기로 들어 있다.
+      assert.equal(code.includes(sentence), false, `폼이 변환 결과 문장을 지어낸다: ${sentence}`);
+    }
+  });
+
+  test("🔴 저장을 시작할 때 **비운다** — 지난번 변환의 말이 이번 알림에 따라붙지 않게", () => {
+    const clear = indexOrFail(submit, "setSaveNoticeExtraLines([]);");
+    const save = indexOrFail(submit, "const result = savedQuote ? await updateQuoteAction(");
+    assert.ok(clear < save, "비우는 자리가 저장 호출보다 뒤다 — 그 사이의 알림이 거짓이 된다");
+  });
+
+  test("🔴 흐름이 던진 길에서도 비운다 — 그 길에는 할 말이 없다", () => {
+    const thrown = sliceBetween(helper, "} catch (pdfError) {", "} finally {");
+    assert.ok(thrown.includes("setPdfNoticeLines([]);"), thrown);
+    assert.ok(thrown.includes("setSaveNoticeExtraLines([]);"), thrown);
+  });
+
+  test("🔴 이어 붙는 줄이 차는 것은 변환을 부른 **뒤**다 — 알림이 그다음이다", () => {
+    const convert = indexOrFail(branch, "await convertSavedQuoteToPdf(");
+    const notice = indexOrFail(branch, 'setSaveNotice("UNCHANGED");');
+    assert.ok(convert < notice, branch);
+  });
+});
+
 describe("🔴 폼은 주소를 만들지 않는다 — 흐름 하나에 맡긴다", () => {
   const helper = sliceBetween(form, "async function convertSavedQuoteToPdf(", "async function handleSubmit(");
 
