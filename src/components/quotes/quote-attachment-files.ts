@@ -411,6 +411,73 @@ export function excelOnlyMissingExcelNotice(params: { isExcelOnly: boolean; exce
   return "수기 견적서 엑셀을 붙여 주세요 — 엑셀 전용 견적서는 붙인 엑셀이 곧 보낸 견적서입니다. 붙이기 전에는 이 장에 견적서 파일이 없습니다(저장은 됩니다).";
 }
 
+// ────────────────────────────────────────────────── 옛 .xls 알림 (2026-12-12)
+
+/**
+ * 「수기 견적서 엑셀」 칸에 옛 `.xls` 를 놓았을 때 미리 알리는 문장.
+ *
+ * ■ 🔴 **거절이 아니다 — 알림이다.** 허용목록은 `["xlsx", "xls"]` 그대로고
+ *   (domain/attachment-allowlist.ts), 바로 위 checkQuoteAttachmentFile 도 `.xls` 에 null 을
+ *   돌려준다. 올리기 · 들고 있기 · 공유폴더 꽂기는 하나도 달라지지 않는다. 이 문장은 칸
+ *   **곁에 붙는 노란 줄**일 뿐이다(QuoteAttachmentParts.tsx 의 QuoteLegacyXlsNotice).
+ *
+ * ■ 🔴 **안 되는 것을 둘 다 적는다**(2026-12-12 사용자 요청 — 「.xls 는 PDF 변환이 안
+ *   됩니다 … .xlsx 로 저장해 올려 주세요」). 쓰는 분의 말은 PDF 변환 하나였지만 실제로는
+ *   **금액 자동 읽기도 안 된다** — 읽개가 옛 형식을 XLS_LEGACY 로 돌려보낸다
+ *   (xlsx/handwritten-quote-reader.ts). 하나만 적으면 `.xlsx` 로 다시 저장한 **뒤에야**
+ *   나머지 하나를 알게 된다.
+ *
+ * ■ 🔴 **「올라가기는 합니다」를 빼지 마라.** 이 줄이 없으면 사람은 올리기가 막힌 줄 알고
+ *   파일을 지운다. 과거 자료는 실제로 `.xls` 이고(운영 공유폴더), 붙여 두는 것 자체는 뜻이
+ *   있다 — 쓰는 분의 말도 「못 올리게 하라」가 아니라 「올려 주세요」였다.
+ *
+ * ■ `.xls` 를 지원하지 않기로 한 것은 2026-12-12 결정이다. 이 문장은 그 결정을 사람이
+ *   **알 수 있게** 하는 자리이지, 결정을 되돌리는 자리가 아니다.
+ */
+export const QUOTE_EXCEL_LEGACY_XLS_NOTICE =
+  ".xls 는 PDF 변환과 금액 자동 읽기가 되지 않습니다 — 엑셀에서 [다른 이름으로 저장] › Excel 통합 문서(.xlsx)로 저장해 올려 주세요. 올라가기는 하므로 이 파일을 지우지 않아도 됩니다.";
+
+/**
+ * 「수기 견적서 엑셀」 칸이 **지금 들고 있는 엑셀의 이름**. 없으면 null.
+ *
+ * 차례가 곧 「사람이 마지막으로 한 일」이다: 방금 고른 것 → 들고 있는 것 → 붙어 있는 것.
+ *
+ * 🔴 **방금 고른 것이 가장 먼저**여야 한다. 수정 화면에서 파일을 바꾸면 올리기가 끝나기
+ * 전까지 칸에는 **옛 파일**이 그대로 있다 — 붙어 있는 것만 보면 `.xls` 를 `.xlsx` 로 바꾸는
+ * 그 몇 초 동안 옛 파일 기준으로 알리게 된다. 그 몇 초가 하필 우리가 사람에게 시킨 바로 그
+ * 일(`.xlsx` 로 다시 올리기)을 하는 순간이다.
+ *
+ * 🔵 붙어 있는 것까지 보는 까닭은 **다시 열었을 때**다. PDF 변환이 실패하는 것은 [저장]
+ * 때라서, 고른 순간뿐 아니라 그 장을 다시 열었을 때도 까닭이 보여야 한다.
+ */
+export function quoteExcelSlotFileName(params: {
+  /** 이 화면에서 방금 고른 엑셀의 이름 — 고른 적이 없거나 빼었으면 null. */
+  justPickedName: string | null;
+  /** 아직 올리지 않고 들고 있는 파일의 이름(새 견적서 · 올리기에 실패한 것). */
+  pendingName: string | null;
+  /** 칸에 붙어 있는 파일의 이름(서버가 준 것 · 방금 올린 것). */
+  attachedName: string | null;
+}): string | null {
+  return params.justPickedName ?? params.pendingName ?? params.attachedName;
+}
+
+/**
+ * 이 이름이 옛 `.xls` 인가 — 맞으면 알릴 문장, 아니면 null.
+ *
+ * 🔴 **끝이 정확히 `.xls` 인 것만**이다. `.xlsx` 에 「안 됩니다」가 붙으면 멀쩡한 파일을
+ * 사람이 다시 저장하려 든다. 판정은 올리기 통로가 쓰는 것과 **같은 함수**
+ * (normalizeFileExtension)로 한다 — 마지막 점 뒤를 소문자로 눕혀 주므로 `A.XLS` 도 같이
+ * 걸리고, `보고서.xlsx` 는 걸리지 않는다. 여기에 정규식을 따로 적으면 두 자리가 갈린다.
+ *
+ * 🔴 읽기 클라이언트의 isLegacyXlsFileName(quote-excel-parse.ts — 옛 `.xls` 는 읽기 통로로
+ * **보내지도 않는다**)과 **같은 답**이어야 한다. 갈리면 「알림은 뜨는데 칸은 채워진다」(또는
+ * 그 반대)가 된다 — quote-attachment-files.test.ts 가 둘을 맞대어 본다.
+ */
+export function legacyXlsQuoteExcelNotice(fileName: string | null): string | null {
+  if (fileName === null) return null;
+  return normalizeFileExtension(fileName) === "xls" ? QUOTE_EXCEL_LEGACY_XLS_NOTICE : null;
+}
+
 // ────────────────────────────────────────────────── 목록 표시
 
 export type QuoteListFileBadge = {

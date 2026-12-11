@@ -531,6 +531,31 @@ export function ExcelOnlyClearLinesDialog({
   );
 }
 
+// ────────────────────────────────────────────────── 옛 .xls 알림 (2026-12-12)
+
+/**
+ * 「수기 견적서 엑셀」 칸에 옛 `.xls` 가 놓였을 때의 알림. 문장은
+ * quote-attachment-files.ts 의 QUOTE_EXCEL_LEGACY_XLS_NOTICE 하나다.
+ *
+ * 🔴 **거절이 아니라 알림이다 — 색도 역할도 다르게 선다.** 칸의 거절 줄은 빨강 ·
+ * `role="alert"` 이고(위 QuoteAttachmentSlotCard 의 error 갈래), 이것은 노랑 ·
+ * `role="status"` 다. 빨강으로 두면 사람이 「안 올라갔다」로 읽고 멀쩡히 붙은 파일을
+ * 지운다 — 그 파일은 올라갔고, 지울 까닭이 없다.
+ *
+ * 색은 칸의 「올리지 못한 파일」 띠와 같은 노란 벌을 쓴다 — 같은 칸 안에서 두 가지 노랑이
+ * 서로 다른 밝기로 서지 않게.
+ */
+export function QuoteLegacyXlsNotice({ text }: { text: string }) {
+  return (
+    <p
+      role="status"
+      className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+    >
+      {text}
+    </p>
+  );
+}
+
 // ────────────────────────────────────────────────── 수기 엑셀로 칸 채우기 (견적서 ①b)
 
 /**

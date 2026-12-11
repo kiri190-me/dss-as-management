@@ -2,9 +2,11 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { quoteSupplyAmountOf } from "@/lib/domain/quote-list";
+import { isLegacyXlsFileName } from "./quote-excel-parse";
 import {
   EXCEL_ONLY_NO_SIGNED_PDF_TEXT,
   QUOTE_ATTACHMENT_SLOTS,
+  QUOTE_EXCEL_LEGACY_XLS_NOTICE,
   checkQuoteAttachmentFile,
   countQuoteLinesForExcelOnly,
   createdWithAttachmentFailuresText,
@@ -15,6 +17,7 @@ import {
   formatQuoteAttachmentUploadedAt,
   hasQuoteLines,
   isQuoteExcelAttachedOrQueued,
+  legacyXlsQuoteExcelNotice,
   pendingQuoteAttachmentQueue,
   planExcelOnlyToggle,
   quoteAttachmentDeleteText,
@@ -23,6 +26,7 @@ import {
   quoteAttachmentUploadProgressText,
   quoteAttachmentUploadUrl,
   quoteAttachmentViewUrl,
+  quoteExcelSlotFileName,
   quoteListAmountNote,
   quoteListFileBadges,
   resolveQuoteSlotFile,
@@ -382,6 +386,100 @@ describe("엑셀 전용 — 엑셀이 없다는 안내", () => {
       true
     );
     assert.equal(excelOnlyMissingExcelNotice({ isExcelOnly: false, excelAttachedOrQueued: false }), null);
+  });
+});
+
+describe("옛 .xls 알림 (2026-12-12) — 막지 않고 미리 알린다", () => {
+  const XLS = "DSS 2026-077 수기.xls";
+
+  test("🔵 무엇을 재는가 — 안 되는 것 **둘**과 「올라가기는 한다」가 한 문장에 다 있다", () => {
+    const text = QUOTE_EXCEL_LEGACY_XLS_NOTICE;
+    assert.ok(text.includes("PDF 변환"), text);
+    // 🔴 쓰는 분의 말은 PDF 하나였지만 금액 자동 읽기도 안 된다 — 둘 다 적어야 정직하다.
+    assert.ok(text.includes("금액 자동 읽기"), text);
+    assert.ok(text.includes(".xlsx"), text);
+    // 🔴 이 말이 빠지면 사람은 올리기가 막힌 줄 알고 멀쩡히 붙은 파일을 지운다.
+    assert.ok(text.includes("올라가기는 하므로"), text);
+    assert.ok(text.includes("지우지 않아도 됩니다"), text);
+  });
+
+  test("🔴 끝이 정확히 .xls 인 것만 — .xlsx 는 한 글자도 달라지지 않는다", () => {
+    assert.equal(legacyXlsQuoteExcelNotice(XLS), QUOTE_EXCEL_LEGACY_XLS_NOTICE);
+    assert.equal(legacyXlsQuoteExcelNotice("DSS 2026-077 수기.XLS"), QUOTE_EXCEL_LEGACY_XLS_NOTICE);
+    assert.equal(legacyXlsQuoteExcelNotice("옛것.xlsx.xls"), QUOTE_EXCEL_LEGACY_XLS_NOTICE);
+    for (const name of ["DSS 2026-077 수기.xlsx", "견적.XLSX", "견적.xlsm", "견적.xls.xlsx", "견적", "견적.pdf"]) {
+      assert.equal(legacyXlsQuoteExcelNotice(name), null, name);
+    }
+    assert.equal(legacyXlsQuoteExcelNotice(null), null);
+  });
+
+  test("🔴 **거절이 아니다** — 같은 이름이 사전 검사는 그대로 통과한다", () => {
+    assert.equal(checkQuoteAttachmentFile({ name: XLS, size: 10 }, "QUOTE_EXCEL"), null);
+    assert.equal(checkQuoteAttachmentFile({ name: XLS, size: 20 * MB }, "QUOTE_EXCEL"), null);
+    assert.notEqual(legacyXlsQuoteExcelNotice(XLS), null);
+    // 서버 거절 문구도 그대로다 — 허용목록은 xlsx · xls 둘이다(위 「사전 검사」 시험).
+    assert.equal(
+      checkQuoteAttachmentFile({ name: "견적.csv", size: 10 }, "QUOTE_EXCEL"),
+      "수기 견적서는 엑셀(xlsx · xls)로만 올릴 수 있습니다"
+    );
+  });
+
+  test("🔴 읽기 클라이언트의 판정과 **같은 답**이다 — 갈리면 「알림은 뜨는데 칸은 채워진다」", () => {
+    for (const name of [
+      XLS,
+      "DSS 2026-077 수기.XLS",
+      "DSS 2026-077 수기.xlsx",
+      "견적.XLSX",
+      "옛것.xlsx.xls",
+      "견적.xls.xlsx",
+      "견적.xlsm",
+      "견적",
+      " 띄어쓴 이름.xls ",
+    ]) {
+      assert.equal(legacyXlsQuoteExcelNotice(name) !== null, isLegacyXlsFileName(name), name);
+    }
+    /**
+     * 🔵 **딱 하나 갈리는 자리** — 이름 전체가 `.xls` 인 파일. 확장자를 뽑는 쪽은 점 앞이
+     * 비어 있어 null 로 돌려보내고(normalizeFileExtension), 읽기 클라이언트의 정규식은
+     * 참이라고 한다. 그 파일은 **칸에 들어오지 못하므로** 알림이 볼 일도 없다 — 사전 검사가
+     * 먼저 거절한다. 그 사실을 여기서 못 박아 둔다(갈림이 드러나는 유일한 길을 막는 것이다).
+     */
+    assert.equal(legacyXlsQuoteExcelNotice(".xls"), null);
+    assert.equal(isLegacyXlsFileName(".xls"), true);
+    assert.equal(
+      checkQuoteAttachmentFile({ name: ".xls", size: 10 }, "QUOTE_EXCEL"),
+      "수기 견적서는 엑셀(xlsx · xls)로만 올릴 수 있습니다"
+    );
+  });
+
+  test("🔴 칸이 들고 있는 이름 — 방금 고른 것 → 들고 있는 것 → 붙어 있는 것", () => {
+    // 아무것도 없으면 null — 빈 칸에는 알릴 것이 없다.
+    assert.equal(
+      quoteExcelSlotFileName({ justPickedName: null, pendingName: null, attachedName: null }),
+      null
+    );
+    // 다시 연 장: 붙어 있는 파일이 말한다(PDF 변환은 [저장] 때 실패하므로 그때도 까닭이 보여야 한다).
+    assert.equal(
+      quoteExcelSlotFileName({ justPickedName: null, pendingName: null, attachedName: XLS }),
+      XLS
+    );
+    // 새 견적서: 들고 있는 것이 붙어 있는 것보다 앞선다.
+    assert.equal(
+      quoteExcelSlotFileName({ justPickedName: null, pendingName: "든것.xls", attachedName: "붙은것.xlsx" }),
+      "든것.xls"
+    );
+    /**
+     * 🔴 **바꾸는 그 몇 초** — 수정 화면에서 `.xls` 를 `.xlsx` 로 바꾸면 올리기가 끝나기
+     * 전까지 칸에는 옛 `.xls` 가 그대로 있다. 방금 고른 것을 먼저 보지 않으면 하필 우리가
+     * 시킨 그 일을 하는 순간에 옛 알림이 그대로 선다.
+     */
+    const name = quoteExcelSlotFileName({
+      justPickedName: "새로 저장한 것.xlsx",
+      pendingName: null,
+      attachedName: XLS,
+    });
+    assert.equal(name, "새로 저장한 것.xlsx");
+    assert.equal(legacyXlsQuoteExcelNotice(name), null);
   });
 });
 

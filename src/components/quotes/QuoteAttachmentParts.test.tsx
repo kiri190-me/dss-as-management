@@ -7,11 +7,16 @@ import {
   QuoteAttachmentDeleteDialog,
   QuoteAttachmentSlotsView,
   QuoteFileBadges,
+  QuoteLegacyXlsNotice,
   type PendingFileLike,
   type QuoteAttachmentSlotsMode,
 } from "./QuoteAttachmentParts";
 import type { QuoteAttachmentSlotCategory } from "@/lib/domain/attachment-category";
-import type { QuoteAttachmentSlotFileView, ResolvedQuoteSlots } from "./quote-attachment-files";
+import {
+  QUOTE_EXCEL_LEGACY_XLS_NOTICE,
+  type QuoteAttachmentSlotFileView,
+  type ResolvedQuoteSlots,
+} from "./quote-attachment-files";
 
 /**
  * ============================================================================
@@ -47,6 +52,7 @@ function renderSlots(props: {
   busyCategory?: QuoteAttachmentSlotCategory | null;
   statusText?: string | null;
   notice?: string | null;
+  slotDetails?: Partial<Record<QuoteAttachmentSlotCategory, React.ReactNode>>;
 }): string {
   return renderToStaticMarkup(
     <QuoteAttachmentSlotsView
@@ -62,6 +68,7 @@ function renderSlots(props: {
       onRetry={() => {}}
       onClearPending={() => {}}
       onRequestDelete={() => {}}
+      slotDetails={props.slotDetails ?? {}}
     />
   );
 }
@@ -184,6 +191,54 @@ describe("엑셀 전용 안내 · 방금 한 일", () => {
   test("방금 한 일의 한 줄", () => {
     const html = renderSlots({ mode: "saved", statusText: "「결재 견적서 PDF」 파일을 올렸습니다." });
     assert.ok(html.includes('role="status"') && html.includes("파일을 올렸습니다."), html);
+  });
+});
+
+describe("옛 .xls 알림 (2026-12-12) — 막지 않고 미리 알린다", () => {
+  const LEGACY_XLS_FILE: QuoteAttachmentSlotFileView = {
+    id: "att-xls",
+    originalFileName: "DSS 2026-077 수기.xls",
+    fileSize: 4096,
+    uploadedAt: "2026-12-12T01:00:00.000Z",
+    uploadedByName: "홍길동",
+  };
+  const legacyNotice = <QuoteLegacyXlsNotice text={QUOTE_EXCEL_LEGACY_XLS_NOTICE} />;
+
+  test("🔴 **거절이 아니라 알림이다** — 노랑 · role=status, 빨간 거절 줄이 아니다", () => {
+    const html = renderToStaticMarkup(legacyNotice);
+    assert.ok(html.includes(QUOTE_EXCEL_LEGACY_XLS_NOTICE), html);
+    assert.ok(html.includes('role="status"'), html);
+    // 칸의 거절 줄은 빨강 · role="alert" 이다 — 이것이 그 벌을 입으면 사람이 파일을 지운다.
+    assert.ok(!html.includes('role="alert"'), html);
+    assert.ok(html.includes("border-amber-300") && html.includes("text-amber-900"), html);
+    assert.ok(!/text-red-|border-red-/.test(html), html);
+  });
+
+  test("🔴 「수기 견적서 엑셀」 칸 안에 한 번만 선다 — 올리기 단추는 그대로다", () => {
+    const html = renderSlots({
+      mode: "saved",
+      slots: { SIGNED_QUOTE_PDF: PDF_FILE, QUOTE_EXCEL: LEGACY_XLS_FILE },
+      slotDetails: { QUOTE_EXCEL: legacyNotice },
+    });
+    assert.equal(count(html, QUOTE_EXCEL_LEGACY_XLS_NOTICE), 1, html);
+    assert.ok(html.indexOf("수기 견적서 엑셀") < html.indexOf(QUOTE_EXCEL_LEGACY_XLS_NOTICE), "결재 PDF 칸 쪽에 섰다");
+    /**
+     * 🔴 **올라간 파일이다** — 이름 · [내려받기] · [바꾸기] · [지우기]가 그대로 있다.
+     * 알림만 늘었지 칸이 잠기거나 비지 않았다는 것을 화면에서 잰다.
+     */
+    assert.ok(html.includes("DSS 2026-077 수기.xls"), html);
+    assert.ok(html.includes(">내려받기<") && html.includes(">바꾸기<") && html.includes(">지우기<"), html);
+    assert.ok(!html.includes('role="alert"'), html);
+  });
+
+  test("🔵 알림이 없으면 그 자리는 엑셀 읽기 알림 그대로다 — .xlsx 장은 안 달라진다", () => {
+    const html = renderSlots({
+      mode: "saved",
+      slots: { QUOTE_EXCEL: EXCEL_FILE },
+      slotDetails: { QUOTE_EXCEL: <p>엑셀에서 빈 칸 3개를 채웠습니다</p> },
+    });
+    assert.ok(html.includes("엑셀에서 빈 칸 3개를 채웠습니다"), html);
+    assert.ok(!html.includes("PDF 변환과 금액 자동 읽기"), html);
   });
 });
 

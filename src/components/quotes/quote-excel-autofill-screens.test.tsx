@@ -67,7 +67,32 @@ describe("훅 — 「수기 견적서 엑셀」을 고른 순간을 폼에 알�
   });
 
   test("엑셀 읽기 알림은 「수기 견적서 엑셀」 칸에만 붙는다", () => {
-    assert.ok(section.includes("slotDetails={{ QUOTE_EXCEL: excelSlotDetails }}"), section);
+    /**
+     * 🔴 2026-12-12 부터 그 자리에 **갈래가 하나 생겼다** — 옛 `.xls` 면 읽기 알림 대신 옛
+     * `.xls` 알림을 세운다(quote-attachment-files.test.ts 의 「옛 .xls 알림」 · 아래 시험).
+     * 재는 것은 그대로다: `slotDetails` 의 열쇠가 **QUOTE_EXCEL 하나뿐**이라는 것 — 어느
+     * 갈래로 가든 결재 PDF 칸에는 아무것도 붙지 않는다.
+     */
+    assert.ok(
+      section.includes(
+        "slotDetails={{ QUOTE_EXCEL: controller.legacyXlsNotice !== null ? ( <QuoteLegacyXlsNotice text={controller.legacyXlsNotice} /> ) : ( excelSlotDetails ), }}"
+      ),
+      section
+    );
+  });
+
+  test("🔴 옛 .xls 면 읽기 알림을 **대신한다** — 같은 말이 두 번 서지 않게", () => {
+    /**
+     * `.xls` 일 때 읽기 알림이 내는 줄은 「옛 엑셀 형식이라 칸을 채우지 못했습니다 — …」
+     * 하나뿐이다(quote-excel-autofill.ts 의 XLS_LEGACY 갈래). 그것과 옛 `.xls` 알림을
+     * 나란히 세우면 한 사람 눈에 **두 가지 문제**로 보인다 — 그래서 둘 중 하나만 선다.
+     */
+    // 끝 표시는 그 조각 **다음**에 오는 JSX 다 — `/>` 로 자르면 알림 조각 자체에서 끊긴다.
+    const slot = sliceBetween(section, "slotDetails={{", "{controller.deleteTarget");
+    assert.ok(slot.includes("? ( <QuoteLegacyXlsNotice"), slot);
+    assert.ok(slot.includes(": ( excelSlotDetails )"), slot);
+    // 🔵 「대신」이지 「나란히」가 아니다 — 둘을 같은 조각(fragment)에 담지 않았다.
+    assert.ok(!/<>|React\.Fragment/.test(slot), slot);
   });
 });
 

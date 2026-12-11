@@ -201,7 +201,17 @@ describe("편집 화면 — 🔴 받기가 있던 자리", () => {
   });
 
   test("「수기 견적서 엑셀」 칸을 다시 그려 오는 길은 살아 있다 — 결재 PDF 올리기가 쓴다", () => {
-    assert.ok(section.includes("function reloadAfterIssue() { setStatusText(null); setArchiveNotice([]); refreshServerSlots(); }"));
+    /**
+     * 🔴 2026-12-12 에 **한 줄이 늘었다** — 서버가 엑셀 칸을 바꿨을 수 있으니 옛 `.xls`
+     * 알림이 보는 「방금 고른 이름」도 같이 비운다(QuoteAttachmentsSection 의 그 자리).
+     * 재는 것은 그대로다: 앞서 한 일의 한 줄 둘을 걷고 **서버 칸을 다시 그려 온다**.
+     */
+    assert.ok(
+      section.includes(
+        "function reloadAfterIssue() { setStatusText(null); setArchiveNotice([]); setPickedExcelName(null); refreshServerSlots(); }"
+      ),
+      sliceBetween(section, "function reloadAfterIssue()", "return {")
+    );
   });
 });
 

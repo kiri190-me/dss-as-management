@@ -9,9 +9,11 @@ import {
   checkQuoteAttachmentFile,
   excelOnlyMissingExcelNotice,
   isQuoteExcelAttachedOrQueued,
+  legacyXlsQuoteExcelNotice,
   pendingQuoteAttachmentQueue,
   quoteAttachmentDeletedText,
   quoteAttachmentUploadedText,
+  quoteExcelSlotFileName,
   resolveQuoteSlots,
   signedPdfForPreview,
   withPendingQuoteAttachment,
@@ -26,7 +28,7 @@ import {
   type QueuedQuoteAttachmentsOutcome,
 } from "./quote-attachment-upload";
 import { quoteUploadArchiveNoticeLines, type QuoteIssueNoticeLine } from "./quote-issue-messages";
-import { QuoteAttachmentDeleteDialog, QuoteAttachmentSlotsView } from "./QuoteAttachmentParts";
+import { QuoteAttachmentDeleteDialog, QuoteAttachmentSlotsView, QuoteLegacyXlsNotice } from "./QuoteAttachmentParts";
 import { QuoteIssueNoticeLines } from "./QuoteIssueButton";
 
 /**
@@ -78,6 +80,11 @@ export type QuoteAttachmentsController = {
   isDeleting: boolean;
   /** 엑셀 칸이 차 있거나 새 견적서가 들고 있다 — 엑셀 전용 안내를 끈다. */
   excelAttachedOrQueued: boolean;
+  /**
+   * 「수기 견적서 엑셀」 칸의 엑셀이 옛 `.xls` 일 때 알릴 문장(2026-12-12). 아니면 null.
+   * 🔴 **거절이 아니다** — 올리기는 그대로 되고 errors 에도 들어가지 않는다.
+   */
+  legacyXlsNotice: string | null;
   /** 겹쳐 뜬 미리보기(엑셀 전용)에 보일 결재 PDF. */
   signedPdfForPreview: QuotePrintSignedPdf | null;
   pickFile: (category: QuoteAttachmentSlotCategory, file: File) => void;
@@ -132,6 +139,16 @@ export function useQuoteAttachments({
   const [deleteTarget, setDeleteTarget] = useState<QuoteAttachmentSlotCategory | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  /**
+   * 이 화면에서 「수기 견적서 엑셀」 칸에 **방금 고른** 파일의 이름(2026-12-12 옛 .xls 알림).
+   * 칸 · 들고 있는 파일보다 **먼저** 보는 값이다 — 수정 화면에서 파일을 바꾸면 올리기가
+   * 끝나기 전까지 칸에는 옛 파일이 그대로라, 그 몇 초 동안 옛 이름으로 알리게 된다
+   * (quote-attachment-files.ts 의 quoteExcelSlotFileName).
+   *
+   * 🔴 칸이 비는 길에서는 **같이 비운다** — [빼기] · 지우기 · 서버 칸 다시 읽기. 안 비우면
+   * 빈 칸에 「.xls 는 …」이 남는다.
+   */
+  const [pickedExcelName, setPickedExcelName] = useState<string | null>(null);
 
   const slots = resolveQuoteSlots(serverSlots, localChanges);
   const isNewQuote = quoteId === null;
@@ -181,6 +198,10 @@ export function useQuoteAttachments({
   function pickFile(category: QuoteAttachmentSlotCategory, file: File) {
     // 형식 · 20MB 는 보내기 전에 막는다(서버가 다시 본다).
     const rejection = checkQuoteAttachmentFile(file, category);
+    // 🔴 옛 .xls 알림이 볼 이름(2026-12-12). **거절된 파일은 칸에 들어가지 않으므로** 이름도
+    // 비운다 — 그래야 알림이 칸에 실제로 있는 파일을 말한다. `.xls` 는 여기서 거절되지
+    // 않는다(허용목록 그대로) — 이 줄은 막는 자리가 아니라 **알릴 이름을 적어 두는 자리**다.
+    if (category === "QUOTE_EXCEL") setPickedExcelName(rejection === null ? file.name : null);
     if (rejection !== null) {
       if (quoteId !== null) setPending((prev) => withPendingQuoteAttachment(prev, category, null));
       setSlotError(category, `${file.name}: ${rejection}`);
@@ -206,6 +227,8 @@ export function useQuoteAttachments({
   function clearPending(category: QuoteAttachmentSlotCategory) {
     setPending((prev) => withPendingQuoteAttachment(prev, category, null));
     setSlotError(category, null);
+    // 들고 있던 것을 빼면 방금 고른 이름도 지난 일이다 — 칸에 붙어 있는 파일로 돌아간다.
+    if (category === "QUOTE_EXCEL") setPickedExcelName(null);
   }
 
   function requestDelete(category: QuoteAttachmentSlotCategory) {
@@ -242,6 +265,8 @@ export function useQuoteAttachments({
       setDeleteTarget(null);
       setStatusText(quoteAttachmentDeletedText(category));
       setArchiveNotice([]);
+      // 칸이 비었다 — 방금 고른 이름도 같이 비운다(빈 칸에 「.xls 는 …」이 남지 않게).
+      if (category === "QUOTE_EXCEL") setPickedExcelName(null);
     } catch {
       setDeleteError(DELETE_FAILED_MESSAGE);
     } finally {
@@ -279,9 +304,18 @@ export function useQuoteAttachments({
     return outcome;
   }
 
+  /**
+   * 🔵 `setPickedExcelName(null)` — 서버가 「수기 견적서 엑셀」 칸을 바꿨을 수 있으니 「방금
+   * 고른 이름」은 더 믿을 것이 못 된다. 비워서 옛 `.xls` 알림이 **서버 칸이 말하는 파일**을
+   * 보게 한다(안 비우면 서버가 갈아 끼운 뒤에도 옛 이름으로 알린다).
+   *
+   * 🔴 몸통의 글자를 이웃 시험이 그대로 읽는다(quote-issue-screens.test.ts) — 까닭은 몸통이
+   * 아니라 여기 적는다.
+   */
   function reloadAfterIssue() {
     setStatusText(null);
     setArchiveNotice([]);
+    setPickedExcelName(null);
     refreshServerSlots();
   }
 
@@ -301,6 +335,13 @@ export function useQuoteAttachments({
       excelSlot: slots.QUOTE_EXCEL,
       hasPendingExcel: pending.QUOTE_EXCEL !== undefined,
     }),
+    legacyXlsNotice: legacyXlsQuoteExcelNotice(
+      quoteExcelSlotFileName({
+        justPickedName: pickedExcelName,
+        pendingName: pending.QUOTE_EXCEL?.name ?? null,
+        attachedName: slots.QUOTE_EXCEL?.originalFileName ?? null,
+      })
+    ),
     signedPdfForPreview: signedPdfForPreview({
       isNewQuote,
       slot: slots.SIGNED_QUOTE_PDF,
@@ -355,7 +396,23 @@ export default function QuoteAttachmentsSection({
         onRetry={controller.retry}
         onClearPending={controller.clearPending}
         onRequestDelete={controller.requestDelete}
-        slotDetails={{ QUOTE_EXCEL: excelSlotDetails }}
+        /*
+          🔴 옛 `.xls` 면 **엑셀 읽기 알림 대신** 이 줄 하나만 세운다(2026-12-12).
+          둘을 나란히 두지 않는 까닭: `.xls` 일 때 읽기 알림이 내는 줄은 「옛 엑셀 형식이라
+          칸을 채우지 못했습니다 — …」 **하나뿐이고**(quote-excel-autofill.ts 의
+          XLS_LEGACY 갈래 · 읽기 클라이언트가 통로로 보내지도 않는다), 그 말은 이 알림이
+          말하는 둘 중 하나와 같다. 나란히 세우면 사람이 **두 가지 문제**로 읽는다.
+          이 알림은 그 줄의 내용을 담고 **PDF 변환이 안 된다는 것까지** 말하므로, 가리는
+          동안 잃는 말이 없다.
+        */
+        slotDetails={{
+          QUOTE_EXCEL:
+            controller.legacyXlsNotice !== null ? (
+              <QuoteLegacyXlsNotice text={controller.legacyXlsNotice} />
+            ) : (
+              excelSlotDetails
+            ),
+        }}
       />
       {controller.deleteTarget !== null && deleteFile ? (
         <QuoteAttachmentDeleteDialog
