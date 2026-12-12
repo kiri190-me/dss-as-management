@@ -2,13 +2,14 @@ import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
 import {
   setDate,
-  setFormula,
   setFormulaCachedValue,
   setInlineString,
   setIsoDate,
   setNumber,
 } from "./sheet-patch";
-import { clearCellIfPresent } from "./quote-sheet-layout";
+// 🔴 품목 줄의 금액 칸은 **양식 셋과 같은 통로**로 적는다 — `setAmountFormula` 하나가
+//    「장에 금액이 있으면 계산값도 함께」를 들고 있다(quote-sheet-layout.ts).
+import { clearCellIfPresent, setAmountFormula } from "./quote-sheet-layout";
 // 🔴 부가세·합계의 셈은 **가져다 쓴다** — 양식 넷이 같은 셈을 해야 한다
 //    (quote-template.ts 의 quoteAmountsOf). 여기 다시 적으면 세율이 두 벌이 된다.
 import { quoteAmountsOf } from "./quote-template";
@@ -87,8 +88,16 @@ import {
  * 열자마자 모든 수식을 다시 계산해 우리 값을 덮으므로 틀린 값이 눈에 남아 있을
  * 시간이 없다(workbook-parts.ts · 그 설정을 시험이 못 박고 있다).
  *
- * 🔵 **품목 줄의 금액 칸은 여전히 수식만이다** — 아래 fillSheet 의 같은 자리에
- * 까닭을 적어 두었다.
+ * ── 🔴 품목 줄의 금액 칸도 계산값을 함께 적는다 (2026-12-12) ────────────
+ * 같은 날 같은 까닭이나 **통로가 다르다.** 합계 넷의 수식은 양식이 들고 있는 것이라
+ * 바이트 그대로 옮겨야 하지만, 품목 줄의 금액 칸은 **양식에서 빈 칸**이다
+ * (`<c r="H27" s="53"/>` — 수식도 값도 없다, 2026-12-12 실측). 거기 적히는
+ * `F{줄}*G{줄}` 은 애초에 **우리가 쓰는 수식**이라 지킬 양식 글자가 없고, 그래서
+ * 양식 셋과 같은 통로인 `setAmountFormula` 를 그대로 쓴다 — 「장에 금액이 있으면
+ * 계산값도 함께 적는다」는 판단이 양식 넷에서 하나여야 한다(quote-sheet-layout.ts).
+ *
+ * 왜 적는가: 계산값이 없으면 **Excel 아닌 눈**(미리보기 격자)에 품목의 「합계」 열만
+ * 통째로 빈 칸으로 보인다. 표 아래 합계 넷만 숫자가 찍힌 문서가 그 꼴이었다.
  *
  * ── 고정 문구는 읽지도 쓰지도 않는다 ────────────────────────────────────
  * 은행계좌(C20) · 회사 정보(3~10행)는 양식 그대로 나간다.
@@ -284,6 +293,25 @@ function fillSheet(sheetXml: string, input: CableQuoteInput, isoDates: boolean):
     if (value !== undefined) xml = setInlineString(xml, cell, value.trim());
   }
 
+  // ── 이 장에 금액이 있는가 ─────────────────────────────────────────
+  /**
+   * 🔴 **품목 줄과 합계 넷이 같은 답을 써야 한다** — 그래서 가름은 여기 한 번뿐이다.
+   * 품목 줄에는 계산값이 박혔는데 합계는 비어 있는(또는 그 반대의) 문서가 나가면
+   * 보는 사람이 어느 쪽을 믿어야 할지 알 수 없다.
+   *
+   * 금액이 없으면 `null` 이고, 그러면 금액 칸에 **계산값을 하나도 남기지 않는다.**
+   * 0 을 박으면 「아직 안 적었다」와 「0원 견적」이 뒤섞이고, 계산값이 없는 칸은 읽는
+   * 쪽이 **「모른다」**로 읽어 사람에게 묻는다(`setAmountFormula` 의 약속). 금액이
+   * 없는 장은 실제로 만들어진다 — 설명 줄만 적어 보내는 견적서가 있다.
+   *
+   * 🔴 부가세 수식이 `H44*10%` 다. Excel 의 후위 `%` 는 **100 으로 나누는**
+   * 연산자라 `H44*0.1` 과 같은 셈이고, 그래서 양식 셋과 같은 `quoteAmountsOf` 를
+   * 그대로 쓴다 — 세율을 여기 따로 적으면 두 벌이 되고 한쪽만 고쳐지는 날이 온다.
+   * (합계 `H46=H44+H45` 도 그 함수의 `supply + vat` 와 같은 셈이다.)
+   */
+  const supply = totalCableQuoteAmount(input.lines);
+  const amounts = supply > 0 ? quoteAmountsOf(supply) : null;
+
   // ── 품목 표 ───────────────────────────────────────────────────────
   // 번호는 **품목 줄만** 센다. 설명 줄은 번호를 받지 않으므로, 설명 줄이 사이에
   // 끼어도 품목은 `1) 2) 3)` 으로 이어진다.
@@ -318,28 +346,39 @@ function fillSheet(sheetXml: string, input: CableQuoteInput, isoDates: boolean):
     xml = setNumber(xml, `${CABLE_QUOTE_COLUMNS.unitPrice}${row}`, line.unitPrice);
     /**
      * 합계 칸은 **수식**이다(`=F27*G27`). 사용자가 손으로 쓰던 모양 그대로이고,
-     * 받아 본 사람이 수량이나 단가를 고치면 합계와 총액이 따라 움직인다 — 값으로
+     * 받아 본 사람이 수량이나 단가를 고치면 합계와 총액이 따라 움직인다 — 숫자만
      * 박아 두면 그 자리만 옛 금액으로 남아 **문서 안에서 서로 어긋난다.**
      *
-     * 🔴 **품목 줄에는 계산값(`<v>`)을 적지 않는다 — 합계 넷과 다르다**(2026-12-12).
-     * 그날 사용자가 고치기로 한 것은 **합계 넷**이다(머리말). 그 넷에는 양식에서 온
-     * 낡은 `<v>0</v>` 이 박혀 있어 Excel 없이 보면 **「합계 0원」이라는 틀린 값**이
-     * 보였고, 품목 줄의 금액 칸은 애초에 계산값이 없어 **빈 칸**으로 보인다 —
-     * 틀린 값과 빈 칸은 급이 다르다.
+     * 🔴 **수식과 계산값을 함께 적는다**(2026-12-12). 계산값이 없으면 Excel 아닌
+     * 눈(미리보기 격자)에 품목의 「합계」 열만 통째로 빈 칸으로 보였다.
      *
-     * 🔵 그래서 Excel 아닌 눈(미리보기 격자)으로 보면 **품목의 합계 열은 비어 있고
-     * 표 아래 합계 넷만 숫자가 찍힌다.** 거기까지 채울지는 아직 정해지지 않았다.
-     * 양식 셋(제너레이터 내자 · O/H · 매쳐)이 품목 줄까지 계산값을 적는 까닭은
-     * 「앱이 만들어 준 엑셀을 사람이 그대로 다시 올린다」인데(quote-template.ts
-     * 머리말), 🔴 **케이블은 그 읽개가 아예 못 읽는다** — 시트 이름도 D열 머리글도
-     * 읽개가 아는 셋 중 어느 것과도 맞지 않아 「견적서 시트를 찾지 못했습니다」로
-     * 끝난다(handwritten-quote-reader.ts 의 SHEET_NAME_FORMS · FORM_HEADERS,
-     * 2026-12-12 실측). 그 까닭이 여기엔 없다는 뜻이다.
+     * 🔴 **합계 넷과는 통로가 다르다.** 그 넷은 양식이 들고 있는 수식을 바이트 그대로
+     * 지켜야 해서 `setFormulaCachedValue` 로 값만 갈아 끼우지만, 이 칸은 **양식에서
+     * 수식도 값도 없는 빈 칸**이고(`<c r="H27" s="53"/>`, 2026-12-12 실측) 여기 적히는
+     * 식은 우리 것이다. 그래서 양식 셋과 같은 통로인 `setAmountFormula` 를 쓴다 —
+     * 「장에 금액이 있으면 계산값도 함께」가 네 양식에서 한 벌이어야 한다.
+     *
+     * 🔴 계산값을 적을지는 **장 전체**가 정한다(위 `amounts`) — 한 줄씩 보지 않는다.
+     * 금액이 있는 장 안에서 한 줄만 0원인 것은 **적힌 0원**이라 계산값도 0 이다
+     * (양식 셋의 `fillPartRows` 와 같은 약속). 단가를 다 0 으로 적은 장이어야
+     * 수식만 남는다.
+     *
+     * 🔵 설명 줄은 여기까지 오지 않는다(위에서 `return`). 금액이 없는 줄에 계산값이
+     * 남지 않는 것은 그래서다 — 줄 첫머리에서 여섯 칸을 비우고 그대로 둔다.
+     *
+     * 🔵 양식 셋이 품목 줄까지 계산값을 적는 까닭 하나는 「앱이 만들어 준 엑셀을
+     * 사람이 그대로 다시 올린다」인데(quote-template.ts 머리말), 🔴 **케이블은 그
+     * 읽개가 아예 못 읽는다** — 시트 이름도 D열 머리글도 읽개가 아는 셋 중 어느
+     * 것과도 맞지 않아 「견적서 시트를 찾지 못했습니다」로 끝난다
+     * (handwritten-quote-reader.ts 의 SHEET_NAME_FORMS · FORM_HEADERS, 2026-12-12
+     * 실측). 여기서 계산값을 적는 까닭은 그것이 아니라 **사람 눈**이다.
      */
-    xml = setFormula(
+    xml = setAmountFormula(
       xml,
       `${CABLE_QUOTE_COLUMNS.amount}${row}`,
-      `${CABLE_QUOTE_COLUMNS.quantity}${row}*${CABLE_QUOTE_COLUMNS.unitPrice}${row}`
+      `${CABLE_QUOTE_COLUMNS.quantity}${row}*${CABLE_QUOTE_COLUMNS.unitPrice}${row}`,
+      // 🔴 수식 그대로 `수량 × 단가` — 여기서 다른 셈을 하면 문서 안에서 어긋난다.
+      amounts === null ? null : line.quantity * line.unitPrice
     );
   });
 
@@ -352,21 +391,12 @@ function fillSheet(sheetXml: string, input: CableQuoteInput, isoDates: boolean):
 
   // ── 합계 넷 ───────────────────────────────────────────────────────
   /**
-   * 🔴 **수식은 안 건드리고 계산값만** 갈아 끼운다(머리말의 '합계 넷').
+   * 🔴 **수식은 안 건드리고 계산값만** 갈아 끼운다(머리말의 '합계 넷'). 품목 줄과
+   * 달리 이 넷의 수식은 **양식이 들고 있는 것**이라 바이트 그대로 지킨다.
    *
-   * 금액이 없으면 `null` 이다 — 양식에서 온 `<v>0</v>` 을 **걷어낸다.** 0 을 남기면
-   * 「아직 안 적었다」와 「0원 견적」이 뒤섞이고, 계산값이 없는 칸은 읽는 쪽이
-   * 「모른다」로 읽어 사람에게 묻는다(양식 셋이 쓰는 `setAmountFormula` 와 같은 약속).
-   * 품목 줄이 하나도 없는 장이 실제로 만들어진다 — 설명 줄만 적어 보내는 견적서가
-   * 있다(위 '설명 줄만 있는 견적서').
-   *
-   * 🔴 부가세 수식이 `H44*10%` 다. Excel 의 후위 `%` 는 **100 으로 나누는**
-   * 연산자라 `H44*0.1` 과 같은 셈이고, 그래서 양식 셋과 같은 `quoteAmountsOf` 를
-   * 그대로 쓴다 — 세율을 여기 따로 적으면 두 벌이 되고 한쪽만 고쳐지는 날이 온다.
-   * (합계 `H46=H44+H45` 도 그 함수의 `supply + vat` 와 같은 셈이다.)
+   * 금액이 없으면 `null` 이다 — 양식에서 온 `<v>0</v>` 을 **걷어낸다**(가름은 위
+   * `amounts` 에서 한 번 했다. 품목 줄이 쓰는 답과 같아야 한다).
    */
-  const supply = totalCableQuoteAmount(input.lines);
-  const amounts = supply > 0 ? quoteAmountsOf(supply) : null;
   xml = setFormulaCachedValue(xml, CABLE_QUOTE_CELLS.amount, amounts?.supply ?? null);
   xml = setFormulaCachedValue(xml, CABLE_QUOTE_TOTAL_CELLS.supply, amounts?.supply ?? null);
   xml = setFormulaCachedValue(xml, CABLE_QUOTE_TOTAL_CELLS.vat, amounts?.vat ?? null);
@@ -430,6 +460,9 @@ export function validateCableQuoteInput(input: CableQuoteInput): void {
  * 것은 여전히 양식의 수식이고(`SUM(H26:H43)` — 우리는 그 글자를 안 건드린다), 이
  * 값은 그 수식이 **낼 값**으로 `<v>` 에만 들어간다. 그래서 여기 셈이 양식의 수식과
  * 어긋나면 Excel 로 열기 전과 후의 금액이 달라진다.
+ *
+ * 🔴 **0 인지 아닌지가 품목 줄의 계산값까지 정한다**(fillSheet 의 `amounts`) — 이
+ * 값이 0 인 장은 금액 칸 어디에도 계산값을 남기지 않는다.
  *
  * 부르는 쪽(미리보기 · 화면)이 같은 금액을 보여 주어야 할 때도 이것을 쓴다.
  */
