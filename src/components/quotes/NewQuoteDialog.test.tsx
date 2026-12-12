@@ -5,6 +5,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import NewQuoteDialog, {
   closeEventMeansCancel,
+  newQuoteKindFieldVisible,
   openAsModal,
   type ModalDialogLike,
   NEW_QUOTE_DEFAULT_KIND,
@@ -15,6 +16,7 @@ import NewQuoteDialog, {
   NEW_QUOTE_EXCEL_PICK_NOTE,
   NewQuoteDialogView,
   NewQuoteExcelNotice,
+  NewQuoteKindFieldset,
   type NewQuoteDialogViewProps,
   type NewQuoteExcelReadState,
 } from "./NewQuoteDialog";
@@ -23,6 +25,8 @@ import {
   BOTH_QUOTE_SHEETS_QUESTION,
   MATCHER_ONLY_HEADLINE,
   SHEET_FILLED_NOTE,
+  SHEET_PRESENT_NOTE,
+  quoteExcelSuggestedKind,
 } from "./new-quote-excel-sheets";
 import type { QuoteExcelSheetInfo } from "./quote-excel-parse";
 import { QUOTE_EXCEL_READING_TEXT } from "./quote-excel-autofill";
@@ -62,6 +66,16 @@ function* walk(node: ReactNode): Generator<ReactElement<AnyProps>> {
   if (!isValidElement(node)) return;
   const element = node as ReactElement<AnyProps>;
   yield element;
+  /**
+   * 🔴 종류 칸은 **훅 없는 조각 하나**로 떼어져 있다(자리가 둘이라 — NewQuoteDialog.tsx).
+   * 그 자리에서 펼치지 않으면 라디오가 요소 나무에서 사라져, 「무엇을 누르면 무엇이
+   * 불리는가」를 따라가 볼 수 없다. 🔴 **이 하나만** 펼친다 — FileDropZone 처럼 훅을 쓰는
+   * 조각을 함수로 부르면 렌더러 밖이라 그 자리에서 던진다.
+   */
+  if (element.type === NewQuoteKindFieldset) {
+    yield* walk(NewQuoteKindFieldset(element.props as unknown as Parameters<typeof NewQuoteKindFieldset>[0]));
+    return;
+  }
   yield* walk(element.props.children);
 }
 
@@ -143,6 +157,29 @@ const MATCHER_SHEET = sheetInfo(1, "견적서", "MATCHER", false);
 const MATCHER_OH_SHEET = sheetInfo(1, "견적서", "MATCHER_OH");
 
 const readState = (sheets: QuoteExcelSheetInfo[]): NewQuoteExcelReadState => ({ status: "read", sheets });
+
+/** 창의 그림을 글자로 — renderView 와 같은 기본값에 넘긴 것만 바꾼다. */
+function renderViewHtml(overrides: Partial<NewQuoteDialogViewProps> = {}): string {
+  return renderToStaticMarkup(
+    <NewQuoteDialogView
+      baseHref="/quotes/new"
+      kind={NEW_QUOTE_DEFAULT_KIND}
+      excelOnly={false}
+      excelFile={null}
+      excel={null}
+      handoff={null}
+      onKindChange={() => {}}
+      onExcelOnlyChange={() => {}}
+      onPickExcel={() => {}}
+      onCancel={() => {}}
+      {...overrides}
+    />
+  );
+}
+
+/** 창의 소스 — 공백을 한 칸으로 접은 것(아래 「창이 제자리에서 쓴다」 시험들이 본다). */
+const dialogSource = () =>
+  readFileSync(new URL("./NewQuoteDialog.tsx", import.meta.url), "utf8").replace(/\s+/g, " ");
 
 /** 정적 렌더의 `<태그 …>` 들. 속성은 글자로 본다. */
 const inputTags = (html: string) => html.match(/<input [^>]*>/g) ?? [];
@@ -230,8 +267,18 @@ describe("두 선택지 — 고르면 창의 상태로 올라간다", () => {
     assert.deepEqual(calls.excelOnly, [true, false]);
   });
 
+  /**
+   * 🔴 2026-12-12 에 **엑셀을 넣은 뒤**로 바뀌었다 — 엑셀 전용인데 넣은 파일이 없으면 종류
+   * 칸 자체가 없다(아래 「차례가 뒤집힌다」). 그래서 이 시험은 파일을 넣은 창에서 잰다.
+   * 재는 것은 그대로다: 받은 값이 그대로 라디오에 그려지는가.
+   */
   test("받은 값이 그대로 그려진다 — OH · 엑셀 전용", () => {
-    const { radios, checkboxes } = renderView({ kind: "OVERHAUL", excelOnly: true });
+    const { radios, checkboxes } = renderView({
+      kind: "OVERHAUL",
+      excelOnly: true,
+      excelFile: { name: "수기 견적.xlsx" },
+      excel: readState([OH_SHEET]),
+    });
     assert.deepEqual(
       radios.map((radio) => [radio.props.value, radio.props.checked]),
       [
@@ -385,6 +432,181 @@ describe("🔴 무엇이 들어 있는지 알린다 — 알아본 시트는 늘 
 
   test("고르기 전에는 아무 말도 하지 않는다", () => {
     assert.equal(renderToStaticMarkup(<NewQuoteExcelNotice excel={null} kind="DOMESTIC" />), "");
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 엑셀 전용이면 차례가 뒤집힌다 — 엑셀을 넣은 뒤에 종류를 고른다 (2026-12-12)
+ * ============================================================================
+ * 「엑셀 전용 견적서를 누르면 견적서 종류가 사라지고, 엑셀을 넣은 다음에 견적서 종류를
+ * 선택하도록. 탭이 1개밖에 없으면 그 견적서 종류로 선택되어 있고(종류 변경 가능).」
+ *
+ * 재는 것 다섯: ① 켜면 사라진다 ② 넣으면 **파일 자리 뒤에** 나타난다 ③ 그 파일에 있는
+ * 종류에만 곁말이 붙는다 ④ 없는 종류도 고를 수 있고 무슨 일이 생기는지 알린다
+ * ⑤ 🔴 **엑셀 전용이 아닌 길은 그대로**다(맨 위 · 라디오 셋 · 파일 자리 없음).
+ * ============================================================================
+ */
+describe("🔴 엑셀 전용이면 차례가 뒤집힌다 — 엑셀을 넣은 뒤에 종류를 고른다 (2026-12-12)", () => {
+  const isKindFieldset = (element: ReactElement<AnyProps>) => element.type === "fieldset";
+  const isDropZone = (element: ReactElement<AnyProps>) => element.props.name === "new-quote-excel";
+  const isExcelOnlyBox = (element: ReactElement<AnyProps>) =>
+    element.type === "input" && element.props.type === "checkbox";
+  const isNotice = (element: ReactElement<AnyProps>) => element.type === NewQuoteExcelNotice;
+
+  /** 그리는 차례에서 몇 번째인가 — walk 는 그린 순서대로 준다. 없으면 시험이 실패한다. */
+  function orderOf(
+    elements: ReactElement<AnyProps>[],
+    found: (element: ReactElement<AnyProps>) => boolean,
+    what: string
+  ): number {
+    const at = elements.findIndex(found);
+    assert.notEqual(at, -1, `${what} 를 찾지 못했다`);
+    return at;
+  }
+
+  /** 종류 라디오 라벨 하나의 글자 — 이름표에 곁말이 이어 붙는다. */
+  function kindLabelText(elements: ReactElement<AnyProps>[], kind: (typeof QUOTE_KINDS)[number]): string {
+    const found = elements.filter(
+      (element) => element.type === "label" && textOf(element.props.children).startsWith(quoteKindLabels[kind])
+    );
+    assert.equal(found.length, 1, `${quoteKindLabels[kind]} 라벨이 하나가 아니다`);
+    return textOf(found[0].props.children);
+  }
+
+  const bothSheets = () => ({
+    excelOnly: true as const,
+    excelFile: { name: "둘 다.xlsx" },
+    excel: readState([DOMESTIC_SHEET, OH_SHEET]),
+  });
+
+  test("🔴 ① 켜면 종류 칸이 사라진다 — 넣은 파일이 없으면 라디오도 묶음도 없다", () => {
+    const { radios, elements, dropZone } = renderView({ excelOnly: true });
+    assert.equal(radios.length, 0, "엑셀을 넣기 전인데 종류 라디오가 있다");
+    assert.equal(elements.filter(isKindFieldset).length, 0, "종류 묶음이 남아 있다");
+    assert.ok(dropZone, "파일 자리는 그대로 있어야 한다");
+    const html = renderViewHtml({ excelOnly: true });
+    assert.ok(!html.includes(">견적서 종류</legend>"), html);
+  });
+
+  test("🔴 ② 엑셀을 넣으면 종류 칸이 **파일 자리 뒤에** 나타난다", () => {
+    const { radios, elements } = renderView(bothSheets());
+    assert.deepEqual(
+      radios.map((radio) => radio.props.value),
+      [...QUOTE_KINDS],
+      "넣었는데 종류 라디오 셋이 아니다"
+    );
+    const fieldset = orderOf(elements, isKindFieldset, "종류 묶음");
+    assert.ok(orderOf(elements, isExcelOnlyBox, "엑셀 전용 체크 상자") < fieldset, "종류 칸이 체크 상자보다 앞이다");
+    assert.ok(orderOf(elements, isDropZone, "파일 자리") < fieldset, "종류 칸이 파일 자리보다 앞이다");
+    // 🔴 파란 안내보다도 뒤다 — 그 안내가 「아래에서 바꿀 수 있습니다」라고 말한다.
+    assert.ok(orderOf(elements, isNotice, "파란 안내") < fieldset, "종류 칸이 안내보다 앞이다");
+  });
+
+  test("🔴 ③ 그 파일에 있는 종류에만 곁말이 붙는다 — 판정은 읽개가 준 목록이다", () => {
+    const { elements } = renderView(bothSheets());
+    assert.equal(kindLabelText(elements, "DOMESTIC"), `${quoteKindLabels.DOMESTIC}${SHEET_PRESENT_NOTE}`);
+    assert.equal(kindLabelText(elements, "OVERHAUL"), `${quoteKindLabels.OVERHAUL}${SHEET_PRESENT_NOTE}`);
+    // 🔴 기타 견적서의 탭은 엑셀 양식에 없다 — 곁말도 없다.
+    assert.equal(kindLabelText(elements, "CABLE"), quoteKindLabels.CABLE);
+  });
+
+  test("🔴 ③ 한 종류만 든 파일 · 갈래 없는 매쳐 — 붙는 곳이 정확히 그만큼이다", () => {
+    const one = renderView({ excelOnly: true, excelFile: { name: "내자만.xlsx" }, excel: readState([DOMESTIC_SHEET]) });
+    assert.equal(kindLabelText(one.elements, "DOMESTIC"), `${quoteKindLabels.DOMESTIC}${SHEET_PRESENT_NOTE}`);
+    assert.equal(kindLabelText(one.elements, "OVERHAUL"), quoteKindLabels.OVERHAUL);
+    assert.equal(kindLabelText(one.elements, "CABLE"), quoteKindLabels.CABLE);
+
+    // 갈래를 못 가른 매쳐는 종류가 정해지지 않는다 — 어느 종류에도 「있음」이라 적지 않는다.
+    const matcher = renderView({
+      excelOnly: true,
+      excelFile: { name: "매쳐.xlsx" },
+      excel: readState([MATCHER_SHEET]),
+    });
+    assert.equal(matcher.radios.length, 3, "매쳐 파일인데 종류 칸이 없다");
+    for (const kind of QUOTE_KINDS) assert.equal(kindLabelText(matcher.elements, kind), quoteKindLabels[kind]);
+  });
+
+  test("🔴 ④ 그 파일에 없는 종류도 고를 수 있고, 고르면 무슨 일이 생기는지 알린다", () => {
+    const { radios, calls } = renderView({ ...bothSheets(), kind: "CABLE" });
+    for (const radio of radios) assert.ok(!radio.props.disabled, `${radio.props.value} 라디오가 잠겼다`);
+    fire(radios.find((radio) => radio.props.value === "CABLE")?.props.onChange);
+    assert.deepEqual(calls.kinds, ["CABLE"]);
+    // 🔴 그 종류의 탭이 없으면 활성 탭을 세우지 않으므로 PDF 는 엑셀에 적힌 탭으로 나간다
+    //    (server/services/quote-issue.ts 의 withQuoteKindSheetActive, 2026-12-12).
+    const html = renderToStaticMarkup(<NewQuoteExcelNotice excel={readState([DOMESTIC_SHEET, OH_SHEET])} kind="CABLE" />);
+    assert.ok(html.includes("고르신 기타 견적서의 시트가 이 엑셀에 없습니다"), html);
+    assert.ok(html.includes("저장 뒤 PDF 는 엑셀에 저장된 탭 그대로 나갑니다"), html);
+  });
+
+  test("🔴 ⑤ 엑셀 전용이 아니면 지금 그대로 — 종류가 맨 위, 파일 자리도 곁말도 없다", () => {
+    const { radios, elements } = renderView();
+    assert.deepEqual(
+      radios.map((radio) => radio.props.value),
+      [...QUOTE_KINDS]
+    );
+    const fieldset = orderOf(elements, isKindFieldset, "종류 묶음");
+    assert.ok(fieldset < orderOf(elements, isExcelOnlyBox, "엑셀 전용 체크 상자"), "종류 칸이 맨 위가 아니다");
+    assert.equal(elements.filter(isDropZone).length, 0, "엑셀 전용이 아닌데 파일 자리가 있다");
+    for (const kind of QUOTE_KINDS) assert.equal(kindLabelText(elements, kind), quoteKindLabels[kind]);
+    // 🔴 읽어 둔 시트가 남아 있어도 엑셀 전용을 끄면 곁말이 붙지 않는다.
+    const off = renderView({ excelOnly: false, excel: readState([DOMESTIC_SHEET, OH_SHEET]) });
+    for (const kind of QUOTE_KINDS) assert.equal(kindLabelText(off.elements, kind), quoteKindLabels[kind]);
+  });
+
+  test("🔴 읽는 중 · 못 읽은 파일에서도 종류를 고를 수 있다 — 기본값에 갇히지 않는다", () => {
+    const states: NewQuoteExcelReadState[] = [
+      { status: "reading" },
+      { status: "failed", reason: "옛 엑셀 형식이라 칸을 채우지 못했습니다" },
+      readState([]),
+    ];
+    for (const excel of states) {
+      const { radios } = renderView({ excelOnly: true, excel });
+      assert.equal(radios.length, 3, `${excel.status}: 종류 칸이 없다`);
+      // 알아본 시트가 없으니 곁말은 하나도 없다 — 짐작해서 붙이지 않는다.
+      const html = renderViewHtml({ excelOnly: true, excel });
+      assert.ok(html.includes(">견적서 종류</legend>"), html);
+      assert.ok(!html.includes(SHEET_PRESENT_NOTE), html);
+    }
+  });
+
+  test("🔴 보이는 규칙 — 엑셀 전용이 아니면 늘, 엑셀 전용이면 넣은 뒤", () => {
+    assert.equal(newQuoteKindFieldVisible(false, null), true);
+    assert.equal(newQuoteKindFieldVisible(false, readState([DOMESTIC_SHEET])), true);
+    assert.equal(newQuoteKindFieldVisible(true, null), false);
+    assert.equal(newQuoteKindFieldVisible(true, { status: "reading" }), true);
+    assert.equal(newQuoteKindFieldVisible(true, { status: "failed", reason: "x" }), true);
+    assert.equal(newQuoteKindFieldVisible(true, readState([])), true);
+    // 🔴 창이 **그 규칙을 제자리에서** 쓴다 — 자리는 둘이고 그림은 하나다.
+    const source = dialogSource();
+    assert.ok(
+      source.includes("const kindField = newQuoteKindFieldVisible(excelOnly, excel) ? ( <NewQuoteKindFieldset"),
+      "창이 보이는 규칙을 쓰지 않는다"
+    );
+    assert.ok(source.includes("{excelOnly ? null : kindField}"), "엑셀 전용일 때 위 자리를 비우지 않는다");
+    assert.equal(source.split("<NewQuoteKindFieldset").length - 1, 1, "종류 칸을 그리는 곳이 하나가 아니다");
+  });
+
+  test("🔴 탭이 한 종류뿐이면 그 종류로 골라 둔다 — 읽고 나서 라디오를 맞춘다", () => {
+    // 규칙 자체는 값으로 본다(new-quote-excel-sheets.test.ts). 여기서는 창이 읽기가 끝나는
+    // 그 자리에서 그 규칙을 부르는지 본다 — 그려 보는 시험으로는 닿지 못하는 자리다.
+    assert.equal(quoteExcelSuggestedKind([OH_SHEET]), "OVERHAUL");
+    assert.equal(quoteExcelSuggestedKind([DOMESTIC_SHEET, OH_SHEET]), null);
+    assert.ok(
+      dialogSource().includes(
+        "const suggested = quoteExcelSuggestedKind(result.sheets); if (suggested !== null) setKind(suggested);"
+      ),
+      "읽은 뒤 종류를 맞춰 주지 않는다"
+    );
+  });
+
+  test("🔴 엑셀 전용을 끄면 파일과 읽은 결과만 놓는다 — 고른 종류는 날아가지 않는다", () => {
+    assert.ok(
+      dialogSource().includes(
+        "function changeExcelOnly(next: boolean) { setExcelOnly(next); if (next) return; excelReader.cancel(); setExcelFile(null); setExcel(null); }"
+      ),
+      "껐다 켤 때 고른 종류까지 지운다"
+    );
   });
 });
 

@@ -7,7 +7,9 @@ import {
   NO_QUOTE_SHEET_HEADLINE,
   QUOTE_EXCEL_SHEET_FORM_KINDS,
   SHEET_FILLED_NOTE,
+  SHEET_PRESENT_NOTE,
   quoteExcelChosenSheetLine,
+  quoteExcelHasKind,
   quoteExcelSheetFormLabel,
   quoteExcelSheetIndexForKind,
   quoteExcelSheetKinds,
@@ -16,7 +18,7 @@ import {
   quoteExcelSuggestedKind,
 } from "./new-quote-excel-sheets";
 import type { QuoteExcelSheetInfo } from "./quote-excel-parse";
-import { quoteKindLabels } from "@/lib/validation/quote-input";
+import { QUOTE_KINDS, quoteKindLabels } from "@/lib/validation/quote-input";
 
 /**
  * ============================================================================
@@ -163,10 +165,72 @@ describe("🔴 (c) 고른 종류의 시트만 읽는다", () => {
   test("어느 탭으로 채우는지 한 줄로 짚어 준다 · 짝이 없으면 그 사실을 말한다", () => {
     assert.equal(
       quoteExcelChosenSheetLine([DOMESTIC, OH], "OVERHAUL"),
-      "[만들기]를 누르면 「OH견적서」 시트로 폼을 채웁니다."
+      "[만들기]를 누르면 「OH견적서」 시트로 폼을 채웁니다. 저장 뒤 PDF 도 그 탭으로 나갑니다."
     );
     const none = quoteExcelChosenSheetLine([MATCHER], "OVERHAUL");
     assert.ok(none?.includes("엑셀이 알아본 시트로 채웁니다"), String(none));
     assert.equal(quoteExcelChosenSheetLine([], "DOMESTIC"), null);
+  });
+
+  /**
+   * 🔴 2026-12-12 — 고른 종류는 **폼을 채울 탭이자 고객에게 나갈 장**이다. 꽂는 사본의
+   * 활성 탭을 그 종류로 세우기 때문이다(server/services/quote-issue.ts 의
+   * withQuoteKindSheetActive). 짝이 없으면 서버도 세우지 않으므로 PDF 는 엑셀에 적힌
+   * 탭 그대로다 — 고르는 것을 막지 않는 대신 **그 사실을 적는다.**
+   */
+  test("🔴 PDF 가 어느 탭으로 나가는지도 같은 줄이 말한다 — 짝이 있을 때와 없을 때", () => {
+    const chosen = quoteExcelChosenSheetLine([DOMESTIC, OH], "DOMESTIC");
+    assert.ok(chosen?.includes("「내자견적서」 시트로 폼을 채웁니다"), String(chosen));
+    assert.ok(chosen?.includes("저장 뒤 PDF 도 그 탭으로 나갑니다"), String(chosen));
+
+    // 기타 견적서(CABLE)는 엑셀 양식에 탭이 없다 — 그래도 고를 수 있고, 그때를 말해 준다.
+    const cable = quoteExcelChosenSheetLine([DOMESTIC, OH], "CABLE");
+    assert.equal(
+      cable,
+      `고르신 ${quoteKindLabels.CABLE}의 시트가 이 엑셀에 없습니다 — 엑셀이 알아본 시트로 채웁니다. 저장 뒤 PDF 는 엑셀에 저장된 탭 그대로 나갑니다.`
+    );
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 (d) 종류 곁에 적는 「이 파일에 있음」 (2026-12-12)
+ * ============================================================================
+ * 팝업이 엑셀을 넣은 뒤 종류를 고르게 바뀌면서, 종류마다 그 탭이 이 파일에 있는지를
+ * 곁에 적는다. 🔴 **판정은 읽을 탭을 고르는 그 함수 하나**여야 한다 — 두 벌이 되면
+ * 「있음」이라 적힌 종류를 골랐는데 읽을 탭이 없는 날이 온다.
+ * ============================================================================
+ */
+describe("🔴 (d) 「이 파일에 있음」 — 읽을 탭을 고르는 그 규칙으로만 잰다", () => {
+  test("🔴 어느 목록 · 어느 종류라도 「읽을 탭이 있다」와 같은 답이다", () => {
+    const lists: QuoteExcelSheetInfo[][] = [[DOMESTIC, OH], [DOMESTIC], [OH, MATCHER], [MATCHER], [MATCHER_OH], []];
+    let present = 0;
+    for (const sheets of lists) {
+      for (const kind of QUOTE_KINDS) {
+        const has = quoteExcelHasKind(sheets, kind);
+        assert.equal(has, quoteExcelSheetIndexForKind(sheets, kind) !== null, `${kind} / ${sheets.length}장`);
+        if (has) present += 1;
+      }
+    }
+    // 🔵 빈 표본으로 공짜 통과하지 않게 — 실제로 「있음」이 나온 자리를 센다.
+    assert.equal(present, 5, "내자 2 · OH 3 이 아니다");
+  });
+
+  test("🔴 둘 다 든 파일 — 내자 · OH 는 있고 기타는 없다", () => {
+    assert.equal(quoteExcelHasKind([DOMESTIC, OH], "DOMESTIC"), true);
+    assert.equal(quoteExcelHasKind([DOMESTIC, OH], "OVERHAUL"), true);
+    // 🔴 기타 견적서(CABLE)의 탭은 어떤 양식에도 없다 — 곁말이 붙을 일이 없다.
+    assert.equal(quoteExcelHasKind([DOMESTIC, OH], "CABLE"), false);
+  });
+
+  test("🔴 갈래 없는 매쳐 · 빈 목록에는 하나도 붙지 않는다 — 짐작하지 않는다", () => {
+    for (const kind of QUOTE_KINDS) {
+      assert.equal(quoteExcelHasKind([MATCHER], kind), false, kind);
+      assert.equal(quoteExcelHasKind([], kind), false, kind);
+    }
+  });
+
+  test("곁말은 한마디다 — 화면이 이 글자를 그대로 쓴다", () => {
+    assert.equal(SHEET_PRESENT_NOTE, "이 파일에 있음");
   });
 });

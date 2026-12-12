@@ -7,7 +7,9 @@ import { newQuoteHrefWithStart } from "@/lib/domain/quote-new-link";
 import { QUOTE_KINDS, quoteKindLabels, type QuoteKind } from "@/lib/validation/quote-input";
 import { putNewQuoteExcelHandoff, type NewQuoteExcelHandoff } from "./new-quote-excel-handoff";
 import {
+  SHEET_PRESENT_NOTE,
   quoteExcelChosenSheetLine,
+  quoteExcelHasKind,
   quoteExcelSheetIndexForKind,
   quoteExcelSheetLine,
   quoteExcelSheetsHeadline,
@@ -20,7 +22,7 @@ import { QuoteAttachmentFilePicker } from "./QuoteAttachmentParts";
 
 /**
  * ============================================================================
- * [새 견적서] 팝업 — 견적서 종류 · 엑셀 전용 여부를 먼저 고른다 (견적서 ⑤)
+ * [새 견적서] 팝업 — 작성 화면에 들어가기 전에 견적서 종류 · 엑셀 전용 여부를 고른다 (견적서 ⑤)
  * ============================================================================
  * 목록의 [새 견적서]가 곧바로 작성 화면으로 가지 않고 이 창을 띄운다. 고른 두 값은
  * [만들기]가 가는 주소에 덧붙고(domain/quote-new-link.ts 의 newQuoteHrefWithStart), 작성
@@ -32,6 +34,22 @@ import { QuoteAttachmentFilePicker } from "./QuoteAttachmentParts";
  *
  * `baseHref` 는 부르는 쪽이 넘긴 주소 그대로다 — 수리 건의 「견적서」 탭이면 인수번호 · 건 id 가
  * 이미 실려 있고, [만들기]는 그 둘을 건드리지 않고 두 값만 덧붙인다.
+ *
+ * ── 🔴 엑셀 전용이면 **차례가 뒤집힌다** (2026-12-12 사용자 요청) ──────────
+ * 「엑셀 전용 견적서를 누르면 견적서 종류가 사라지고, 엑셀을 넣은 다음에 견적서 종류를
+ * 선택하도록. 탭이 1개밖에 없으면 그 견적서 종류로 선택되어 있고(종류 변경 가능).」
+ *
+ * 고르는 것이 **그 엑셀의 어느 탭을 쓸 것인가**이기 때문이다. 종류가 맨 위에 있으면 사람은
+ * 엑셀을 넣고 나서야 「이 파일엔 OH 만 들었네」를 알고 위로 되돌아가야 했다. 그래서 엑셀
+ * 전용을 켜면 종류 칸이 **파일 자리 아래로** 내려가고, 파일을 넣기 전에는 보이지 않는다
+ * (newQuoteKindFieldVisible). 종류마다 그 탭이 이 파일에 있는지도 곁에 적는다.
+ *
+ * 🔴 **숨기는 것은 칸뿐이고 값은 늘 들고 있다** — [만들기]가 가는 주소에는 종류가 언제나
+ * 실린다(newQuoteHrefWithStart 는 kind 를 늘 set 한다). 보이지 않는 동안에도 기본값(내자)
+ * 이고, 파일을 읽어 한 종류만 들어 있으면 그 값으로 바뀐 채 나타난다.
+ *
+ * 🔴 **엑셀 전용이 아닌 길은 지금 그대로다** — 종류가 맨 위, 창을 열자마자 보인다.
+ * 껐다 켜도 **고른 종류는 날아가지 않는다**(changeExcelOnly 는 파일과 읽은 결과만 놓는다).
  *
  * ── 엑셀 전용이면 여기서 엑셀을 올린다 (견적서 ⑤b) ────────────────────────
  * [엑셀 전용 견적서]를 켜면 **이 창 안에** 파일 자리가 나타난다(끌어다 놓기 · 고르기 둘 다).
@@ -104,6 +122,30 @@ export type NewQuoteExcelReadState =
   | { status: "read"; sheets: QuoteExcelSheetInfo[] }
   /** 못 읽은 까닭 — 통로가 준 문장, 또는 형식 · 크기 거절. */
   | { status: "failed"; reason: string };
+
+/**
+ * 지금까지 읽어 낸 시트 목록. 아직 읽는 중이거나 못 읽었으면 **빈 배열**이다 — 그때는 종류
+ * 곁에 「이 파일에 있음」이 하나도 붙지 않는다(짐작해서 붙이지 않는다). 담는 쪽(인계 상자)과
+ * 그리는 쪽이 같은 목록을 보게 한 줄로 둔다.
+ */
+export function newQuoteExcelSheetsOf(excel: NewQuoteExcelReadState | null): QuoteExcelSheetInfo[] {
+  return excel?.status === "read" ? excel.sheets : [];
+}
+
+/**
+ * 종류 칸을 지금 그리는가 (2026-12-12).
+ *  · **엑셀 전용이 아니면 늘 그린다** — 맨 위, 지금까지 그대로다.
+ *  · 엑셀 전용이면 **엑셀을 넣은 뒤에만** 그린다(`excel !== null`).
+ *
+ * 🔵 「넣은 뒤」의 잣대가 고른 파일(`excelFile`)이 아니라 읽기 상태(`excel`)인 까닭: 형식 ·
+ * 크기로 거절된 파일은 파일을 들지 않지만(`excelFile` 은 null) 사람은 이미 하나를 넣었고,
+ * 못 읽은 엑셀로도 견적서는 만들어진다 — 그때 종류를 고를 자리가 사라지면 쓰는 분은 기본값
+ * (내자)에 갇힌다. 읽는 중에도 그린다: 그 잠깐 기본값이 보이는 것은 지금까지와 같고, 읽기가
+ * 끝나지 않는 날에도 고를 자리는 남아야 한다.
+ */
+export function newQuoteKindFieldVisible(excelOnly: boolean, excel: NewQuoteExcelReadState | null): boolean {
+  return !excelOnly || excel !== null;
+}
 
 /** 모달로 여닫는 데 쓰는 것만 — 시험이 가짜 창으로 흉내 낼 수 있게. HTMLDialogElement 가 그대로 맞는다. */
 export type ModalDialogLike = { open: boolean; showModal(): void; close(): void };
@@ -205,7 +247,7 @@ export default function NewQuoteDialog({
     if (suggested !== null) setKind(suggested);
   }
 
-  const sheets = excel?.status === "read" ? excel.sheets : [];
+  const sheets = newQuoteExcelSheetsOf(excel);
 
   /**
    * [만들기]가 상자에 담을 것. 엑셀 전용이고 파일이 있을 때만이고, 시트 차례는 **지금 골라 둔
@@ -266,6 +308,21 @@ export function NewQuoteDialogView({
   onPickExcel,
   onCancel,
 }: NewQuoteDialogViewProps) {
+  /**
+   * 곁말(「이 파일에 있음」)을 붙일 근거. 🔴 **엑셀 전용일 때만** 본다 — 끄면 읽어 둔 것이
+   * 남아 있어도 종류 칸은 지금까지의 그 칸 그대로여야 한다(창은 끌 때 읽은 결과를 놓지만,
+   * 그림이 그 치우기에 기대지 않게 여기서도 끊는다).
+   */
+  const sheets = excelOnly ? newQuoteExcelSheetsOf(excel) : [];
+  /**
+   * 종류 칸 — **자리가 둘, 그림은 하나**다. 엑셀 전용이 아니면 맨 위(지금까지 그대로),
+   * 엑셀 전용이면 파일 자리 **안의 맨 아래**다. 아래 두 자리 중 한 곳에만 그려진다:
+   * 위는 `excelOnly` 일 때 비우고, 아래는 엑셀 전용일 때만 있는 파일 자리 안이다.
+   */
+  const kindField = newQuoteKindFieldVisible(excelOnly, excel) ? (
+    <NewQuoteKindFieldset kind={kind} sheets={sheets} onKindChange={onKindChange} />
+  ) : null;
+
   return (
     <dialog
       ref={dialogRef}
@@ -294,31 +351,8 @@ export function NewQuoteDialogView({
           </p>
         </div>
 
-        <fieldset>
-          <legend className="mb-2 text-sm font-medium">견적서 종류</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {QUOTE_KINDS.map((value) => (
-              <label
-                key={value}
-                className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${
-                  kind === value
-                    ? "border-primary-900 font-medium dark:border-primary-100"
-                    : "border-zinc-300 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name={KIND_RADIO_NAME}
-                  value={value}
-                  checked={kind === value}
-                  onChange={() => onKindChange(value)}
-                  className="h-4 w-4 shrink-0"
-                />
-                {quoteKindLabels[value]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        {/* 🔴 엑셀 전용이면 여기는 비고, 같은 칸이 파일 자리 아래에 나온다(머리말 · kindField). */}
+        {excelOnly ? null : kindField}
 
         <label className="flex cursor-pointer items-start gap-2 text-sm">
           <input
@@ -373,6 +407,13 @@ export function NewQuoteDialogView({
             </div>
 
             <NewQuoteExcelNotice excel={excel} kind={kind} />
+
+            {/*
+              🔴 엑셀을 넣은 **뒤에** 나오는 종류 칸(2026-12-12 머리말). 파일 자리 **안**이다 —
+              고르는 것이 「이 엑셀의 어느 탭을 쓸 것인가」라서, 엑셀과 떨어뜨리면 다시 따로
+              노는 칸이 된다. 떨구는 자리가 이 칸까지 덮으므로 라디오 위에 놓아도 받는다.
+            */}
+            {kindField}
           </FileDropZone>
         ) : null}
 
@@ -396,6 +437,70 @@ export function NewQuoteDialogView({
         </div>
       </div>
     </dialog>
+  );
+}
+
+/**
+ * ============================================================================
+ * 견적서 종류 라디오 — 자리는 둘, 그림은 이것 하나 (2026-12-12)
+ * ============================================================================
+ * 엑셀 전용이 아니면 창 맨 위, 엑셀 전용이면 파일 자리 아래에 그려진다(NewQuoteDialogView
+ * 의 kindField). 🔴 **두 벌로 적지 않는다** — 한쪽만 고쳐지면 같은 창의 두 자리가 서로 다른
+ * 종류 목록 · 다른 판정을 보여 주게 된다.
+ *
+ * ── 「이 파일에 있음」 ───────────────────────────────────────────────────
+ * 넣은 엑셀에 그 종류의 탭이 있을 때만 붙는 곁말이다. 🔴 판정은 읽개가 준 시트 목록으로만
+ * 한다(new-quote-excel-sheets.ts 의 quoteExcelHasKind = 읽을 탭을 고르는 그 함수).
+ * `sheets` 가 비면(엑셀 전용이 아니다 · 아직 읽는 중이다 · 못 읽었다) 하나도 붙지 않는다 —
+ * 그래서 **엑셀 전용이 아닌 길의 그림은 지금과 한 글자도 다르지 않다.**
+ *
+ * 🔴 **없는 종류도 고를 수 있다**(잠그지 않는다 — 쓰는 분의 「종류 변경 가능」). 고르면
+ * 무슨 일이 생기는지는 파란 안내의 마지막 줄이 말한다(quoteExcelChosenSheetLine).
+ * ============================================================================
+ */
+export function NewQuoteKindFieldset({
+  kind,
+  sheets,
+  onKindChange,
+}: {
+  kind: QuoteKind;
+  /** 넣은 엑셀에서 알아본 시트들. 빈 배열이면 곁말이 하나도 붙지 않는다. */
+  sheets: readonly QuoteExcelSheetInfo[];
+  onKindChange: (kind: QuoteKind) => void;
+}) {
+  return (
+    <fieldset>
+      <legend className="mb-2 text-sm font-medium">견적서 종류</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {QUOTE_KINDS.map((value) => (
+          <label
+            key={value}
+            // flex-wrap 은 곁말 한 줄을 위한 것이다 — 곁말이 없으면 접힐 것이 없어 그림이 같다.
+            className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm ${
+              kind === value
+                ? "border-primary-900 font-medium dark:border-primary-100"
+                : "border-zinc-300 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+            }`}
+          >
+            <input
+              type="radio"
+              name={KIND_RADIO_NAME}
+              value={value}
+              checked={kind === value}
+              onChange={() => onKindChange(value)}
+              className="h-4 w-4 shrink-0"
+            />
+            {quoteKindLabels[value]}
+            {/* `w-full` 이라 늘 제 줄을 차지하고, `pl-6`(단추 16 + 사이 8)으로 이름표 아래에 선다. */}
+            {quoteExcelHasKind(sheets, value) ? (
+              <span className="w-full pl-6 text-[11px] font-normal text-emerald-700 dark:text-emerald-400">
+                {SHEET_PRESENT_NOTE}
+              </span>
+            ) : null}
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

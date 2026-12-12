@@ -7,10 +7,11 @@ import type { QuoteExcelSheetInfo } from "./quote-excel-parse";
  * 「새 견적서」 팝업이 엑셀을 읽고 나서 하는 말 — 순수 규칙 (견적서 ⑤b)
  * ============================================================================
  * 팝업에서 [엑셀 전용 견적서]를 켜고 엑셀을 올리면 읽기 통로가 **알아본 시트 전부**를
- * 돌려준다(quote-excel-parse.ts 의 `sheets`). 이 파일은 그 목록 하나로 세 가지를 정한다:
+ * 돌려준다(quote-excel-parse.ts 의 `sheets`). 이 파일은 그 목록 하나로 네 가지를 정한다:
  *  ① 사람에게 할 말(무엇이 들어 있나)
  *  ② 종류 라디오를 맞춰 줄까(들어 있는 견적서가 한 종류뿐일 때만)
  *  ③ 고른 종류에 짝지어지는 **시트 차례**(그 탭만 읽는다)
+ *  ④ 종류마다 **그 탭이 이 파일에 있는가**(라디오 곁에 적는 한마디 — 2026-12-12)
  *
  * DOM 도 fetch 도 만지지 않는다 — 시험이 값으로 본다(new-quote-excel-sheets.test.ts).
  *
@@ -84,6 +85,25 @@ export function quoteExcelSheetIndexForKind(
 }
 
 /**
+ * ============================================================================
+ * 종류 곁에 적는 한마디 — 「그 종류의 탭이 이 엑셀에 있다」 (2026-12-12)
+ * ============================================================================
+ * 엑셀 전용일 때 종류 라디오는 **엑셀을 넣은 뒤에** 나타난다(NewQuoteDialog.tsx). 쓰는
+ * 분의 말이 「엑셀의 탭 중에서 고르는 거라는 느낌」이라, 종류마다 그 탭이 이 파일에 있는지를
+ * 곁에 적어 준다.
+ *
+ * 🔴 **판정은 읽을 탭을 고르는 그 함수 하나다**(바로 위 quoteExcelSheetIndexForKind). 「있다」를
+ * 따로 세면 두 벌이 되고, 그때 「있음」이라 적힌 종류를 골랐는데 읽을 탭이 없는 날이 온다.
+ * ============================================================================
+ */
+export const SHEET_PRESENT_NOTE = "이 파일에 있음";
+
+/** 고른 종류의 견적서가 이 엑셀에 있는가. 🔴 읽을 탭을 고르는 그 함수로만 잰다(위 머리말). */
+export function quoteExcelHasKind(sheets: readonly QuoteExcelSheetInfo[], kind: QuoteKind): boolean {
+  return quoteExcelSheetIndexForKind(sheets, kind) !== null;
+}
+
+/**
  * 종류 라디오를 맞춰 줄까 — 들어 있는 견적서가 **한 종류뿐일 때만** 그 종류다. 둘 다 들어
  * 있으면(또는 매쳐뿐이면) null 이다: 그때는 사람이 고른다. 🔴 맞춰 주기만 하고 **라디오를
  * 잠그지 않는다** — 사람이 곧바로 바꿀 수 있어야 한다.
@@ -119,6 +139,16 @@ export function quoteExcelSheetsHeadline(sheets: readonly QuoteExcelSheetInfo[])
 /**
  * [만들기]를 누르면 **어느 탭으로** 폼을 채우는지 한 줄. 짝지어지는 시트가 없으면 통로가
  * 혼자 고른다는 것을 말한다 — 말없이 딴 탭의 값이 들어오는 것처럼 보이지 않게.
+ *
+ * ── 🔴 PDF 도 같은 탭이다 — 그래서 한 줄 더 적는다 (2026-12-12) ──────────
+ * 저장하면 그 수기 엑셀이 공유폴더에 꽂히고, PC 의 도우미가 **활성 탭 하나만** PDF 로 낸다.
+ * 꽂는 사본의 활성 탭은 **견적서 종류**로 세운다(server/services/quote-issue.ts 의
+ * withQuoteKindSheetActive, 2026-12-12) — 여기서 읽을 탭을 고르는 그 규칙과 같은 차례다.
+ * 그러니 사람이 여기서 고르는 종류는 **폼을 채울 탭이자 고객에게 나갈 장**이다.
+ *
+ * 🔴 짝이 없을 때(매쳐만 든 파일 · 기타 견적서)는 서버도 활성 탭을 **세우지 않는다** —
+ * 짐작해서 첫 탭을 세우지 않기 때문이다. 그때 PDF 는 엑셀에 저장돼 있던 탭 그대로 나간다.
+ * 고르는 것을 막지 않는 대신 그 사실을 적는다 — 적지 않으면 화면이 거짓말을 한다.
  */
 export function quoteExcelChosenSheetLine(
   sheets: readonly QuoteExcelSheetInfo[],
@@ -127,8 +157,8 @@ export function quoteExcelChosenSheetLine(
   if (sheets.length === 0) return null;
   const index = quoteExcelSheetIndexForKind(sheets, kind);
   if (index === null) {
-    return `고르신 ${quoteKindLabels[kind]}의 시트가 이 엑셀에 없습니다 — 엑셀이 알아본 시트로 채웁니다.`;
+    return `고르신 ${quoteKindLabels[kind]}의 시트가 이 엑셀에 없습니다 — 엑셀이 알아본 시트로 채웁니다. 저장 뒤 PDF 는 엑셀에 저장된 탭 그대로 나갑니다.`;
   }
   const name = sheets.find((sheet) => sheet.index === index)?.name ?? "";
-  return `[만들기]를 누르면 「${name}」 시트로 폼을 채웁니다.`;
+  return `[만들기]를 누르면 「${name}」 시트로 폼을 채웁니다. 저장 뒤 PDF 도 그 탭으로 나갑니다.`;
 }
