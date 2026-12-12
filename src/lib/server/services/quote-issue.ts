@@ -26,7 +26,14 @@ import { getAttachmentStorage } from "@/lib/storage/local-fs-adapter";
 import { resolveQuoteArchiveRoot, saveToQuoteArchive } from "@/lib/storage/quote-archive";
 import { QuoteTemplateError } from "@/lib/storage/quote-template";
 import { AttachmentTooLargeError, type StorageAdapter } from "@/lib/storage/storage-adapter";
-import { isValidQuoteId } from "@/lib/validation/quote-input";
+import { isValidQuoteId, type QuoteKind } from "@/lib/validation/quote-input";
+import { parseWorkbookSheets, setActiveSheet } from "@/lib/xlsx/active-sheet";
+import {
+  HANDWRITTEN_QUOTE_READ_LIMITS,
+  readHandwrittenQuoteWorkbook,
+} from "@/lib/xlsx/handwritten-quote-reader";
+import { WORKBOOK_PART } from "@/lib/xlsx/workbook-parts";
+import { ZipArchive } from "@/lib/xlsx/zip-reader";
 import { renderQuoteWorkbook } from "./quote-workbook";
 
 /**
@@ -456,6 +463,11 @@ export async function archiveQuoteDocumentOnSave(
  * 같은 copyToArchive. 다른 것은 셋뿐이고, 셋 다 바로 위 archiveQuoteDocumentOnSave 와 같은
  * 까닭이다: **바이트를 돌려주지 않고**, **감사(EXCEL_EXPORT)를 남기지 않고**, **던지지 않는다.**
  *
+ * 🔴 **2026-12-12 에 넷째가 생겼다** — 꽂는 사본은 **그 견적서 종류의 탭을 활성으로 세워서**
+ * 넣는다(아래 withQuoteKindSheetActive). 도우미가 활성 시트 하나만 PDF 로 내보내기 때문이다.
+ * 받기(issueAttachedExcel)는 그대로다 — 그 통로가 내려주는 바이트는 「붙인 파일 그대로」라는
+ * 불변식을 지고 있고, 이 조각은 **저장 뒤 PDF 가 되는 길**만 고친다.
+ *
  * ── 🔴 첨부 칸은 건드리지 않는다 ────────────────────────────────────────
  * 여기서 꽂는 바이트는 **그 칸에 들어 있는 바로 그 파일**이다. 칸에 되올리면 제 파일로
  * 제 칸을 밀어내 첨부 휴지통만 쌓인다(앱 양식 길의 placeInExcelSlot 은 앱이 **새로 만든**
@@ -533,7 +545,9 @@ async function archiveAttachedExcelOnSave(
     archiveRoot,
     quoteDate: quote.quoteDate,
     naming: archiveNamingOf(quote),
-    bytes,
+    // 🔴 **꽂는 사본만** 그 종류의 탭을 활성으로 세운다(아래 머리말). 첨부 칸의 파일은
+    //    받은 그대로의 증거라 한 바이트도 건드리지 않는다 — 이 길은 저장소에 쓰지 않는다.
+    bytes: withQuoteKindSheetActive({ quoteId: quote.id, bytes, extension, kind: quote.kind }),
     // 확장자는 붙인 파일의 것 그대로다(xlsx · xls) — 받기 쪽과 같다.
     target: { fileKind: "QUOTE_FILE", extension },
   });
@@ -607,6 +621,102 @@ export async function archiveUploadedQuoteExcel(
     });
     return { status: "failed", reason: "UNEXPECTED" };
   }
+}
+
+// ─────────────────────────────────── 꽂기 직전 — 그 종류의 탭을 활성으로 (2026-12-12)
+
+/**
+ * ============================================================================
+ * 🔴 수기 엑셀은 **그 견적서 종류의 탭을 활성으로 세워** 꽂는다 (2026-12-12)
+ * ============================================================================
+ * PC 의 도우미는 통합문서에서 **활성 시트 하나만** PDF 로 내보낸다(server/
+ * quote-folder-helper.ts 의 `$book.ActiveSheet.ExportAsFixedFormat`). 앱이 만든 엑셀은
+ * 서버가 그 양식의 시트를 세워서 보내는데(services/quote-workbook.ts 의 setActiveSheet),
+ * **사람이 붙인 수기 엑셀에는 그 처리가 없었다** — 사람이 마지막으로 저장할 때 보던 탭이
+ * 그대로 활성이라, 내자 · OH 가 한 파일에 든 견적서를 내자로 발행해도 OH 장이 PDF 로
+ * 나갔다(사용자 신고 2026-12-11, 셋 가운데 「어느 탭을 쓸지 고르게 한다」를 고르셨다).
+ *
+ * ── 🔴 「사람이 고른 탭」은 어디에 적혀 있나 — **견적서 종류**다 ────────────
+ * 화면에는 탭을 직접 고르는 자리가 없다. [새 견적서] 팝업에서 엑셀을 올리면 **종류
+ * 라디오**를 고르고(한 종류만 든 파일이면 맞춰 준다), 폼을 채울 탭은 **그 종류로**
+ * 정해진다(components/quotes/new-quote-excel-sheets.ts 의 quoteExcelSheetIndexForKind).
+ * 그 탭 차례는 폼으로 건너가 **첫 읽기 한 번에만** 쓰이고 어디에도 저장되지 않지만,
+ * 고른 **종류는 quotes.kind 로 남는다.** 그래서 꽂을 때 그 종류로 다시 고른다 —
+ * 🔵 **새 칸(스키마)이 필요 없고**, 화면이 읽은 탭과 PDF 가 되는 탭이 같아진다.
+ *
+ * 종류를 가르는 잣대는 **읽개가 내주는 것 하나**다(xlsx/handwritten-quote-reader.ts 의
+ * `fields.kind`). 시트 → 종류 표를 여기 베껴 적지 않는다 — 두 벌이 되면 양식이 느는 날
+ * 한쪽만 고쳐지고, 그때 **틀린 장이 고객에게 나간다.**
+ *
+ * ── 손대지 않는 자리 넷 ─────────────────────────────────────────────────
+ *  · **.xls** — ZIP 이 아니라 열 수 없다(읽개도 XLS_LEGACY 로 돌려준다). 그 길은 애초에
+ *    PDF 변환이 안 된다(2026-12-12 결정) — 지나가기만 한다.
+ *  · **탭이 하나뿐인 통합문서** — 고를 것이 없다. 🔴 그래도 세우면 zip 을 다시 써서
+ *    **바이트가 달라진다**(bookViews · sheetViews 가 없던 한 장짜리에서 실측 2026-12-12).
+ *  · **그 종류의 시트가 없는 파일** — 매쳐만 든 파일 · 케이블 장 · 읽개가 알아보지 못한
+ *    파일. 🔴 짐작해서 첫 탭을 세우지 않는다(첫 탭이 표지인 엑셀에서 틀린다).
+ *  · **세우지 못했다** — 깨진 파일 · 어긋난 시트 이름. 🔴 **던지지 않는다**: 저장도 꽂기도
+ *    그대로 끝나야 하므로 파일에 적힌 활성 탭 그대로 꽂는다.
+ *
+ * ── 「같은 내용이면 안 쓴다」와 부딪히지 않는다 ──────────────────────────
+ * 공유폴더 쪽 비교(storage/quote-archive.ts 의 findSameContentFile)는 **세운 뒤의
+ * 바이트**로 한다 — copyToArchive 에 넘기는 값이 이 함수의 결과이기 때문이다.
+ * setActiveSheet 은 같은 입력이면 같은 바이트이고 한 번 더 걸어도 달라지지 않으므로
+ * (xlsx/active-sheet.ts), 두 번째 저장부터는 지금까지처럼 `unchanged` 다.
+ * 🔴 이 변경이 들어간 뒤 **첫 저장 한 번만** 폴더의 그 한 장을 다시 쓴다(수정 시각이 그때
+ * 한 번 움직인다).
+ * ============================================================================
+ */
+function withQuoteKindSheetActive(params: {
+  quoteId: string;
+  bytes: Buffer;
+  extension: QuoteFileExtension;
+  kind: QuoteKind;
+}): Buffer {
+  const { bytes } = params;
+  // .xls 는 열지도 않는다 — 읽개를 부르기 전에 끊어, 그 길에서는 아무 일도 일어나지 않는다.
+  if (params.extension !== "xlsx") return bytes;
+  try {
+    const sheetName = handwrittenSheetNameForKind(bytes, params.kind);
+    if (sheetName === null) return bytes;
+    return setActiveSheet(bytes, sheetName);
+  } catch (error) {
+    // 🔴 저장을 막지 않는다. 로그에는 견적서 id 와 짧은 표지만 — 파일 이름 · 경로는 적지 않는다.
+    console.error("[quote-issue] 수기 엑셀의 활성 탭을 세우지 못했다 — 파일에 적힌 그대로 꽂는다", {
+      quoteId: params.quoteId,
+      code: errorCodeOf(error),
+    });
+    return bytes;
+  }
+}
+
+/**
+ * 그 종류의 견적서가 적힌 **탭 이름**. 고를 수 없으면 null 이고, 그때는 손대지 않는다.
+ * 읽개는 내용 때문에 던지지 않으므로(값으로 돌려준다) 여기서 걸러지는 것은 전부
+ * 「고를 수 없다」는 뜻이다.
+ *
+ * 🔵 차례는 **탭 순서**다 — 화면 쪽 quoteExcelSheetIndexForKind 와 같은 차례라, 같은
+ * 종류의 시트가 둘이어도 둘이 같은 탭을 고른다.
+ */
+function handwrittenSheetNameForKind(bytes: Buffer, kind: QuoteKind): string | null {
+  const read = readHandwrittenQuoteWorkbook(bytes);
+  if (!read.ok) return null;
+  // 🔴 탭이 하나뿐이면 고를 것이 없다(머리말). 읽개가 상한 안에서 한 번 푼 뒤라 이 재읽기도
+  //    그 크기를 넘지 않는다 — 읽개 머리말 '안전'의 같은 근거다.
+  if (countWorkbookTabs(bytes) < 2) return null;
+  for (const sheet of read.sheets) {
+    // 이미 읽은 시트는 다시 읽지 않는다 — 읽개는 부를 때마다 통합문서를 처음부터 푼다.
+    const one =
+      sheet.index === read.sheetIndex ? read : readHandwrittenQuoteWorkbook(bytes, { sheetIndex: sheet.index });
+    if (one.ok && one.fields.kind === kind) return one.sheetName;
+  }
+  return null;
+}
+
+/** 통합문서의 **탭 수** — 알아본 견적서 시트가 아니라 전부다. 읽지 못하면 0(손대지 않는다). */
+function countWorkbookTabs(bytes: Buffer): number {
+  const xml = ZipArchive.fromBuffer(bytes).readTextOrNull(WORKBOOK_PART, HANDWRITTEN_QUOTE_READ_LIMITS.maxPartBytes);
+  return xml === null ? 0 : parseWorkbookSheets(xml).length;
 }
 
 // ─────────────────────────────────────────────────── 공유폴더
