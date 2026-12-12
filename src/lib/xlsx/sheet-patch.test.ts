@@ -15,6 +15,7 @@ import {
   findCell,
   readCellInner,
   setFormula,
+  setFormulaCachedValue,
   setInlineString,
   setNumber,
   toExcelSerialDate,
@@ -79,6 +80,39 @@ test("setFormula: 캐시값을 남기지 않는다 (Excel 이 다시 계산한�
   const out = setFormula(SAMPLE, "I55", "SUM(I26:I53)");
   assert.equal(findCell(out, "I55").raw, '<c r="I55" s="35"><f>SUM(I26:I53)</f></c>');
   assert.equal(readCellInner(out, "I55"), "<f>SUM(I26:I53)</f>");
+});
+
+test("setFormulaCachedValue: 수식 글자는 그대로 두고 계산값만 갈아 끼운다", () => {
+  const out = setFormulaCachedValue(SAMPLE, "I55", 1_534_567);
+  assert.equal(findCell(out, "I55").raw, '<c r="I55" s="35"><f>M45</f><v>1534567</v></c>');
+  // 다른 셀은 글자 하나 안 바뀐다.
+  assert.equal(findCell(out, "D27").raw, findCell(SAMPLE, "D27").raw);
+});
+
+test("setFormulaCachedValue: 수식의 속성도 원본 그대로 옮긴다 — 다시 쓰지 않는다", () => {
+  // `ca="1"`(volatile) 이 떨어지면 Excel 이 그 수식을 다시 계산하지 않는다.
+  const out = setFormulaCachedValue(SAMPLE, "D10", 46_300);
+  assert.equal(findCell(out, "D10").raw, '<c r="D10" s="65"><f ca="1">TODAY()</f><v>46300</v></c>');
+});
+
+test("🔴 setFormulaCachedValue: null 이면 계산값을 걷어낸다 — 0 과 「모른다」는 다르다", () => {
+  const out = setFormulaCachedValue(SAMPLE, "I55", null);
+  assert.equal(findCell(out, "I55").raw, '<c r="I55" s="35"><f>M45</f></c>');
+  assert.equal(readCellInner(out, "I55"), "<f>M45</f>");
+});
+
+test("🔴 setFormulaCachedValue: 수식이 없는 칸이면 던진다 — 죽은 숫자 칸을 만들지 않는다", () => {
+  assert.throws(() => setFormulaCachedValue(SAMPLE, "D27", 1), /수식이 없습니다/); // 공유문자열 칸
+  assert.throws(() => setFormulaCachedValue(SAMPLE, "D13", 1), /수식이 없습니다/); // 자체닫힘 칸
+  assert.throws(() => setFormulaCachedValue(SAMPLE, "Z99", 1), /찾지 못했습니다/);
+});
+
+test("setFormulaCachedValue: 오류 캐시(t=\"e\")는 남기지 않는다 — 숫자가 오류로 읽힌다", () => {
+  const broken = '<row r="60"><c r="I60" s="35" t="e"><f>[1]내자!D10</f><v>#REF!</v></c></row>';
+  assert.equal(
+    findCell(setFormulaCachedValue(broken, "I60", 12_345), "I60").raw,
+    '<c r="I60" s="35"><f>[1]내자!D10</f><v>12345</v></c>'
+  );
 });
 
 test("setDate 자리: TODAY() 수식이 사라지고 날짜값만 남는다", () => {

@@ -276,9 +276,28 @@ const BASE: CableQuoteInput = {
   lines: [],
 };
 
+/**
+ * 그 칸의 `<f …>…</f>` 요소 **전체**. `formula` 가 주는 수식 글자와 달리 속성까지
+ * 들어 있어, 양식의 것과 **바이트 그대로** 견줄 수 있다.
+ */
+function formulaElementOf(xml: string, ref: string): string | null {
+  const cell = new RegExp(`<c r="${ref}"[^>]*(?:/>|>[\\s\\S]*?</c>)`).exec(xml);
+  if (cell === null) return null;
+  return /<f(?:\s[^>]*?)?(?:\/>|>[\s\S]*?<\/f>)/.exec(cell[0])?.[0] ?? null;
+}
+
+/** 그 칸에 저장된 계산값(`<v>`). **없으면 null** — 0 과 구별해야 한다. */
+function cachedValueOf(xml: string, ref: string): string | null {
+  const cell = new RegExp(`<c r="${ref}"[^>]*(?:/>|>[\\s\\S]*?</c>)`).exec(xml);
+  if (cell === null) return null;
+  return /<v>([^<]*)<\/v>/.exec(cell[0])?.[1] ?? null;
+}
+
 type Filled = {
   text: (ref: string) => string | null;
   formula: (ref: string) => string | undefined;
+  /** 저장된 계산값. 없으면 null(위 cachedValueOf). */
+  cached: (ref: string) => string | null;
   /** 그 칸이 비어 있는가(자기 닫힘). 칸 자체가 없어도 참이다. */
   isEmpty: (ref: string) => boolean;
   sheetXml: string;
@@ -299,6 +318,7 @@ function fill(input: CableQuoteInput, options: TemplateOptions = {}): Filled {
   return {
     text: read,
     formula: (ref) => formulas.get(ref),
+    cached: (ref) => cachedValueOf(xml, ref),
     isEmpty: (ref) => {
       const found = new RegExp(`<c r="${ref}"[^>]*?(/>|>)`).exec(xml);
       return found === null || found[1] === "/>";
@@ -328,6 +348,15 @@ function assertSheetIsSound(filled: Filled): void {
   assert.equal(filled.formula("H44"), "SUM(H26:H43)", "공급가 수식이 바뀌었다");
   assert.equal(filled.formula("H45"), "H44*10%", "부가세 수식이 바뀌었다");
   assert.equal(filled.formula("H46"), "H44+H45", "합계 수식이 바뀌었다");
+
+  // 🔴 그리고 **속성까지 바이트 그대로**다 — 우리가 그 넷에서 바꾸는 것은 계산값
+  // (`<v>`)뿐이다. 글자만 견주면 `<f ca="1">` 같은 속성이 떨어져도 통과한다.
+  const template = sheetXml({});
+  for (const ref of ["C16", "H44", "H45", "H46"]) {
+    const expected = formulaElementOf(template, ref);
+    assert.ok(expected?.startsWith("<f"), `${ref}: 양식에 수식이 없다 — 견줄 것이 없다`);
+    assert.equal(formulaElementOf(filled.sheetXml, ref), expected, `${ref} 의 수식 요소가 바뀌었다`);
+  }
 
   // 고정 문구도 그대로.
   assert.equal(
@@ -612,6 +641,65 @@ describe("케이블 견적서 값 검사", () => {
   });
 });
 
+// ── 🔴 합계 넷 ──────────────────────────────────────────────────────────
+
+describe("🔴 케이블 견적서 합계 넷 — 수식은 그대로 두고 계산값만", () => {
+  test("양식의 네 칸에는 낡은 `<v>0</v>` 이 박혀 있다 — 걷어낼 것이 실제로 있다", () => {
+    // 🔵 **이것을 먼저 못 박는다.** 아래 「금액이 없으면 계산값이 없다」가 애초에
+    // 아무것도 없던 칸을 보고 공짜로 통과하는 일이 없어야 한다.
+    const template = sheetXml({});
+    for (const ref of ["C16", "H44", "H45", "H46"]) {
+      assert.equal(cachedValueOf(template, ref), "0", `${ref}: 양식의 낡은 계산값`);
+    }
+  });
+
+  test("품목이 있으면 네 칸에 계산값이 박힌다", () => {
+    const filled = fill({
+      ...BASE,
+      lines: [
+        { kind: "NOTE", text: "* 20kW RFG 부속케이블 Parts 3종" },
+        ITEM("INPUT C)", "KR16840YA", 2, 13_000), //  26,000
+        ITEM("MB-SIG", "KR168", 2, 2_500), //          5,000
+        ITEM("Interfnector", null, 4, 50), //            200
+      ],
+    });
+
+    // 🔴 기댓값은 **셈을 베끼지 않고 숫자로** 적는다 — 식을 베껴 쓰면 셈이 바뀌는 날
+    //    시험도 함께 바뀌어 영영 안 깨진다. 설명 줄은 더해지지 않아 31,200 이다.
+    assert.equal(filled.cached("H44"), "31200", "공급가 계산값");
+    assert.equal(filled.cached("H45"), "3120", "부가세 계산값(= 공급가의 10%)");
+    assert.equal(filled.cached("H46"), "34320", "합계 계산값");
+    assert.equal(filled.cached("C16"), "31200", "표 위 요약 금액의 계산값");
+    assertSheetIsSound(filled);
+  });
+
+  test("🔴 끝자리를 반올림하지 않는다 — Excel 이 다시 셈한 값과 달라지면 안 된다", () => {
+    const filled = fill({ ...BASE, lines: [ITEM("케이블 일체", null, 1, 1_534_567)] });
+
+    assert.equal(filled.cached("H44"), "1534567");
+    assert.equal(filled.cached("H45"), "153456.7", "부가세를 원 단위로 접었다");
+    assert.equal(filled.cached("H46"), "1688023.7", "합계를 원 단위로 접었다");
+    assertSheetIsSound(filled);
+  });
+
+  test("🔴 금액이 없는 장에는 계산값을 남기지 않는다 — 「안 적었다」와 「0원」은 다르다", () => {
+    const cases: ReadonlyArray<readonly [string, readonly CableQuoteLine[]]> = [
+      ["품목도 설명도 없는 장", []],
+      ["설명 줄만 있는 장", [{ kind: "NOTE", text: "* 별도 협의" }]],
+      ["단가가 0 인 장", [ITEM("무상 교체분", null, 2, 0)]],
+    ];
+
+    for (const [label, lines] of cases) {
+      const filled = fill({ ...BASE, lines });
+      for (const ref of ["C16", "H44", "H45", "H46"]) {
+        assert.equal(filled.cached(ref), null, `${label}: ${ref} 에 계산값이 남았다`);
+      }
+      // 수식은 그대로 남는다 — 사람이 품목을 적어 넣으면 Excel 이 셈해야 한다.
+      assertSheetIsSound(filled);
+    }
+  });
+});
+
 describe("totalCableQuoteAmount", () => {
   test("품목 줄만 더한다", () => {
     assert.equal(
@@ -660,5 +748,54 @@ describe("실제 케이블 견적서 양식", { skip }, () => {
     assert.ok(xml.includes("<f>H44</f>"), "표 위 요약 금액 수식이 바뀌었다");
     assert.deepEqual(duplicateCellRefs(xml), []);
     assert.ok(!archive.has("xl/calcChain.xml"), "calcChain 이 남았다");
+  });
+
+  test("🔴 합계 넷 — 양식의 수식은 바이트 그대로, 낡은 0 자리에 계산값이 들어간다", () => {
+    const original = ZipArchive.fromBuffer(readFileSync(templatePath as string)).readText(
+      "xl/worksheets/sheet1.xml"
+    );
+
+    const archive = ZipArchive.fromBuffer(
+      fillCableQuoteWorkbook(readFileSync(templatePath as string), {
+        ...BASE,
+        lines: [
+          { kind: "NOTE", text: "* 20kW RFG 부속케이블 Parts 3종" },
+          ITEM("INPUT C)", "KR16840YA", 2, 13_000),
+          ITEM("MB-SIG", "KR168", 2, 2_500),
+          ITEM("Interfnector", null, 4, 50),
+        ],
+      })
+    );
+    const xml = archive.readText("xl/worksheets/sheet1.xml");
+
+    for (const ref of ["C16", "H44", "H45", "H46"]) {
+      // 🔵 양식이 낡은 0 을 들고 있다는 것부터 잰다 — 그래야 아래 견줌이 헛돌지 않는다.
+      assert.equal(cachedValueOf(original, ref), "0", `${ref}: 양식의 낡은 계산값`);
+      assert.equal(
+        formulaElementOf(xml, ref),
+        formulaElementOf(original, ref),
+        `${ref} 의 수식 요소가 양식과 달라졌다`
+      );
+    }
+
+    assert.equal(cachedValueOf(xml, "H44"), "31200");
+    assert.equal(cachedValueOf(xml, "H45"), "3120");
+    assert.equal(cachedValueOf(xml, "H46"), "34320");
+    assert.equal(cachedValueOf(xml, "C16"), "31200");
+  });
+
+  test("🔴 금액이 없으면 양식의 낡은 0 이 사라진다", () => {
+    const archive = ZipArchive.fromBuffer(
+      fillCableQuoteWorkbook(readFileSync(templatePath as string), {
+        ...BASE,
+        lines: [{ kind: "NOTE", text: "* 별도 협의" }],
+      })
+    );
+    const xml = archive.readText("xl/worksheets/sheet1.xml");
+
+    for (const ref of ["C16", "H44", "H45", "H46"]) {
+      assert.equal(cachedValueOf(xml, ref), null, `${ref} 에 계산값이 남았다`);
+    }
+    assert.ok(xml.includes("<f>SUM(H26:H43)</f>"), "공급가 수식까지 사라졌다");
   });
 });

@@ -1,7 +1,17 @@
 import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
-import { setDate, setFormula, setInlineString, setIsoDate, setNumber } from "./sheet-patch";
+import {
+  setDate,
+  setFormula,
+  setFormulaCachedValue,
+  setInlineString,
+  setIsoDate,
+  setNumber,
+} from "./sheet-patch";
 import { clearCellIfPresent } from "./quote-sheet-layout";
+// 🔴 부가세·합계의 셈은 **가져다 쓴다** — 양식 넷이 같은 셈을 해야 한다
+//    (quote-template.ts 의 quoteAmountsOf). 여기 다시 적으면 세율이 두 벌이 된다.
+import { quoteAmountsOf } from "./quote-template";
 import { usesIsoDates } from "./service-report-template";
 import {
   CALC_CHAIN_PART,
@@ -61,10 +71,27 @@ import {
  * 부류이고, 그쪽이 쓰는 판단(`usesIsoDates`)을 그대로 가져다 쓴다 — 규칙을 두 벌
  * 적어 두면 한쪽만 고쳐지는 날이 온다.
  *
- * ── 양식의 수식과 고정 문구는 손대지 않는다 ─────────────────────────────
- * `C16(=H44)` · `H44(=SUM(H26:H43))` · `H45(=H44*10%)` · `H46(=H44+H45)` 와
- * 은행계좌(C20) · 회사 정보(3~10행)는 **읽지도 쓰지도 않는다.** 값을 채우면
- * 엑셀이 스스로 셈한다(열 때 전부 다시 계산하도록 `fullCalcOnLoad` 를 켠다).
+ * ── 🔴 합계 넷은 **수식을 손대지 않고 계산값만** 갈아 끼운다 (2026-12-12) ─
+ * `C16(=H44)` · `H44(=SUM(H26:H43))` · `H45(=H44*10%)` · `H46(=H44+H45)` 의
+ * **수식 글자는 한 글자도 안 건드린다.** 양식이 들고 있는 것이 옳고, 베껴다 다시
+ * 적으면 양식이 바뀌는 날(합계 범위가 한 줄 늘어나는 따위) 코드에 적어 둔 옛 식이
+ * 조용히 덮어쓴다. 바꾸는 것은 `<v>` — 그 수식이 **낼 값**뿐이고, 통로는
+ * `setFormulaCachedValue` 다(수식 요소를 바이트 그대로 옮긴다).
+ *
+ * 왜 적는가: 그 넷에 **양식에서 온 낡은 `<v>0</v>`** 이 박혀 있다(실측). Excel 로
+ * 열면 다시 계산하니 멀쩡하지만, **Excel 없이 보면**(미리보기 격자 · 우리 읽개)
+ * 합계가 0원으로 보인다 — 빈 칸이 아니라 **틀린 값**이라 더 나쁘다. 2026-12-12
+ * 사용자 결정으로 고쳤다.
+ *
+ * 우리 값이 Excel 의 셈과 어긋날 걱정은 `fullCalcOnLoad` 가 받는다 — 그 파일은
+ * 열자마자 모든 수식을 다시 계산해 우리 값을 덮으므로 틀린 값이 눈에 남아 있을
+ * 시간이 없다(workbook-parts.ts · 그 설정을 시험이 못 박고 있다).
+ *
+ * 🔵 **품목 줄의 금액 칸은 여전히 수식만이다** — 아래 fillSheet 의 같은 자리에
+ * 까닭을 적어 두었다.
+ *
+ * ── 고정 문구는 읽지도 쓰지도 않는다 ────────────────────────────────────
+ * 은행계좌(C20) · 회사 정보(3~10행)는 양식 그대로 나간다.
  * ============================================================================
  */
 
@@ -81,7 +108,10 @@ export const CABLE_QUOTE_CELLS = {
   quoteNumber: "C13",
   customerName: "C14",
   subject: "C15",
-  /** 🔴 표 위의 요약 금액. 양식이 `=H44` 로 받아 쓴다 — **건드리지 않는다.** */
+  /**
+   * 🔴 표 위의 요약 금액. 양식이 `=H44` 로 받아 쓴다 — **수식은 그대로 두고
+   * 계산값만** 적는다(머리말의 '합계 넷').
+   */
   amount: "C16",
   validity: "C17",
   delivery: "C18",
@@ -126,6 +156,21 @@ export const CABLE_QUOTE_EMPTY_SPEC = "-";
  * 남는다 — 위 머리말의 '합계 구간은 통째로 우리가 정한다'.
  */
 const TOTAL_RANGE = { firstRow: 26, lastRow: 43 } as const;
+
+/**
+ * 표 아래 합계 세 칸. 🔴 **수식은 양식 것 그대로**이고 우리가 적는 것은 계산값뿐이다
+ * (머리말의 '합계 넷'). 넷째인 표 위 요약 금액은 머리말 칸이라
+ * `CABLE_QUOTE_CELLS.amount` 에 있다.
+ *
+ * 내보내지 않는다 — 바로 위 `TOTAL_RANGE` 와 같은 **이 양식 안쪽의 자리**이고,
+ * 시험은 일부러 `"H44"` 처럼 글자로 적어 견준다(여기 값을 고쳐도 시험이 따라
+ * 움직이지 않아야 양식이 바뀐 것을 잡아낸다).
+ */
+const CABLE_QUOTE_TOTAL_CELLS = {
+  supply: "H44",
+  vat: "H45",
+  total: "H46",
+} as const;
 
 /** 품목 줄. 규격은 없을 수 있다(`quote_items.part_spec_text` 가 nullable 이다). */
 export type CableQuoteItemLine = {
@@ -276,19 +321,20 @@ function fillSheet(sheetXml: string, input: CableQuoteInput, isoDates: boolean):
      * 받아 본 사람이 수량이나 단가를 고치면 합계와 총액이 따라 움직인다 — 값으로
      * 박아 두면 그 자리만 옛 금액으로 남아 **문서 안에서 서로 어긋난다.**
      *
-     * 🔴 **이 양식만 계산값(`<v>`)을 함께 적지 않는다**(2026-12-12). 견적서 양식
-     * 셋(제너레이터 내자 · O/H · 매쳐)은 그날 적기 시작했다 — 앱이 만들어 준
-     * 엑셀을 사람이 그대로 다시 올리면 받는 쪽이 Excel 이 아니라 우리 읽개라서다
-     * (quote-template.ts 머리말). 🔴 **케이블은 그 읽개가 읽지 못한다** — 시트
-     * 이름도 D열 머리글도 읽개가 아는 양식 셋 중 어느 것과도 맞지 않아
-     * 「견적서 시트를 찾지 못했습니다」로 끝난다(handwritten-quote-reader.ts 의
-     * SHEET_NAME_FORMS · FORM_HEADERS, 2026-12-12 실측). 그래서 고칠 까닭이 없다.
+     * 🔴 **품목 줄에는 계산값(`<v>`)을 적지 않는다 — 합계 넷과 다르다**(2026-12-12).
+     * 그날 사용자가 고치기로 한 것은 **합계 넷**이다(머리말). 그 넷에는 양식에서 온
+     * 낡은 `<v>0</v>` 이 박혀 있어 Excel 없이 보면 **「합계 0원」이라는 틀린 값**이
+     * 보였고, 품목 줄의 금액 칸은 애초에 계산값이 없어 **빈 칸**으로 보인다 —
+     * 틀린 값과 빈 칸은 급이 다르다.
      *
-     * ⚠️ 그리고 여기만 고치면 **문서 안이 더 어긋난다.** 이 양식의 합계 세 칸
-     * (`H44` · `H45` · `H46`)과 요약 칸(`C16`)은 이 채우개가 손대지 않는 자리인데,
-     * 빈 양식에 `<v>0</v>` 이 박혀 있다(실측). 품목 줄에만 계산값을 적으면 품목은
-     * 금액이 보이고 합계는 0 인 파일이 된다. 고치려면 그 넷까지 함께 가야 하고,
-     * 그것은 '양식의 수식과 고정 문구는 손대지 않는다'(위 머리말)를 뒤집는 결정이다.
+     * 🔵 그래서 Excel 아닌 눈(미리보기 격자)으로 보면 **품목의 합계 열은 비어 있고
+     * 표 아래 합계 넷만 숫자가 찍힌다.** 거기까지 채울지는 아직 정해지지 않았다.
+     * 양식 셋(제너레이터 내자 · O/H · 매쳐)이 품목 줄까지 계산값을 적는 까닭은
+     * 「앱이 만들어 준 엑셀을 사람이 그대로 다시 올린다」인데(quote-template.ts
+     * 머리말), 🔴 **케이블은 그 읽개가 아예 못 읽는다** — 시트 이름도 D열 머리글도
+     * 읽개가 아는 셋 중 어느 것과도 맞지 않아 「견적서 시트를 찾지 못했습니다」로
+     * 끝난다(handwritten-quote-reader.ts 의 SHEET_NAME_FORMS · FORM_HEADERS,
+     * 2026-12-12 실측). 그 까닭이 여기엔 없다는 뜻이다.
      */
     xml = setFormula(
       xml,
@@ -303,6 +349,28 @@ function fillSheet(sheetXml: string, input: CableQuoteInput, isoDates: boolean):
     if (CABLE_QUOTE_ITEM_ROWS.includes(row)) continue;
     xml = clearCellIfPresent(xml, `${CABLE_QUOTE_COLUMNS.amount}${row}`);
   }
+
+  // ── 합계 넷 ───────────────────────────────────────────────────────
+  /**
+   * 🔴 **수식은 안 건드리고 계산값만** 갈아 끼운다(머리말의 '합계 넷').
+   *
+   * 금액이 없으면 `null` 이다 — 양식에서 온 `<v>0</v>` 을 **걷어낸다.** 0 을 남기면
+   * 「아직 안 적었다」와 「0원 견적」이 뒤섞이고, 계산값이 없는 칸은 읽는 쪽이
+   * 「모른다」로 읽어 사람에게 묻는다(양식 셋이 쓰는 `setAmountFormula` 와 같은 약속).
+   * 품목 줄이 하나도 없는 장이 실제로 만들어진다 — 설명 줄만 적어 보내는 견적서가
+   * 있다(위 '설명 줄만 있는 견적서').
+   *
+   * 🔴 부가세 수식이 `H44*10%` 다. Excel 의 후위 `%` 는 **100 으로 나누는**
+   * 연산자라 `H44*0.1` 과 같은 셈이고, 그래서 양식 셋과 같은 `quoteAmountsOf` 를
+   * 그대로 쓴다 — 세율을 여기 따로 적으면 두 벌이 되고 한쪽만 고쳐지는 날이 온다.
+   * (합계 `H46=H44+H45` 도 그 함수의 `supply + vat` 와 같은 셈이다.)
+   */
+  const supply = totalCableQuoteAmount(input.lines);
+  const amounts = supply > 0 ? quoteAmountsOf(supply) : null;
+  xml = setFormulaCachedValue(xml, CABLE_QUOTE_CELLS.amount, amounts?.supply ?? null);
+  xml = setFormulaCachedValue(xml, CABLE_QUOTE_TOTAL_CELLS.supply, amounts?.supply ?? null);
+  xml = setFormulaCachedValue(xml, CABLE_QUOTE_TOTAL_CELLS.vat, amounts?.vat ?? null);
+  xml = setFormulaCachedValue(xml, CABLE_QUOTE_TOTAL_CELLS.total, amounts?.total ?? null);
 
   return xml;
 }
@@ -358,8 +426,12 @@ export function validateCableQuoteInput(input: CableQuoteInput): void {
 /**
  * 품목 줄의 금액 합계. 설명 줄은 더할 것이 없어 건너뛴다.
  *
- * 문서에는 이 값을 적지 않는다 — 합계는 양식의 수식이 셈한다. 부르는 쪽(미리보기 ·
- * 화면)이 같은 금액을 보여 주어야 할 때 쓰라고 내놓는다.
+ * 🔴 **문서의 합계 넷에 적히는 계산값이 여기서 나온다**(2026-12-12). 합계를 셈하는
+ * 것은 여전히 양식의 수식이고(`SUM(H26:H43)` — 우리는 그 글자를 안 건드린다), 이
+ * 값은 그 수식이 **낼 값**으로 `<v>` 에만 들어간다. 그래서 여기 셈이 양식의 수식과
+ * 어긋나면 Excel 로 열기 전과 후의 금액이 달라진다.
+ *
+ * 부르는 쪽(미리보기 · 화면)이 같은 금액을 보여 주어야 할 때도 이것을 쓴다.
  */
 export function totalCableQuoteAmount(lines: readonly CableQuoteLine[]): number {
   return lines.reduce(
