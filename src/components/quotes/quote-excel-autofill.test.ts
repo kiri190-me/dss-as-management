@@ -420,9 +420,15 @@ describe("🔴 엑셀 전용 장의 공급가액은 엑셀 값으로 덮는다 �
 });
 
 describe("알림 문장 — 한 함수", () => {
+  /**
+   * 🔵 아래 묶음들의 `sheet: null` 은 **「어느 탭을 읽었는지 모른다」**는 뜻이다(2026-12-13 에
+   * 생긴 칸) — 그때는 탭 줄이 서지 않으므로, 여기 적힌 기대값은 그 칸이 생기기 전과 한 글자도
+   * 다르지 않다. 탭 줄 자체는 맨 아래 「어느 탭으로 채웠나」 묶음이 값으로 잰다.
+   */
   test("채운 칸 · 다른 칸 · 경고를 사람이 읽는 줄로", () => {
     const lines = quoteExcelAutofillNoticeLines({
       kind: "read",
+      sheet: null,
       filled: ["quoteNumber", "customerNameText", "manualSupplyAmount"],
       overwritten: [],
       readCount: 5,
@@ -440,19 +446,19 @@ describe("알림 문장 — 한 함수", () => {
   });
 
   test("다른 칸을 다 바꾸면 그 줄이 사라진다 — 지금 수로 셈한다", () => {
-    const lines = quoteExcelAutofillNoticeLines({ kind: "read", filled: ["quoteNumber"], overwritten: [], readCount: 3, conflictCount: 0, warnings: [] });
+    const lines = quoteExcelAutofillNoticeLines({ kind: "read", sheet: null, filled: ["quoteNumber"], overwritten: [], readCount: 3, conflictCount: 0, warnings: [] });
     assert.deepEqual(lines, [{ text: "엑셀에서 빈 칸 1개를 채웠습니다: 발행번호", tone: "normal" }]);
   });
 
   test("읽은 값이 없다 · 폼이 이미 같다", () => {
     assert.deepEqual(
-      quoteExcelAutofillNoticeLines({ kind: "read", filled: [], overwritten: [], readCount: 0, conflictCount: 0, warnings: ["경고"] }),
+      quoteExcelAutofillNoticeLines({ kind: "read", sheet: null, filled: [], overwritten: [], readCount: 0, conflictCount: 0, warnings: ["경고"] }),
       [
         { text: "엑셀에서 읽은 값이 없어 칸을 채우지 않았습니다", tone: "warning" },
         { text: "경고", tone: "warning" },
       ]
     );
-    assert.deepEqual(quoteExcelAutofillNoticeLines({ kind: "read", filled: [], overwritten: [], readCount: 4, conflictCount: 0, warnings: [] }), [
+    assert.deepEqual(quoteExcelAutofillNoticeLines({ kind: "read", sheet: null, filled: [], overwritten: [], readCount: 4, conflictCount: 0, warnings: [] }), [
       { text: "폼의 칸이 엑셀과 같습니다 — 채울 칸이 없습니다", tone: "normal" },
     ]);
   });
@@ -460,6 +466,7 @@ describe("알림 문장 — 한 함수", () => {
   test("🔴 바꾼 칸은 「채웠습니다」가 아니라 제 줄로 — 그 줄이 없으면 금액이 소리 없이 바뀐 것이 된다", () => {
     const lines = quoteExcelAutofillNoticeLines({
       kind: "read",
+      sheet: null,
       filled: ["quoteNumber"],
       overwritten: ["manualSupplyAmount"],
       readCount: 4,
@@ -478,6 +485,7 @@ describe("알림 문장 — 한 함수", () => {
     assert.deepEqual(
       quoteExcelAutofillNoticeLines({
         kind: "read",
+        sheet: null,
         filled: [],
         overwritten: ["manualSupplyAmount"],
         readCount: 4,
@@ -499,5 +507,88 @@ describe("알림 문장 — 한 함수", () => {
     assert.deepEqual(quoteExcelAutofillNoticeLines({ kind: "failed", reason: "  ", code: null }), [
       { text: "엑셀을 읽지 못해 칸을 채우지 못했습니다 — 까닭을 알 수 없습니다", tone: "warning" },
     ]);
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 「어느 탭으로 채웠나」 — 폼의 값과 PDF 가 같은 탭인가를 사람에게 말한다 (2026-12-13)
+ * ============================================================================
+ * 수기 엑셀 한 장에 내자 · OH 가 함께 들어 있다. 폼은 **그 장의 종류에 맞는 탭**을 읽고
+ * (QuoteEditForm 의 readQuoteKindSheet), 꽂는 사본도 **같은 종류의 탭**을 활성으로 세운다
+ * (server/services/quote-issue.ts). 그러니 보통은 「그 탭으로 채웠고 PDF 도 그 탭」이다.
+ *
+ * 🔴 **읽은 뒤에 종류를 바꾸면 갈린다** — 폼의 금액은 먼저 읽은 탭의 것인데 PDF 는 새 종류의
+ * 탭으로 나간다. 그 한 줄이 없으면 **화면 어디에도 그 차이가 보이지 않는다.**
+ * ============================================================================
+ */
+describe("🔴 어느 탭으로 채웠나", () => {
+  const base = { kind: "read", filled: [], overwritten: [], readCount: 4, conflictCount: 0, warnings: [] } as const;
+
+  test("① 그 종류의 탭으로 채웠다 — 맨 위에 서고, PDF 도 그 탭이라고 함께 적는다", () => {
+    const lines = quoteExcelAutofillNoticeLines({
+      ...base,
+      sheet: { readName: "내자견적서", kindName: "내자견적서", kind: "DOMESTIC" },
+      filled: ["quoteNumber"],
+    });
+    assert.deepEqual(lines, [
+      { text: "엑셀의 「내자견적서」 시트로 채웠습니다. 저장 뒤 PDF 도 그 탭으로 나갑니다.", tone: "normal" },
+      { text: "엑셀에서 빈 칸 1개를 채웠습니다: 발행번호", tone: "normal" },
+    ]);
+  });
+
+  test("② 그 종류의 시트가 이 엑셀에 없다 — 읽은 탭을 적고, PDF 는 엑셀에 저장된 탭 그대로라고 알린다", () => {
+    assert.deepEqual(
+      quoteExcelAutofillNoticeLines({ ...base, sheet: { readName: "매쳐견적서", kindName: null, kind: "OVERHAUL" } }),
+      [
+        {
+          text: "OH 견적서의 시트가 이 엑셀에 없어 「매쳐견적서」 시트로 채웠습니다 — 저장 뒤 PDF 는 엑셀에 저장된 탭 그대로 나갑니다.",
+          tone: "warning",
+        },
+        { text: "폼의 칸이 엑셀과 같습니다 — 채울 칸이 없습니다", tone: "normal" },
+      ]
+    );
+  });
+
+  test("🔴 ③ 읽은 뒤에 종류를 바꿨다 — 두 탭을 다 적고 경고로 세운다(금액이 어긋나는 자리다)", () => {
+    const lines = quoteExcelAutofillNoticeLines({
+      ...base,
+      sheet: { readName: "내자견적서", kindName: "OH견적서", kind: "OVERHAUL" },
+    });
+    assert.deepEqual(lines[0], {
+      text: "폼은 「내자견적서」 시트로 채웠는데 지금 고른 OH 견적서의 시트는 「OH견적서」입니다 — 저장 뒤 PDF 는 「OH견적서」 탭으로 나갑니다. 엑셀을 다시 고르면 그 탭으로 채웁니다.",
+      tone: "warning",
+    });
+    // 🔵 ① 과 **같은 재료인데 종류만 다르다** — 이 묶음이 공짜로 통과하지 않는다는 증거다.
+    assert.notDeepEqual(
+      lines[0],
+      quoteExcelAutofillNoticeLines({
+        ...base,
+        sheet: { readName: "내자견적서", kindName: "내자견적서", kind: "DOMESTIC" },
+      })[0]
+    );
+  });
+
+  test("🔴 읽은 값이 하나도 없어도 어느 탭을 읽었는지는 말한다 · 모르면(sheet null) 아무 말도 하지 않는다", () => {
+    assert.deepEqual(
+      quoteExcelAutofillNoticeLines({
+        ...base,
+        readCount: 0,
+        sheet: { readName: "내자견적서", kindName: "내자견적서", kind: "DOMESTIC" },
+      }),
+      [
+        { text: "엑셀의 「내자견적서」 시트로 채웠습니다. 저장 뒤 PDF 도 그 탭으로 나갑니다.", tone: "normal" },
+        { text: "엑셀에서 읽은 값이 없어 칸을 채우지 않았습니다", tone: "warning" },
+      ]
+    );
+    const unknown = quoteExcelAutofillNoticeLines({ ...base, readCount: 0, sheet: null });
+    assert.deepEqual(unknown, [{ text: "엑셀에서 읽은 값이 없어 칸을 채우지 않았습니다", tone: "warning" }]);
+    assert.ok(!unknown.some((line) => line.text.includes("시트")), "탭 이름을 지어내 적었다");
+  });
+
+  test("🔴 실패에는 탭 줄이 없다 — 채운 탭이 없으니 할 말이 아니다", () => {
+    const lines = quoteExcelAutofillNoticeLines({ kind: "failed", reason: "서버에 닿지 못했습니다", code: null });
+    assert.equal(lines.length, 1);
+    assert.ok(!lines[0].text.includes("시트"), lines[0].text);
   });
 });

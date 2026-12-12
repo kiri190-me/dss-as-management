@@ -85,6 +85,22 @@ export function quoteExcelSheetIndexForKind(
 }
 
 /**
+ * 탭 차례 → **그 탭의 이름**. 차례가 없거나(null) 그 자리의 시트가 목록에 없으면 null 이다.
+ *
+ * 🔵 바로 위 quoteExcelSheetIndexForKind 의 짝이다 — 고른 차례를 **사람에게 보일 이름**으로
+ * 바꾸는 일을 부르는 쪽마다 손으로 적으면, 「읽은 탭」과 「적힌 탭」이 갈리는 날이 온다.
+ * 수정 화면이 「어느 탭으로 채웠는지」를 알릴 때 이 함수로 두 이름(읽은 탭 · 그 종류의 탭)을
+ * 뽑는다(2026-12-13 — QuoteEditForm.tsx).
+ */
+export function quoteExcelSheetNameAt(
+  sheets: readonly QuoteExcelSheetInfo[],
+  index: number | null
+): string | null {
+  if (index === null) return null;
+  return sheets.find((sheet) => sheet.index === index)?.name ?? null;
+}
+
+/**
  * ============================================================================
  * 종류 곁에 적는 한마디 — 「그 종류의 탭이 이 엑셀에 있다」 (2026-12-12)
  * ============================================================================

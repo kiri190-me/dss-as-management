@@ -68,6 +68,9 @@ import { renderQuoteWorkbook } from "./quote-workbook";
  * (decideAttachmentDownload)을 거쳐 저장소에서 읽고, 공유폴더에 **복사만** 한다(붙인 파일의
  * 확장자 그대로). 칸은 건드리지 않는다(skipped).
  *
+ * 🔴 2026-12-13 — 그 **공유폴더 사본만** 그 견적서 종류의 탭을 활성으로 세워서 꽂는다
+ * (withQuoteKindSheetActive). **돌려주는 바이트는 붙인 파일 그대로**다(그 자리의 머리말).
+ *
  * ── 공유폴더 · 첨부가 실패해도 내려받기는 된다 ─────────────────────────────
  * 둘 다 결과로만 알린다(사용자 결정 4). 이 함수가 실패로 끝나는 것은 GET 이 실패하는
  * 자리(견적서 없음 · 양식 · 붙인 엑셀 없음 · 검사 · 저장소 경로)뿐이다.
@@ -240,12 +243,23 @@ async function issueAttachedExcel(quote: QuoteEditData, input: IssueQuoteFileInp
     return fail("NOT_FOUND", STORED_FILE_MISSING_MESSAGE);
   }
 
+  /**
+   * 🔴 **여기서 두 길이 갈린다** (2026-12-13) — 폴더로 가는 사본과 사람에게 내려가는 바이트는
+   * 2026-12-12 까지 **같은 변수 하나**였다. 갈라야 했던 까닭:
+   *
+   *  · **폴더의 그 한 장은 PDF 의 원본**이다. 도우미는 활성 시트 하나만 내보내므로, 저장이
+   *    세워 둔 탭(위 archiveAttachedExcelOnSave)을 **받기 한 번이 원본 그대로 덮어쓰면**
+   *    그 뒤로 엉뚱한 장이 고객에게 나간다. 같은 이름이라 덮어쓰는 것이 정상이다
+   *    (2026-10-06) — 그러니 덮어쓰는 바이트 쪽을 맞춰야 한다.
+   *  · 🔴 **내려주는 바이트는 손대지 않는다** — 「받은 파일을 그대로 돌려준다」는 이 통로의
+   *    불변식이고 시험이 저장소 실물로 못 박는다. 사람이 받는 것은 **올린 그 파일**이다.
+   */
   const archive = await copyToArchive({
     quoteId: quote.id,
     archiveRoot: input.archiveRoot,
     quoteDate: quote.quoteDate,
     naming: archiveNamingOf(quote),
-    bytes,
+    bytes: withQuoteKindSheetActive({ quoteId: quote.id, bytes, extension, kind: quote.kind }),
     target: { fileKind: "QUOTE_FILE", extension },
   });
 
@@ -465,8 +479,10 @@ export async function archiveQuoteDocumentOnSave(
  *
  * 🔴 **2026-12-12 에 넷째가 생겼다** — 꽂는 사본은 **그 견적서 종류의 탭을 활성으로 세워서**
  * 넣는다(아래 withQuoteKindSheetActive). 도우미가 활성 시트 하나만 PDF 로 내보내기 때문이다.
- * 받기(issueAttachedExcel)는 그대로다 — 그 통로가 내려주는 바이트는 「붙인 파일 그대로」라는
- * 불변식을 지고 있고, 이 조각은 **저장 뒤 PDF 가 되는 길**만 고친다.
+ * 🔵 **2026-12-13 에 받기도 같아졌다**(issueAttachedExcel) — 그쪽도 **폴더로 가는 사본만**
+ * 세운다. 거기서 **내려주는 바이트는 여전히 붙인 파일 그대로**이고(그 통로가 지고 있는
+ * 불변식), 그래서 그 함수는 두 길을 **다른 변수로 갈라 두었다**. 꽂는 사본에 관한 한 이제
+ * 저장 · 올리기 · 받기 셋이 같은 바이트를 낸다 — 어느 길로 꽂혀도 같은 탭이 PDF 가 된다.
  *
  * ── 🔴 첨부 칸은 건드리지 않는다 ────────────────────────────────────────
  * 여기서 꽂는 바이트는 **그 칸에 들어 있는 바로 그 파일**이다. 칸에 되올리면 제 파일로
@@ -643,6 +659,11 @@ export async function archiveUploadedQuoteExcel(
  * 그 탭 차례는 폼으로 건너가 **첫 읽기 한 번에만** 쓰이고 어디에도 저장되지 않지만,
  * 고른 **종류는 quotes.kind 로 남는다.** 그래서 꽂을 때 그 종류로 다시 고른다 —
  * 🔵 **새 칸(스키마)이 필요 없고**, 화면이 읽은 탭과 PDF 가 되는 탭이 같아진다.
+ *
+ * 🔵 **2026-12-13 — 수정 화면도 같은 규칙으로 읽는다.** 그 전까지는 저장된 견적서를 열어
+ * 칸에 직접 붙이면 폼이 시트를 지정하지 않아 **읽개가 혼자 고른 탭**(대개 그 파일의 활성
+ * 탭)의 값이 들어왔다 — 꽂는 사본은 여기서 종류대로 세우니 **폼의 금액과 PDF 의 금액이
+ * 갈렸다.** 이제 폼도 quoteExcelSheetIndexForKind 로 고른 탭을 `?sheet=` 로 지정해 읽는다.
  *
  * 종류를 가르는 잣대는 **읽개가 내주는 것 하나**다(xlsx/handwritten-quote-reader.ts 의
  * `fields.kind`). 시트 → 종류 표를 여기 베껴 적지 않는다 — 두 벌이 되면 양식이 느는 날

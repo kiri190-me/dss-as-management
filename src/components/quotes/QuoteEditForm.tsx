@@ -151,7 +151,19 @@ import {
    않는다(그 창의 머리말 · quote-approval-screen.test.tsx 의 울타리). */
 import QuoteApprovalSaveConfirmDialog from "@/components/quotes/QuoteApprovalSaveConfirmDialog";
 import { takeNewQuoteExcelHandoff } from "@/components/quotes/new-quote-excel-handoff";
-import { createLatestQuoteExcelReader, type QuoteExcelReadFields } from "@/components/quotes/quote-excel-parse";
+/* 🔴 **읽을 탭을 고르는 규칙은 저 함수 하나다**(2026-12-13) — [새 견적서] 팝업도, 이 폼도,
+   꽂는 사본의 활성 탭을 세우는 서버도 같은 차례를 본다. 여기 따로 적으면 한쪽만 고쳐지는
+   날이 오고, 그때 **폼에 보이는 금액과 고객이 받는 PDF 의 금액이 갈린다.** */
+import {
+  quoteExcelSheetIndexForKind,
+  quoteExcelSheetNameAt,
+} from "@/components/quotes/new-quote-excel-sheets";
+import {
+  createLatestQuoteExcelReader,
+  type QuoteExcelParseResult,
+  type QuoteExcelReadFields,
+  type QuoteExcelSheetInfo,
+} from "@/components/quotes/quote-excel-parse";
 import {
   planQuoteExcelAutofill,
   quoteExcelAutofillNoticeLines,
@@ -657,6 +669,11 @@ type ExcelOnlyLines = {
  *  · read — 읽었다. `fields` 는 엑셀 값 그대로 들고 있다가, 그릴 때마다 지금 폼 값과 견줘
  *    「엑셀과 다른 칸」을 뽑는다 — 바꾼 칸은 저절로 목록에서 빠진다. `filled` 는 결과가 온 순간
  *    채운 칸, `readCount` 는 엑셀에 값이 있던 칸의 수(알림 문장이 쓴다).
+ *
+ * 🔵 `sheets` · `sheetIndex` 는 **어느 탭으로 채웠는지**를 알리려고 들고 있는다(2026-12-13).
+ * 🔴 그릴 때마다 **지금 고른 종류**로 다시 견주기 때문에 목록이 필요하다 — 읽은 뒤에 종류를
+ * 바꾸면 폼의 값과 PDF 가 다른 탭이 되고, 그 사실이 알림 줄에 그때 나타난다(「엑셀과 다른 칸」을
+ * 지금 값으로 다시 뽑는 것과 같은 장치다).
  */
 type ExcelAutofillState =
   | { status: "reading" }
@@ -664,6 +681,10 @@ type ExcelAutofillState =
   | {
       status: "read";
       fields: QuoteExcelReadFields;
+      /** 그 엑셀에서 알아본 견적서 시트 전부(탭 차례 · 이름 · 양식) — 읽기 통로가 준 그대로. */
+      sheets: QuoteExcelSheetInfo[];
+      /** **실제로 읽은** 탭의 차례. 통로가 알려 주지 않았으면 null. */
+      sheetIndex: number | null;
       filled: QuoteExcelAutofillField[];
       /** 적혀 있던 값을 엑셀 값으로 바꾼 칸 — 엑셀 전용의 공급가액 하나다(quote-excel-autofill.ts 의 🔴 예외). */
       overwritten: QuoteExcelAutofillField[];
@@ -2359,7 +2380,10 @@ export default function QuoteEditForm({
     // [새 견적서] 팝업이 골라 둔 시트 — **한 번 쓰고 비운다**(위 handoffSheetIndex).
     const sheetIndex = handoffSheetIndex.current;
     handoffSheetIndex.current = undefined;
-    const result = await excelReader.read(file, { sheetIndex });
+    const first = await excelReader.read(file, { sheetIndex });
+    if (first === null) return;
+    // 🔴 그 장의 **종류에 맞는 탭**으로 맞춰 읽는다(아래 readQuoteKindSheet).
+    const result = first.ok ? await readQuoteKindSheet(file, first) : first;
     if (result === null) return;
     if (!result.ok) {
       setExcelAutofill({ status: "failed", reason: result.reason, code: result.code });
@@ -2372,11 +2396,56 @@ export default function QuoteEditForm({
     setExcelAutofill({
       status: "read",
       fields: result.fields,
+      sheets: result.sheets,
+      sheetIndex: result.sheetIndex,
       filled: plan.fills.map((change) => change.field),
       overwritten: plan.overwrites.map((change) => change.field),
       readCount: plan.fills.length + plan.overwrites.length + plan.conflicts.length + plan.unchanged.length,
       warnings: result.warnings,
     });
+  }
+
+  /**
+   * ==========================================================================
+   * 🔴 **그 장의 종류에 맞는 탭으로 맞춰 읽는다** (2026-12-13)
+   * ==========================================================================
+   * 수기 엑셀 한 장에 내자 · OH 두 견적서가 들어 있다. [새 견적서] 팝업으로 들어온 첫 읽기는
+   * 팝업이 골라 둔 탭 차례를 싣고 오지만(위 handoffSheetIndex), **저장된 견적서를 열어 칸에
+   * 직접 붙이는 길**에는 그 값이 없어 통로가 혼자 골랐다 — 대개 그 파일의 **활성 탭**이다.
+   *
+   * 🔴 그런데 저장하면 그 엑셀은 **그 장의 종류에 맞는 탭**을 활성으로 세워 폴더에 꽂히고
+   * (server/services/quote-issue.ts 의 withQuoteKindSheetActive), 도우미는 활성 탭 하나만
+   * PDF 로 낸다. 그래서 **사람이 보는 금액과 고객이 받는 금액이 갈렸다** — 내자 장에 활성 탭이
+   * OH 인 파일을 붙이면 폼에는 OH 금액이 들어오고 PDF 는 내자 장이 나갔다. 화면 어디에도 그
+   * 차이가 보이지 않았다(2026-12-13 에 메운 틈).
+   *
+   * ── 어떻게 ──────────────────────────────────────────────────────────────
+   * 통로는 **읽어 봐야** 그 파일에 어떤 시트가 들었는지 알려 준다(`sheets`). 그래서 차례가
+   * 두 번이다: ① 한 번 읽어 목록을 받고 → ② 그 목록에서 **종류로 고른 탭**이 ①이 읽은 탭과
+   * 다를 때만 **그 탭으로 다시 읽는다.** 🔵 같은 탭이면 다시 읽지 않는다 — 팝업에서 넘어온
+   * 길은 이미 그 탭이라 **요청 수가 한 글자도 늘지 않는다.**
+   *
+   * ── 손대지 않는 자리 둘 ─────────────────────────────────────────────────
+   *  · **그 종류의 탭이 없다**(매쳐만 든 파일 · 케이블 · 알아보지 못한 파일) — null 이다.
+   *    그때는 지금까지처럼 **통로가 혼자 고른** 결과를 그대로 쓴다. 🔴 짐작해서 딴 탭을
+   *    고르지 않는다 — 서버도 그때는 활성 탭을 세우지 않으므로 둘이 같은 태도가 된다.
+   *  · **탭이 하나뿐인 파일** — 그 한 장이 곧 ①이 읽은 탭이라 차례가 같아 다시 읽지 않는다.
+   *
+   * 🔴 다시 읽기가 실패하면(연결이 끊겼다 등) **그 실패를 그대로 보인다** — ①의 값으로
+   * 물러나지 않는다. 틀린 탭의 금액을 말없이 폼에 넣는 것보다 「읽지 못했습니다」가 낫다.
+   * 🔵 기다리는 사이 다른 파일을 골랐으면 읽개가 null 을 돌려주고 부르는 쪽이 버린다
+   * (「마지막에 고른 파일만」 — quote-excel-parse.ts).
+   * ==========================================================================
+   */
+  async function readQuoteKindSheet(
+    file: File,
+    first: Extract<QuoteExcelParseResult, { ok: true }>
+  ): Promise<QuoteExcelParseResult | null> {
+    // 🔴 고른 때가 아니라 **마지막으로 그린** 종류다 — 읽는 사이 종류를 바꿨으면 그쪽이 맞다
+    //    (칸 값을 견줄 때 latestExcelFormValues 를 쓰는 것과 같은 까닭).
+    const index = quoteExcelSheetIndexForKind(first.sheets, latestExcelFormValues.current.kind);
+    if (index === null || index === first.sheetIndex) return first;
+    return excelReader.read(file, { sheetIndex: index });
   }
 
   /**
@@ -3155,12 +3224,35 @@ export default function QuoteEditForm({
     isExcelOnly && excelAutofill?.status === "read"
       ? planQuoteExcelAutofill(excelFormValues, excelAutofill.fields, { isExcelOnly }).conflicts
       : [];
+  /**
+   * 🔴 **어느 탭으로 채웠는지**를 알림에 싣는 재료(2026-12-13 — quote-excel-autofill.ts 의
+   * QuoteExcelReadSheet). 두 이름을 **그릴 때마다 지금 종류로** 다시 뽑는 것이 요점이다 —
+   * 엑셀을 읽은 뒤에 사람이 종류를 바꾸면 폼의 값과 저장 뒤 PDF 가 다른 탭이 되는데, 그때
+   * 이 줄이 그 사실을 그 자리에서 말한다(「엑셀과 다른 칸」을 다시 뽑는 것과 같은 장치다).
+   *
+   * 🔴 탭을 고르는 규칙은 **읽을 때와 같은 함수 하나**다(quoteExcelSheetIndexForKind) —
+   * 여기서 따로 세면 「이 탭으로 채웠습니다」가 실제로 읽은 탭과 갈리는 날이 온다.
+   * 읽은 탭의 이름을 모르면(통로가 차례를 안 줬다 · 목록에 없다) **아무 말도 하지 않는다.**
+   */
+  const excelReadSheet =
+    excelAutofill?.status === "read"
+      ? (() => {
+          const readName = quoteExcelSheetNameAt(excelAutofill.sheets, excelAutofill.sheetIndex);
+          if (readName === null) return null;
+          const kindName = quoteExcelSheetNameAt(
+            excelAutofill.sheets,
+            quoteExcelSheetIndexForKind(excelAutofill.sheets, kind)
+          );
+          return { readName, kindName, kind };
+        })()
+      : null;
   const excelAutofillLines =
     excelAutofill?.status === "failed"
       ? quoteExcelAutofillNoticeLines({ kind: "failed", reason: excelAutofill.reason, code: excelAutofill.code })
       : excelAutofill?.status === "read"
         ? quoteExcelAutofillNoticeLines({
             kind: "read",
+            sheet: excelReadSheet,
             filled: excelAutofill.filled,
             overwritten: excelAutofill.overwritten,
             readCount: excelAutofill.readCount,

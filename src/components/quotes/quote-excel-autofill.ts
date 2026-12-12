@@ -59,8 +59,8 @@ import type { QuoteIssueNoticeLine } from "./quote-issue-messages";
  *  · 🔴 신고증상은 채우지 않는다(어느 양식에도 칸이 없다 — 읽개 머리말).
  *
  * ── 알림 문장 ────────────────────────────────────────────────────────────
- * 채운 칸 · **바꾼 칸** · 다른 칸 · 읽개의 경고(warnings) · 실패 사유를 사람이 읽는 줄로 만드는 곳은
- * quoteExcelAutofillNoticeLines **하나**다. 줄의 모양은 [견적서 받기] 알림과 같다
+ * **어느 탭으로 채웠나**(2026-12-13) · 채운 칸 · **바꾼 칸** · 다른 칸 · 읽개의 경고(warnings) ·
+ * 실패 사유를 사람이 읽는 줄로 만드는 곳은 quoteExcelAutofillNoticeLines **하나**다. 줄의 모양은 [견적서 받기] 알림과 같다
  * (quote-issue-messages.ts 의 QuoteIssueNoticeLine — 그리는 쪽이 같은 조각을 쓴다).
  * ============================================================================
  */
@@ -274,11 +274,44 @@ export const QUOTE_EXCEL_READING_TEXT = "엑셀을 읽는 중…";
 /** 「엑셀과 다른 칸」 목록의 머리. */
 export const QUOTE_EXCEL_CONFLICTS_TITLE = "엑셀과 다른 칸 — 폼에 적힌 값을 덮지 않았습니다";
 
+/**
+ * ============================================================================
+ * **어느 탭으로 채웠나** — 알림에 적는 재료 (2026-12-13)
+ * ============================================================================
+ * 수기 엑셀 한 장에 내자 · OH 두 견적서가 들어 있다. 폼은 **그 장의 종류에 맞는 탭**을 읽고
+ * (QuoteEditForm 의 readQuoteKindSheet), 저장 뒤 PDF 도 **같은 종류의 탭**으로 나간다
+ * (server/services/quote-issue.ts 의 withQuoteKindSheetActive). 그러니 보통은 둘이 같다.
+ *
+ * 🔴 **갈릴 수 있는 자리가 하나 남아 있다** — 엑셀을 읽은 **뒤에** 사람이 종류를 바꾸면,
+ * 폼의 값은 먼저 읽은 탭의 것인데 PDF 는 새 종류의 탭으로 나간다. 금액이 어긋나는 자리라
+ * **말없이 두지 않는다**(아래 readSheetLine 의 셋째 갈래). 🔵 말로 알리고 폼 값을 **덮지는
+ * 않는다** — 2026-09-16 「빈 칸만 채우고 다른 칸은 제안한다」와 같은 태도다.
+ *
+ * 🔴 두 이름은 **부르는 쪽이 한 규칙으로 뽑아** 넘긴다(new-quote-excel-sheets.ts 의
+ * quoteExcelSheetIndexForKind · quoteExcelSheetNameAt). 여기서 시트를 다시 고르지 않는다 —
+ * 두 벌이 되면 「이 탭으로 채웠습니다」와 실제로 읽은 탭이 갈리는 날이 온다.
+ * ============================================================================
+ */
+export type QuoteExcelReadSheet = {
+  /** 폼을 **실제로 채운** 탭의 이름. */
+  readName: string;
+  /** **지금 고른 종류**의 탭 이름 — 그 종류의 시트가 이 엑셀에 없으면 null. */
+  kindName: string | null;
+  /** 지금 폼에 고른 종류 — 문장에 이름표로 적는다. */
+  kind: QuoteKind;
+};
+
 export type QuoteExcelAutofillOutcome =
   /** 읽지 못했다 — 사유는 읽기 클라이언트(quote-excel-parse.ts)가 준 것. */
   | { kind: "failed"; reason: string; code: string | null }
   | {
       kind: "read";
+      /**
+       * 어느 탭으로 채웠나(위 QuoteExcelReadSheet). 🔴 **모르면 null** — 통로가 탭 차례를
+       * 알려 주지 않았거나 그 자리의 시트를 목록에서 찾지 못한 때다. 그때는 탭 이야기를
+       * 아예 하지 않는다(짐작해서 탭 이름을 적으면 화면이 거짓말한다).
+       */
+      sheet: QuoteExcelReadSheet | null;
       /** 결과가 온 순간 **빈 칸이라** 채운 칸. */
       filled: readonly QuoteExcelAutofillField[];
       /**
@@ -301,6 +334,34 @@ function reasonText(reason: string): string {
   return trimmed === "" ? "까닭을 알 수 없습니다" : trimmed;
 }
 
+/**
+ * 「어느 탭으로 채웠나」 한 줄. 세 갈래다(위 QuoteExcelReadSheet 머리말):
+ *  ① 그 종류의 탭으로 채웠다 — 보통이다. PDF 도 그 탭으로 나간다고 함께 적는다.
+ *  ② 그 종류의 시트가 이 엑셀에 없다 — 읽개가 혼자 고른 탭으로 채웠고, 🔴 서버도 그때는
+ *     활성 탭을 **세우지 않으므로**(짐작해서 첫 탭을 세우지 않는다) PDF 는 엑셀에 저장된
+ *     탭 그대로 나간다. 그 둘이 같다는 보장이 없어 그대로 적는다.
+ *  ③ 읽은 뒤에 종류를 바꿨다 — 🔴 폼의 값과 PDF 가 **다른 탭**이다. 금액이 어긋나는 자리라
+ *     경고로 세우고, 되돌릴 길(엑셀을 다시 고르면 그 탭으로 채운다)을 함께 적는다.
+ *
+ * 🔵 탭 이름은 엑셀에서 서로 겹칠 수 없어 이름으로 견줘도 된다.
+ */
+function readSheetLine(sheet: QuoteExcelReadSheet): QuoteIssueNoticeLine {
+  const kindLabel = quoteKindLabels[sheet.kind];
+  if (sheet.kindName === null) {
+    return {
+      text: `${kindLabel}의 시트가 이 엑셀에 없어 「${sheet.readName}」 시트로 채웠습니다 — 저장 뒤 PDF 는 엑셀에 저장된 탭 그대로 나갑니다.`,
+      tone: "warning",
+    };
+  }
+  if (sheet.kindName === sheet.readName) {
+    return { text: `엑셀의 「${sheet.readName}」 시트로 채웠습니다. 저장 뒤 PDF 도 그 탭으로 나갑니다.`, tone: "normal" };
+  }
+  return {
+    text: `폼은 「${sheet.readName}」 시트로 채웠는데 지금 고른 ${kindLabel}의 시트는 「${sheet.kindName}」입니다 — 저장 뒤 PDF 는 「${sheet.kindName}」 탭으로 나갑니다. 엑셀을 다시 고르면 그 탭으로 채웁니다.`,
+    tone: "warning",
+  };
+}
+
 /** 채운 칸 · 바꾼 칸 · 다른 칸 · 경고 · 실패를 사람이 읽는 줄로. 알림 문장은 여기 하나다. */
 export function quoteExcelAutofillNoticeLines(outcome: QuoteExcelAutofillOutcome): QuoteIssueNoticeLine[] {
   if (outcome.kind === "failed") {
@@ -310,6 +371,9 @@ export function quoteExcelAutofillNoticeLines(outcome: QuoteExcelAutofillOutcome
   }
 
   const lines: QuoteIssueNoticeLine[] = [];
+  // 🔴 **맨 위**다 — 「무엇을 채웠나」보다 「어디서 읽었나」가 먼저 와야 아래 줄들을 읽을 수 있다.
+  //    읽은 값이 하나도 없을 때(아래 readCount === 0)도 어느 탭을 읽었는지는 말해야 한다.
+  if (outcome.sheet !== null) lines.push(readSheetLine(outcome.sheet));
   if (outcome.readCount === 0) {
     lines.push({ text: "엑셀에서 읽은 값이 없어 칸을 채우지 않았습니다", tone: "warning" });
   } else {

@@ -14,6 +14,7 @@ import {
   quoteExcelSheetIndexForKind,
   quoteExcelSheetKinds,
   quoteExcelSheetLine,
+  quoteExcelSheetNameAt,
   quoteExcelSheetsHeadline,
   quoteExcelSuggestedKind,
 } from "./new-quote-excel-sheets";
@@ -154,6 +155,31 @@ describe("🔴 (c) 고른 종류의 시트만 읽는다", () => {
     assert.equal(quoteExcelSheetIndexForKind([MATCHER], "DOMESTIC"), null);
     assert.equal(quoteExcelSheetIndexForKind([DOMESTIC, OH], "CABLE"), null);
     assert.equal(quoteExcelSheetIndexForKind([], "DOMESTIC"), null);
+  });
+
+  /**
+   * 🔴 2026-12-13 — 수정 화면이 「어느 탭으로 채웠는지」를 알릴 때, 고른 차례를 **사람에게
+   * 보일 이름**으로 바꾸는 일을 부르는 쪽마다 손으로 적지 않는다(그 함수의 머리말).
+   */
+  test("🔴 차례 → 탭 이름 — 없는 차례 · null 이면 null(짐작해서 딴 탭의 이름을 적지 않는다)", () => {
+    const sheets = [DOMESTIC, MATCHER, OH];
+    assert.equal(quoteExcelSheetNameAt(sheets, 0), "내자견적서");
+    assert.equal(quoteExcelSheetNameAt(sheets, 2), "OH견적서");
+    // 🔵 **차례는 탭 순서지 목록의 자리가 아니다** — 1 은 매쳐이고, 3 은 그 파일에 없다.
+    assert.equal(quoteExcelSheetNameAt(sheets, 1), "견적서");
+    assert.equal(quoteExcelSheetNameAt(sheets, 3), null);
+    assert.equal(quoteExcelSheetNameAt(sheets, null), null);
+    assert.equal(quoteExcelSheetNameAt([], 0), null);
+  });
+
+  test("🔴 두 함수를 이으면 「그 종류의 탭 이름」이 된다 — 화면이 쓰는 그 짝", () => {
+    const sheets = [DOMESTIC, MATCHER, OH];
+    const nameFor = (kind: (typeof QUOTE_KINDS)[number]) =>
+      quoteExcelSheetNameAt(sheets, quoteExcelSheetIndexForKind(sheets, kind));
+    assert.equal(nameFor("DOMESTIC"), "내자견적서");
+    assert.equal(nameFor("OVERHAUL"), "OH견적서");
+    // 그 종류의 탭이 없으면 이름도 없다 — 화면은 그때 「이 엑셀에 없습니다」로 말한다.
+    assert.equal(nameFor("CABLE"), null);
   });
 
   test("같은 양식이 두 탭이면 앞의 것 — 탭 차례 그대로다", () => {

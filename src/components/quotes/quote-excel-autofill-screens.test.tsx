@@ -102,7 +102,15 @@ describe("🔴 (d) 폼 — 엑셀 전용 장만 읽는다", () => {
     const handler = sliceBetween(form, "function handleExcelPicked(file: File) {", "async function readPickedExcel(");
     assert.ok(indexOrFail(handler, "if (!isExcelOnly) return;") < indexOrFail(handler, "void readPickedExcel(file);"), handler);
     assert.equal(count(form, "readPickedExcel("), 2, "정의 · 부르는 곳 하나 말고 읽는 곳이 생겼다");
-    assert.equal(count(form, "excelReader.read("), 1);
+    /**
+     * 🔴 **2026-12-13 부터 읽개를 부르는 곳이 둘이다** — ① 첫 읽기(그 파일에 어떤 시트가
+     * 들었는지는 읽어 봐야 안다) ② 그 장의 **종류에 맞는 탭**으로 맞춰 읽는 한 번
+     * (readQuoteKindSheet). 🔵 세는 수를 늘린 만큼 **그 둘 밖에서는 못 부르게** 함께 못 박는다 —
+     * 읽는 입구가 또 생기면 거기만 탭을 안 맞추는 날이 온다.
+     */
+    assert.equal(count(form, "excelReader.read("), 2);
+    const reading = sliceBetween(form, "async function readPickedExcel(file: File) {", "function applyExcelValue(");
+    assert.equal(count(reading, "excelReader.read("), 2, "읽개를 그 두 함수 밖에서 부른다");
   });
 
   test("끄면 읽던 결과를 버리고 알림을 걷는다 · 알림과 다른 칸 목록은 엑셀 전용일 때만", () => {
@@ -128,8 +136,14 @@ describe("🔴 (b) 두 번 고르면 마지막 결과만 · 결과가 온 순간
 
   test("늦게 온 옛 결과(null)는 칸을 건드리기 전에 버린다", () => {
     assert.ok(form.includes("const [excelReader] = useState(() => createLatestQuoteExcelReader());"));
+    // 🔴 2026-12-13 — 읽기가 **두 번**이라 버리는 자리도 둘이다. 첫 읽기가 null 이면 둘째를
+    //    시작하지도 않고, 둘째가 null 이면 칸을 건드리기 전에 버린다.
+    const firstRead = indexOrFail(readFn, "const first = await excelReader.read(file, { sheetIndex });");
+    const dropFirst = indexOrFail(readFn, "if (first === null) return;");
     const discard = indexOrFail(readFn, "if (result === null) return;");
-    assert.ok(indexOrFail(readFn, "const result = await excelReader.read(file, { sheetIndex });") < discard);
+    assert.ok(firstRead < dropFirst, readFn);
+    assert.ok(dropFirst < indexOrFail(readFn, "await readQuoteKindSheet(file, first)"), readFn);
+    assert.ok(indexOrFail(readFn, "await readQuoteKindSheet(file, first)") < discard, readFn);
     assert.ok(discard < indexOrFail(readFn, "applyExcelValue(change)"));
     assert.ok(discard < indexOrFail(readFn, 'setExcelAutofill({ status: "failed"'));
     assert.ok(discard < indexOrFail(readFn, 'setExcelAutofill({ status: "read"'));
@@ -216,11 +230,67 @@ describe("🔴 (e) 인계 상자 — 비어도 망가지지 않고, 꺼낸 파�
     const readFn = sliceBetween(form, "async function readPickedExcel(file: File) {", "function applyExcelValue(");
     assert.ok(
       indexOrFail(readFn, "const sheetIndex = handoffSheetIndex.current; handoffSheetIndex.current = undefined;") <
-        indexOrFail(readFn, "const result = await excelReader.read(file, { sheetIndex });"),
+        indexOrFail(readFn, "const first = await excelReader.read(file, { sheetIndex });"),
       readFn
     );
     assert.equal(count(form, "handoffSheetIndex.current ="), 2, "시트 차례를 쓰는 곳이 담기 · 비우기 둘이 아니다");
     assert.ok(effect.includes("handoffSheetIndex.current = handoff.sheetIndex ?? undefined;"), effect);
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 (f) 읽는 탭과 PDF 탭이 같아야 한다 — 수정 화면도 그 종류의 탭을 읽는다 (2026-12-13)
+ * ============================================================================
+ * [새 견적서] 팝업으로 들어온 첫 읽기는 팝업이 골라 둔 탭을 싣고 오지만(위 (e)), **저장된
+ * 견적서를 열어 칸에 직접 붙이는 길**에는 그 값이 없어 통로가 혼자 골랐다 — 대개 그 파일의
+ * 활성 탭이다. 그런데 꽂는 사본은 **종류에 맞는 탭**을 활성으로 세워 들어가고(server/
+ * services/quote-issue.ts 의 withQuoteKindSheetActive) 도우미는 활성 탭만 PDF 로 낸다.
+ * 🔴 그래서 **폼에 보이는 금액과 고객이 받는 금액이 갈렸다.**
+ *
+ * 무엇을 고르는지는 new-quote-excel-sheets.test.ts 가, 알림 문장은 quote-excel-autofill.test.ts
+ * 가 값으로 잰다. 여기서는 폼이 **그 한 규칙을 제자리에서 부르는가**를 원본으로 본다.
+ * ============================================================================
+ */
+describe("🔴 (f) 수정 화면도 그 장의 종류에 맞는 탭을 읽는다", () => {
+  const readFn = sliceBetween(form, "async function readPickedExcel(file: File) {", "function applyExcelValue(");
+  const kindRead = sliceBetween(form, "async function readQuoteKindSheet(", "function applyExcelValue(");
+
+  test("🔴 탭을 고르는 자는 **그 함수 하나**다 — 폼이 시트 → 종류 표를 따로 적지 않는다", () => {
+    assert.ok(
+      kindRead.includes("const index = quoteExcelSheetIndexForKind(first.sheets, latestExcelFormValues.current.kind);"),
+      kindRead
+    );
+    // 🔴 표를 베끼면 양식이 느는 날 한쪽만 고쳐지고, 그때 틀린 장이 고객에게 나간다.
+    assert.equal(count(form, "QUOTE_EXCEL_SHEET_FORM_KINDS"), 0, "폼이 시트 → 종류 표를 따로 본다");
+    // 부르는 곳은 둘 — 읽을 탭 고르기 하나, 알림에 적을 탭 이름 뽑기 하나.
+    assert.equal(count(form, "quoteExcelSheetIndexForKind("), 2, "탭을 고르는 곳이 또 생겼다");
+  });
+
+  test("🔴 고를 탭이 없거나 이미 그 탭이면 **다시 읽지 않는다** — 팝업 길의 요청 수가 그대로다", () => {
+    assert.ok(kindRead.includes("if (index === null || index === first.sheetIndex) return first;"), kindRead);
+    assert.ok(kindRead.includes("return excelReader.read(file, { sheetIndex: index });"), kindRead);
+  });
+
+  test("🔴 다시 읽기가 실패하면 그 실패를 보인다 — 첫 읽기의 값으로 물러나지 않는다", () => {
+    assert.ok(
+      readFn.includes("fields: result.fields, sheets: result.sheets, sheetIndex: result.sheetIndex,"),
+      readFn
+    );
+    // 🔴 `first` 의 값은 **시트 목록과 차례를 보는 데만** 쓴다 — 칸에 넣는 값은 늘 `result` 다.
+    assert.ok(!readFn.includes("first.fields"), "틀린 탭의 값이 칸에 들어갈 수 있다");
+    assert.ok(!readFn.includes("first.warnings"), "틀린 탭의 경고를 보인다");
+  });
+
+  test("🔴 알림이 **어느 탭으로 채웠는지** 말한다 — 두 이름을 그릴 때마다 지금 종류로 뽑는다", () => {
+    const notice = sliceBetween(form, "const excelReadSheet =", "const excelAutofillPanel =");
+    assert.ok(notice.includes("quoteExcelSheetNameAt(excelAutofill.sheets, excelAutofill.sheetIndex)"), notice);
+    assert.ok(notice.includes("quoteExcelSheetIndexForKind(excelAutofill.sheets, kind)"), notice);
+    // 🔴 **지금 그리는 종류**를 넘긴다 — 읽을 때의 종류를 넣어 두면 종류를 바꿔도 줄이 안 바뀐다.
+    assert.ok(notice.includes("return { readName, kindName, kind };"), notice);
+    assert.ok(notice.includes("sheet: excelReadSheet,"), notice);
+    // 읽은 탭의 이름을 모르면 아무 말도 하지 않는다(탭 이름을 지어내지 않는다).
+    assert.ok(notice.includes("if (readName === null) return null;"), notice);
   });
 });
 

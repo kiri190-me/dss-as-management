@@ -1357,15 +1357,19 @@ describe("올리는 그 순간 — archiveUploadedQuoteExcel", () => {
  * new-quote-excel-sheets.ts). 그 탭 차례는 폼으로 건너가 첫 읽기 한 번에만 쓰이고 어디에도
  * 저장되지 않지만, 고른 **종류는 남는다** — 그래서 꽂을 때 그 종류로 다시 고른다.
  *
- * 여기서 재는 것 여섯:
+ * 여기서 재는 것 아홉:
  *  ⓐ 내자 장 — 「내자견적서」가 활성으로 꽂힌다(파일은 OH 가 활성이었다)
  *  ⓑ OH 장 — **같은 파일인데** 「OH견적서」가 꽂힌다(종류를 따라간다)
  *  ⓒ 그 종류의 시트가 없으면(매쳐만 든 파일 · 케이블 장) **한 바이트도 안 바뀐다**
  *  ⓓ 탭이 하나뿐이면 **한 바이트도 안 바뀐다**
  *  ⓔ 🔴 사람이 붙인 **첨부의 실물**은 그대로다 — 바뀌는 것은 폴더의 사본뿐이다
  *  ⓕ `.xls` 는 그 길에서 아무 일도 하지 않는다 · 두 번째 저장은 그대로 `unchanged`
+ *  ⓖ 🔴 **[견적서 받기]도 같다**(2026-12-13) — 폴더의 사본은 그 종류의 탭 그대로이고,
+ *     **내려주는 바이트는 붙인 파일 그대로**다(두 길이 다른 바이트를 쓴다)
+ *  ⓗ 저장 없이 받기만 해도 폴더에는 그 종류의 탭이 꽂힌다
+ *  ⓘ 🔴 **화면이 읽는 값**도 그 종류의 탭에서 온다 — 탭마다 다른 금액으로 잰다
  *
- * 🔵 ⓐ·ⓑ 는 **화면 쪽 규칙 함수를 그대로 불러** 맞댄다(quoteExcelSheetIndexForKind) —
+ * 🔵 ⓐ·ⓑ·ⓖ·ⓗ·ⓘ 는 **화면 쪽 규칙 함수를 그대로 불러** 맞댄다(quoteExcelSheetIndexForKind) —
  * 화면이 읽은 탭과 PDF 가 되는 탭이 갈리면 **화면의 금액과 문서의 금액이 다른 장**이 된다.
  * ============================================================================
  */
@@ -1381,8 +1385,17 @@ const PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships
  *
  * 🔴 `activeTab` 을 주지 않으면 `<bookViews>` 도 `<sheetViews>` 도 **없는** 파일이다 —
  * 그런 파일은 활성 탭을 세우면 바이트가 반드시 달라지므로, ⓓ 가 공짜로 통과하지 않는다.
+ *
+ * 🔵 `amounts` 는 **탭마다 다른 공급가액**을 넣는다(2026-12-13 — 아래 ⓖ). 요약 금액 칸
+ * `D14` 다(xlsx/quote-template.ts · oh-quote-template.ts 의 `cells.amount` — 두 양식이 같은
+ * 칸이다). 「공급가」 이름표 줄이 없는 파일이라 읽개도 그 칸으로 떨어진다. 🔴 **발행번호
+ * (D11)는 비워 둔다** — 채우면 읽개의 「혼자 고르기」가 활성 탭이 아니라 그 칸으로 갈린다
+ * (handwritten-quote-reader.ts 의 chooseSheet). 지금 재려는 것은 **활성 탭으로 떨어지는 길**이다.
  */
-function handwrittenWorkbook(names: readonly string[], options: { activeTab?: number } = {}): Buffer {
+function handwrittenWorkbook(
+  names: readonly string[],
+  options: { activeTab?: number; amounts?: Readonly<Record<number, number>> } = {}
+): Buffer {
   const sheetTags = names
     .map((name, index) => `<sheet name="${name}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`)
     .join("");
@@ -1408,15 +1421,19 @@ function handwrittenWorkbook(names: readonly string[], options: { activeTab?: nu
       name: WORKBOOK_RELS_PART,
       data: Buffer.from(`<Relationships xmlns="${PKG_REL_NS}">${relTags}</Relationships>`, "utf8"),
     },
-    ...names.map((_name, index) => ({
-      name: `xl/worksheets/sheet${index + 1}.xml`,
-      data: Buffer.from(
-        `<worksheet xmlns="${MAIN_NS}">${
-          options.activeTab === index ? '<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>' : ""
-        }<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>수기</t></is></c></row></sheetData></worksheet>`,
-        "utf8"
-      ),
-    })),
+    ...names.map((_name, index) => {
+      const amount = options.amounts?.[index];
+      const amountRow = amount === undefined ? "" : `<row r="14"><c r="D14"><v>${amount}</v></c></row>`;
+      return {
+        name: `xl/worksheets/sheet${index + 1}.xml`,
+        data: Buffer.from(
+          `<worksheet xmlns="${MAIN_NS}">${
+            options.activeTab === index ? '<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>' : ""
+          }<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>수기</t></is></c></row>${amountRow}</sheetData></worksheet>`,
+          "utf8"
+        ),
+      };
+    }),
   ];
   return writeZip(entries);
 }
@@ -1608,6 +1625,115 @@ describe("꽂는 사본의 활성 탭 — 그 종류의 시트가 PDF 가 된다
     if (saved.status !== "done") throw new Error("unreachable");
     assert.equal(saved.archive.status, "unchanged", "🔴 저장할 때마다 다른 바이트가 나온다");
     assert.equal((await stat(target)).mtimeMs, stamp, "🔴 같은 내용인데 다시 썼다");
+  });
+
+  /**
+   * 🔴 **2026-12-13 — [견적서 받기]가 폴더의 사본을 되돌리고 있었다.**
+   * 받기는 폴더에 **같은 이름으로** 꽂으므로(2026-10-06 부터 덮어쓴다), 세우지 않은 원본
+   * 바이트를 그대로 꽂으면 저장이 세워 둔 탭이 **원본의 활성 탭으로 되돌아간다.** 다음
+   * 저장에 복구되지만 그 사이에 폴더에서 열면 옛 동작이고, 그동안 변환이 돌면 **엉뚱한
+   * 장이 PDF 가 된다.** 🔴 그러면서도 **내려주는 바이트는 붙인 파일 그대로**여야 한다 —
+   * 그 불변식은 이 통로가 처음부터 지고 있다(위 「붙인 파일과 같은 바이트」 묶음).
+   */
+  test("🔴 ⓖ [견적서 받기] — 폴더의 사본은 그 종류의 탭 그대로 · 내려받는 바이트는 붙인 파일 그대로", async () => {
+    const fields = excelOnlyFields("TAB-ISSUE");
+    const quote = await createTestQuote(fields);
+    const content = handwrittenWorkbook([QUOTE_SHEET_NAME, OH_QUOTE_SHEET_NAME, "Sheet1"], { activeTab: 1 });
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(content), "xlsx");
+    const archiveRoot = await makeTempRoot("dss-qi-tab-");
+    const naming = namingOf(fields);
+    const target = absoluteIn(
+      archiveRoot,
+      `${YEAR_FOLDER}/${quoteArchiveFolderName(naming)}/${quoteArchiveFileName(naming, { extension: "xlsx" })}`
+    );
+
+    // 🔵 무엇을 재는지 — 붙인 파일은 **OH 가 활성**이고 이 장은 **내자**다.
+    assert.equal(activeTabNameOf(content), OH_QUOTE_SHEET_NAME, "표본이 비었다 — 붙인 파일이 이미 내자 탭이다");
+    assert.equal(sheetNameTheScreenReads(content, "DOMESTIC"), QUOTE_SHEET_NAME);
+
+    // ① 저장이 먼저 꽂아 둔다 — 폴더의 그 한 장이 PDF 의 원본이다.
+    assert.equal((await onSave(quote.id, archiveRoot)).status, "done");
+    assert.equal(activeTabNameOf(await archivedQuoteFile(archiveRoot, fields)), QUOTE_SHEET_NAME);
+    const stamp = (await stat(target)).mtimeMs;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // ② [견적서 받기] — 같은 이름이라 폴더의 그 한 장을 덮어쓰는 길이다.
+    const issued = expectIssued(await issue(quote.id, archiveRoot));
+
+    assert.ok(issued.bytes.equals(content), "🔴 사람에게 내려주는 바이트를 건드렸다");
+    const archived = await archivedQuoteFile(archiveRoot, fields);
+    assert.equal(activeTabNameOf(archived), QUOTE_SHEET_NAME, "🔴 받기가 폴더의 사본을 원본으로 되돌렸다");
+    assert.equal(activeTabNameOf(archived), sheetNameTheScreenReads(content, "DOMESTIC"));
+    assert.ok(archived.equals(setActiveSheet(content, QUOTE_SHEET_NAME)), "활성 탭 말고 다른 것이 바뀌었다");
+    // 🔵 두 길이 **서로 다른 바이트**다 — 같으면 위 두 단언 가운데 하나는 아무것도 안 잰 것이다.
+    assert.equal(issued.bytes.equals(archived), false, "🔵 내려준 바이트와 꽂힌 사본이 같다 — 표본이 비었다");
+    // 저장이 꽂아 둔 것과 같은 바이트라 디스크를 다시 쓰지도 않는다.
+    assert.equal(issued.result.archive.status, "unchanged", JSON.stringify(issued.result));
+    assert.equal((await stat(target)).mtimeMs, stamp, "🔴 같은 내용인데 다시 썼다");
+  });
+
+  test("🔴 ⓗ 저장 없이 받기만 해도 폴더에는 그 종류의 탭이 꽂힌다 — 그 한 장이 변환의 원본이다", async () => {
+    const fields = quoteFields("TAB-ISSUE-OH", {
+      kind: "OVERHAUL",
+      isExcelOnly: true,
+      manualSupplyAmount: "2220000.00",
+      items: [],
+      workCost: "0",
+    });
+    const quote = await createTestQuote(fields);
+    // 🔴 이번에는 **내자가 활성**인 파일을 OH 장에 붙인다 — 종류를 따라가는지 보기 위해서다.
+    const content = handwrittenWorkbook([QUOTE_SHEET_NAME, OH_QUOTE_SHEET_NAME], { activeTab: 0 });
+    await attachStoredFile(quote.id, "QUOTE_EXCEL", new Uint8Array(content), "xlsx");
+    const archiveRoot = await makeTempRoot("dss-qi-tab-");
+
+    assert.equal(activeTabNameOf(content), QUOTE_SHEET_NAME, "표본이 비었다 — 붙인 파일이 이미 OH 탭이다");
+
+    const issued = expectIssued(await issue(quote.id, archiveRoot));
+
+    assert.equal(issued.result.archive.status, "saved", JSON.stringify(issued.result));
+    const archived = await archivedQuoteFile(archiveRoot, fields);
+    assert.equal(activeTabNameOf(archived), OH_QUOTE_SHEET_NAME);
+    assert.equal(activeTabNameOf(archived), sheetNameTheScreenReads(content, "OVERHAUL"));
+    assert.ok(issued.bytes.equals(content), "🔴 사람에게 내려주는 바이트를 건드렸다");
+  });
+
+  /**
+   * ==========================================================================
+   * 🔴 ⓘ **화면이 읽는 값**도 그 종류의 탭에서 온다 (2026-12-13)
+   * ==========================================================================
+   * 꽂는 사본의 탭만 맞추면 반쪽이다 — 수정 화면에서 칸에 엑셀을 직접 붙이면 폼은 시트를
+   * 지정하지 않고 읽어, **읽개가 혼자 고른 탭**(여기서는 활성 탭)의 금액이 들어왔다.
+   * 🔴 그래서 **사람이 보는 금액과 고객이 받는 금액이 달랐다.**
+   *
+   * 폼이 고르는 탭은 quoteExcelSheetIndexForKind 하나로 정해지고(components/quotes/
+   * new-quote-excel-sheets.ts), 그 차례를 읽기 통로에 `?sheet=` 로 준다. 여기서는 **읽개를
+   * 그 두 가지 방식으로 불러 금액이 실제로 갈리는지**를 값으로 본다.
+   * ==========================================================================
+   */
+  test("🔴 ⓘ 활성 탭이 OH 인 파일을 내자 장에 붙이면 **내자 탭의 금액**이 폼으로 간다", () => {
+    const content = handwrittenWorkbook([QUOTE_SHEET_NAME, OH_QUOTE_SHEET_NAME], {
+      activeTab: 1,
+      amounts: { 0: 1110000, 1: 2220000 },
+    });
+
+    // ① 시트를 지정하지 않은 읽기 — 2026-12-13 전까지 수정 화면이 하던 그대로다.
+    const free = readHandwrittenQuoteWorkbook(content);
+    assert.equal(free.ok, true);
+    if (!free.ok) throw new Error("unreachable");
+    assert.equal(free.sheetName, OH_QUOTE_SHEET_NAME, "🔵 표본이 비었다 — 지정 없이도 내자를 읽는다");
+    assert.equal(free.fields.manualSupplyAmount, "2220000");
+
+    // ② 폼이 그 장의 종류로 고른 탭을 지정해 읽는다.
+    const index = quoteExcelSheetIndexForKind(free.sheets, "DOMESTIC");
+    assert.equal(index, 0);
+    const picked = readHandwrittenQuoteWorkbook(content, { sheetIndex: index ?? undefined });
+    assert.equal(picked.ok, true);
+    if (!picked.ok) throw new Error("unreachable");
+    assert.equal(picked.sheetName, QUOTE_SHEET_NAME);
+    assert.equal(picked.fields.manualSupplyAmount, "1110000", "🔴 폼에 OH 탭의 금액이 들어간다");
+
+    // 🔴 그 금액은 **꽂히는 사본의 활성 탭과 같은 장**의 것이다 — 둘이 갈리면 금액이 어긋난다.
+    assert.equal(activeTabNameOf(setActiveSheet(content, QUOTE_SHEET_NAME)), picked.sheetName);
   });
 });
 
