@@ -1,5 +1,12 @@
 import "server-only";
 
+/**
+ * 🔴 **탭을 고르는 규칙은 이 함수 하나다**(2026-12-13 — 아래 머리말 '종류의 탭'). 화면 쪽
+ * 모듈이지만 React 도 DOM 도 없는 순수 규칙이라 서버에서 그대로 부른다 — 여기에 「시트 →
+ * 종류」 표를 베껴 적으면 폼이 읽는 탭과 미리보기가 그리는 탭이 갈리는 날이 온다.
+ */
+import { quoteExcelSheetIndexForKind, quoteExcelSheetNameAt } from "@/components/quotes/new-quote-excel-sheets";
+import { quoteKindLabels, type QuoteKind } from "@/lib/validation/quote-input";
 import { HANDWRITTEN_QUOTE_READ_LIMITS, readHandwrittenQuoteWorkbook } from "@/lib/xlsx/handwritten-quote-reader";
 import {
   readSheetPrintGrid,
@@ -39,6 +46,23 @@ import { ZipArchive } from "@/lib/xlsx/zip-reader";
  * 미리보기는 사람이 무엇을 붙였는지 보는 곳이라 「못 그림」보다 「첫 시트」가 쓸모 있다.
  * ①a 의 경고 가운데 **시트를 고른 까닭**(「탭 순서의 첫 시트」)만 옮긴다. 나머지(견적서
  * 종류 · 금액을 글자로 읽음 …)는 폼에 값을 채울 때의 말이라 미리보기에 싣지 않는다.
+ *
+ * ── 🔴 종류의 탭 — `options.kind` (2026-12-13) ──────────────────────────
+ * 🔴 **`kind` 를 주면 그 견적서 종류의 탭을 그린다.** 그 전까지 이 모듈은 ①a 가 혼자 고른
+ * 탭(대개 그 파일의 활성 탭)을 그렸는데, **폼도 PDF 도 그 탭을 보지 않는다**:
+ *
+ *   · 폼(QuoteEditForm · NewQuoteDialog) — quoteExcelSheetIndexForKind 로 고른 탭을
+ *     `?sheet=` 로 지정해 읽는다(2026-12-12 · 2026-12-13).
+ *   · PDF — [저장]이 꽂는 사본의 활성 탭을 **견적서 종류**로 세우고(services/quote-issue.ts
+ *     의 withQuoteKindSheetActive) PC 의 도우미가 활성 탭 하나만 PDF 로 낸다.
+ *
+ * 그래서 셋 가운데 **미리보기만 딴 장을 그리고 있었다** — 두 탭짜리 파일에서 고객이 받는
+ * PDF 와 화면이 갈렸다(2026-12-13 사용자 결정 B: 「셋이 다 같은 장을 보게」). 🔵 저장된 장의
+ * 미리보기 그림이 이 판부터 바뀐다 — 그것이 이 변경의 뜻이다.
+ *
+ * 🔴 **그 종류의 탭이 이 엑셀에 없으면 ①a 가 고른 탭 그대로 그리고 그 사실을 경고로 적는다**
+ * — 짐작해서 첫 탭을 세우지 않는 것은 꽂기 쪽(withQuoteKindSheetActive)과 같은 태도이고,
+ * 그때 PDF 도 엑셀에 저장된 탭 그대로 나가므로 화면과 파일이 여전히 같다.
  *
  * ── 🔴 안전 — 믿을 수 없는 파일을 서버에서 푼다 ─────────────────────────────
  *  · zip-reader.ts 에는 상한이 없다. readSheetPrintGrid 와 resolveSheetPart ·
@@ -128,6 +152,20 @@ export const QUOTE_EXCEL_PREVIEW_FAILURE_MESSAGES: Record<QuoteExcelPreviewFailu
  */
 const SHEET_CHOICE_WARNING_MARK = "탭 순서의 첫 시트";
 
+/**
+ * 고른 종류의 탭이 이 엑셀에 없을 때의 경고(2026-12-13). 🔴 **뒷말이 사실이어야 한다** —
+ * 꽂는 쪽도 그 종류의 시트를 못 고르면 활성 탭을 세우지 않으므로(services/quote-issue.ts 의
+ * withQuoteKindSheetActive '손대지 않는 자리 넷'), PDF 는 정말로 엑셀에 저장된 탭 그대로
+ * 나간다. 팝업이 같은 사실을 적는 줄(components/quotes/new-quote-excel-sheets.ts 의
+ * quoteExcelChosenSheetLine)과 뜻이 같다.
+ */
+export function quoteExcelPreviewKindSheetMissingWarning(kind: QuoteKind, drawnSheetName: string): string {
+  return (
+    `고르신 ${quoteKindLabels[kind]}의 시트가 이 엑셀에 없어 「${drawnSheetName}」 시트를 그렸습니다 — ` +
+    "저장 뒤 PDF 도 엑셀에 저장된 탭 그대로 나갑니다."
+  );
+}
+
 /** 브라우저가 그리는 그림만. 확장자는 **파일 안의 파트 이름**에서 온다. */
 const IMAGE_TYPES: Record<string, "image/png" | "image/jpeg" | "image/gif"> = {
   png: "image/png",
@@ -164,7 +202,15 @@ function failure(code: QuoteExcelPreviewFailureCode): QuoteExcelPreviewResult {
 
 export function buildQuoteExcelPreview(
   input: Uint8Array,
-  options: { limits?: Partial<QuoteExcelPreviewLimits> } = {}
+  options: {
+    limits?: Partial<QuoteExcelPreviewLimits>;
+    /**
+     * 그릴 **견적서 종류**(머리말 '종류의 탭'). 주면 그 종류의 탭을 그리고, 그 탭이 이
+     * 엑셀에 없으면 ①a 가 고른 탭을 그린 뒤 경고를 싣는다. 🔴 안 주면 예전 그대로다 —
+     * 종류를 모르는 부르는 쪽(시험 · 앞으로 생길 길)이 조용히 딴 장을 받지 않게.
+     */
+    kind?: QuoteKind;
+  } = {}
 ): QuoteExcelPreviewResult {
   const limits: QuoteExcelPreviewLimits = { ...QUOTE_EXCEL_PREVIEW_LIMITS, ...options.limits };
   const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
@@ -181,11 +227,31 @@ export function buildQuoteExcelPreview(
   const warnings: string[] = [];
   let sheetName: string | null = null;
   if (recognized.ok) {
-    // ①a 가 고른 **탭 이름** 그대로다. 양식 이름(GENERATOR_OH …)으로 되짚지 않는다 —
-    // ①a 는 탭 이름이 아니라 양식 머리글로 양식을 가르므로, 탭 이름을 바꾼 파일에서는
-    // 둘이 어긋난다(그러면 없는 시트를 그리려 든다).
-    sheetName = recognized.sheetName;
-    warnings.push(...recognized.warnings.filter((warning) => warning.includes(SHEET_CHOICE_WARNING_MARK)));
+    /**
+     * 🔴 **종류의 탭이 먼저다**(머리말 '종류의 탭'). 차례를 고르는 것도 그 차례의 이름을
+     * 뽑는 것도 폼이 쓰는 그 함수 짝 하나다 — 여기서 `recognized.sheets` 를 손으로 뒤지면
+     * 규칙이 두 벌이 된다.
+     *
+     * 🔵 ①a 가 이미 통합문서를 다 읽어 `sheets` 를 들고 있으므로 **다시 푸는 일이 없다.**
+     */
+    const kindSheetName =
+      options.kind === undefined
+        ? null
+        : quoteExcelSheetNameAt(recognized.sheets, quoteExcelSheetIndexForKind(recognized.sheets, options.kind));
+    if (kindSheetName !== null) {
+      // 종류로 골랐다 — ①a 가 「왜 그 탭을 골랐는지」 적어 둔 말은 이제 이 장의 이야기가
+      // 아니다(그 탭을 안 그리므로). 그대로 실으면 화면이 안 그린 탭을 설명한다.
+      sheetName = kindSheetName;
+    } else {
+      // ①a 가 고른 **탭 이름** 그대로다. 양식 이름(GENERATOR_OH …)으로 되짚지 않는다 —
+      // ①a 는 탭 이름이 아니라 양식 머리글로 양식을 가르므로, 탭 이름을 바꾼 파일에서는
+      // 둘이 어긋난다(그러면 없는 시트를 그리려 든다).
+      sheetName = recognized.sheetName;
+      warnings.push(...recognized.warnings.filter((warning) => warning.includes(SHEET_CHOICE_WARNING_MARK)));
+      if (options.kind !== undefined) {
+        warnings.push(quoteExcelPreviewKindSheetMissingWarning(options.kind, recognized.sheetName));
+      }
+    }
   } else if (recognized.code !== "NO_QUOTE_SHEET" && recognized.code !== "SHEET_NOT_FOUND") {
     // SHEET_NOT_FOUND 는 읽을 시트를 **지정했을 때만** 나온다. 미리보기는 지정하지 않으므로
     // 올 일이 없지만, 오더라도 「알아본 견적서 시트 없음」과 같이 첫 시트를 그린다.

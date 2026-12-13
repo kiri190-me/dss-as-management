@@ -1021,6 +1021,8 @@ src/app/api/quote-folder-helper/installer/route-source.test.ts
 src/app/api/quote-folder-helper/install-command/route-source.test.ts
 src/lib/server/services/quote-excel-preview.test.ts
 src/app/api/quotes/*/excel-preview/route-source.test.ts
+# 저장 전 미리보기 통로(견적서 ②c, 2026-12-13) — 새 견적서가 **들고 있는** 엑셀을 그린다.
+src/app/api/quotes/preview-excel/route-source.test.ts
 src/lib/server/services/quote-workbook-cable.test.ts
 src/lib/server/services/quote-workbook-active-sheet.test.ts
 src/lib/domain/local/product-history-match.test.ts

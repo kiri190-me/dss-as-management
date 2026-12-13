@@ -185,13 +185,41 @@ describe("읽는 중 — 바깥 조각이 처음 그리는 모습", () => {
     assert.ok(html.includes(">결재 PDF 보기</button>"), html);
   });
 
-  test("🔴 저장 전 새 견적서 → 「저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다」 + 결재 PDF 칸", () => {
+  test("🔴 저장 전 새 견적서인데 **고른 엑셀이 없다** → 「저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다」 + 결재 PDF 칸", () => {
     const html = renderView({ quoteId: null, onClose: () => {}, signedPdf: { kind: "pending", fileName: "대기.pdf" } });
     assert.ok(html.includes("저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다"), html);
-    assert.ok(!html.includes(QUOTE_EXCEL_PREVIEW_TEXT.LOADING), "저장 전에는 부르지 않는다");
+    assert.ok(!html.includes(QUOTE_EXCEL_PREVIEW_TEXT.LOADING), "그릴 파일이 없는데 부르러 갔다");
     assert.ok(html.includes("골라 둔 결재 PDF(대기.pdf)는 [저장]하면 올라갑니다"), html);
     assert.ok(!html.includes(">결재 PDF 보기</button>"), "올라가지 않은 PDF 로는 바꿔 볼 수 없다");
   });
+
+  /**
+   * 🔴 2026-12-13 — 저장 전에도 그린다. 바깥 조각은 서버 렌더에서 효과가 돌지 않으므로
+   * 「읽는 중」이 곧 «저장 전 길로 부르러 갔다»의 표다(저장된 장의 첫 시험과 같은 재는 법).
+   */
+  test("🔴 저장 전 새 견적서가 **엑셀을 들고 있으면** → 부르러 간다(읽는 중), 「저장한 뒤 …」가 아니다", () => {
+    const html = renderView({
+      quoteId: null,
+      onClose: () => {},
+      quote: { ...EXCEL_ONLY, kind: "OVERHAUL" },
+      pendingExcel: new Blob(["가짜 엑셀 바이트"]),
+      signedPdf: null,
+    });
+    assert.ok(html.includes('role="status"') && html.includes(QUOTE_EXCEL_PREVIEW_TEXT.LOADING), html);
+    assert.ok(!html.includes("저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다"), "저장 전 길로 가지 않았다");
+  });
+
+  test("🔴 들고 있어도 **종류를 모르면** 부르지 않는다 — 통로가 거절할 요청을 보내지 않는다", () => {
+    const html = renderView({
+      quoteId: null,
+      onClose: () => {},
+      pendingExcel: new Blob(["가짜 엑셀 바이트"]),
+      signedPdf: null,
+    });
+    assert.ok(html.includes("저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다"), html);
+    assert.ok(!html.includes(QUOTE_EXCEL_PREVIEW_TEXT.LOADING), html);
+  });
+
 
   test("엑셀이 없다고 이미 알면 부르지 않고 「엑셀 없음」 — 결재 PDF 칸과 함께", () => {
     const html = renderView({ hasExcel: false });
@@ -228,6 +256,25 @@ describe("성공 — 붙인 엑셀의 인쇄 모양", () => {
 
   test("경고는 화면에만 — 목록으로", () => {
     assert.ok(html.includes('role="note"') && html.includes("그림 1장은 빼고 그렸습니다."), html);
+  });
+
+  /**
+   * 🔴 2026-12-13 쓰는 분의 말 — 「저장했을 때 **만들어질** PDF 의 예상치를 보여 주는 것 뿐」.
+   * 저장 전에도 그리게 되면서 이 화면은 **아직 없는 파일**을 그릴 수 있다. 그 사실과, 어느
+   * 탭을 그렸는지와, **아무것도 올리지 않는다**는 것을 안내 한 단락에서 말한다.
+   */
+  test("🔴 「예상치」라고 말한다 — 종류의 탭 · 저장하면 그 탭이 PDF · 올리는 것 없음", () => {
+    assert.ok(html.includes("저장했을 때 만들어질 "), html);
+    assert.ok(html.includes("PDF 의 예상치"), html);
+    assert.ok(html.includes("견적서 종류에 맞는 탭"), html);
+    // 🔵 그 탭이 없을 때 까닭이 실리는 곳은 **아래의 경고 목록**이다(role=note) — 그 자리를 짚는다.
+    assert.ok(html.includes("없으면 아래에 그 까닭을 적습니다"), html);
+    assert.ok(html.indexOf("아래에 그 까닭을 적습니다") < html.indexOf('role="note"'), "경고 목록이 안내보다 위에 있다");
+    assert.ok(html.includes("[저장]을 누르면 그 탭이 그대로 PDF 가 되어 공유폴더에 들어갑니다"), html);
+    assert.ok(html.includes("이 화면은 아무것도 올리거나 저장하지 않습니다"), html);
+    // 🔴 「붙인」이라 적지 않는다 — 저장 전에는 아직 붙기 전의 파일을 그린다.
+    assert.ok(html.includes('aria-label="수기 견적서 엑셀의 인쇄 모양"'), html);
+    assert.ok(!html.includes("붙인 수기 견적서 엑셀을 "), html);
   });
 
   test("결재 PDF 칸은 아직 안 보이고 [결재 PDF 보기] 단추 · 파일 이름 한 줄", () => {

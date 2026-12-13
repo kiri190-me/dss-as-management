@@ -31,13 +31,33 @@ import { QUOTE_EXCEL_MISSING_MESSAGE, decideQuoteDownloadSource } from "../xlsx/
  *
  * ── 순서 ────────────────────────────────────────────────────────────────
  *  1) 저장 모드 → 2) 세션 · 살아 있는 계정 · 승인 → 3) 권한(quotes READ) → 4) id 형식
- *  → 5) 견적서(휴지통이면 없는 것) → 6) 엑셀 전용인가(아니면 409) → 7) 붙인 엑셀 고르기
- *  (받기 통로와 같은 decideQuoteDownloadSource — 없으면 404) → 8) 검사 판정(첨부 내려받기와
- *  같은 decideAttachmentDownload) → 9) .xls 면 415(바이트를 읽지 않는다) → 10) 경로 검증 ·
- *  저장소에서 읽기(20MB 상한) → 11) 격자 → 12) JSON
+ *  → 5) 견적서(휴지통이면 없는 것) → 6) 「수기 견적서 엑셀」 칸에 붙은 파일 고르기(받기
+ *  통로와 같은 decideQuoteDownloadSource — 없으면 404 · 409) → 7) 검사 판정(첨부 내려받기와
+ *  같은 decideAttachmentDownload) → 8) .xls 면 415(바이트를 읽지 않는다) → 9) 경로 검증 ·
+ *  저장소에서 읽기(20MB 상한) → 10) 그 견적서 종류의 탭으로 격자 → 11) JSON
  *
  * 3번이 5번보다 앞인 이유: 권한이 없는 사람에게는 "그 id 의 견적서가 있다"는 사실조차 알려
  * 주지 않는다(받기 통로와 같다).
+ *
+ * ── 🔴 문턱은 「붙은 엑셀이 있는가」다 — `is_excel_only` 가 아니다 (2026-12-13) ──
+ * 그 전에는 6번이 **DB 의 `is_excel_only`** 를 보고 아니면 409 「엑셀 전용 견적서가 아닙니다」
+ * 였다. 그런데 수정 화면에서 엑셀 전용 스위치를 **켜 놓고 아직 저장하지 않은 장**은 화면은
+ * 켜져 있는데 DB 는 아직 모른다 — 「수기 견적서 엑셀」 칸은 그 자리에서 바로 올라가므로
+ * (파일은 견적서 칸이 아니다) **파일은 있는데 통로가 「엑셀 전용이 아닙니다」라고 말했다.**
+ * 화면과 말이 모순이었다.
+ *
+ * 🔴 그래서 **클라이언트의 말을 믿는 대신 DB 의 첨부 줄을 본다** — 「수기 견적서 엑셀」 칸에
+ * 파일이 붙어 있으면 그 격자를 준다. 그 칸은 엑셀 전용 장에서만 화면에 뜨므로(2026-10-16
+ * 결정 — QuoteEditForm 의 그 칸), 거기 파일이 있다는 것 자체가 사람의 뜻이다. 권한도 넓어지지
+ * 않는다: 같은 사람이 그 파일을 첨부 받기 통로로 이미 받을 수 있다(아래 '왜 READ 로 충분한가').
+ *
+ * 🔴 **붙은 엑셀이 없을 때만** 「엑셀 전용인가」가 뜻을 가진다. 그때 둘로 갈라 **둘 다 사실인
+ * 말**을 한다 — 엑셀 전용이면 404 「붙인 엑셀이 없습니다」, 아니면 409 「엑셀도 없고 엑셀
+ * 전용도 아닙니다」.
+ *
+ * ── 🔴 어느 탭을 그리나 — **그 견적서 종류의 탭** (2026-12-13) ──────────────
+ * `buildQuoteExcelPreview` 에 `quote.kind` 를 넘긴다. 폼 · PDF · 미리보기 셋이 같은 규칙
+ * (quoteExcelSheetIndexForKind)을 보게 하는 것이고, 까닭은 서비스 머리말 '종류의 탭'에 있다.
  *
  * ── 왜 READ 로 충분한가 ─────────────────────────────────────────────────
  * 이 통로는 **아무것도 바꾸지 않는다.** 보기 권한자도 들어오는 인쇄 화면(quotes/[id]/print)이
@@ -62,8 +82,8 @@ import { QUOTE_EXCEL_MISSING_MESSAGE, decideQuoteDownloadSource } from "../xlsx/
  *
  * ── 응답 ────────────────────────────────────────────────────────────────
  *  · 200 `{ grid, warnings }` · `Cache-Control: no-store`(고객 견적서의 내용이다).
- *  · 409 엑셀 전용 아님 · 404 없음 / 붙인 엑셀 없음 · 403 검사 막힘 · 415 옛 .xls ·
- *    422 xlsx 아님 · 너무 큼 · 시트를 못 읽음.
+ *  · 409 엑셀도 없고 엑셀 전용도 아님 · 404 없음 / 붙인 엑셀 없음 · 403 검사 막힘 ·
+ *    415 옛 .xls · 422 xlsx 아님 · 너무 큼 · 시트를 못 읽음.
  * ============================================================================
  */
 
@@ -92,6 +112,13 @@ const STATUS_BY_PREVIEW_FAILURE: Record<QuoteExcelPreviewFailureCode, number> = 
   SHEET_UNREADABLE: 422,
   SHEET_TOO_LARGE: 422,
 };
+
+/**
+ * 🔴 **붙인 엑셀이 없을 때만** 하는 말이다(머리말). 「엑셀 전용이 아닙니다」만 적던 옛 문장은
+ * 스위치를 켜 둔 장에서 화면과 모순이었다 — 이 문장은 **둘 다** 말한다.
+ */
+const NOT_EXCEL_ONLY_MESSAGE =
+  "붙인 수기 견적서 엑셀이 없고 엑셀 전용 견적서도 아닙니다 — 이 견적서의 미리보기는 앱 양식입니다.";
 
 function fail(status: number, code: FailureCode, message: string): NextResponse {
   return NextResponse.json({ error: message, code }, { status });
@@ -130,19 +157,24 @@ export async function GET(
   const quote = await getQuoteForEdit(id);
   if (!quote) return fail(404, "NOT_FOUND", "해당 견적서를 찾을 수 없습니다.");
 
-  // ── 6) 엑셀 전용만 — 일반 견적서의 미리보기는 앱 양식이다 ─────────────────
-  if (!quote.isExcelOnly) {
-    return fail(409, "NOT_EXCEL_ONLY", "엑셀 전용 견적서가 아닙니다 — 이 견적서의 미리보기는 앱 양식입니다.");
-  }
-
-  // ── 7) 붙인 엑셀 — 받기 통로와 같은 고르기 ─────────────────────────────
-  const source = decideQuoteDownloadSource(quote, await listLiveQuoteAttachments(quote.id));
+  // ── 6) 「수기 견적서 엑셀」 칸에 붙은 파일 — 받기 통로와 같은 고르기 ──────────
+  /**
+   * 🔴 고르는 규칙은 받기 통로와 **같은 함수**다(머리말 '문턱'). 그 함수는 「엑셀 전용
+   * 장이면 칸의 파일」을 고르므로, 여기서는 **엑셀 전용이라 치고 칸의 파일만 묻는다**
+   * (`{ isExcelOnly: true }`) — DB 의 `is_excel_only` 는 **붙은 것이 없을 때** 바로 아래에서
+   * 따진다. 여기서 `quote` 를 그대로 넘기면 스위치를 켜 놓고 아직 저장하지 않은 장이
+   * TEMPLATE 으로 갈려, 파일이 있는데 「엑셀 전용이 아닙니다」가 된다.
+   */
+  const source = decideQuoteDownloadSource({ isExcelOnly: true }, await listLiveQuoteAttachments(quote.id));
   if (source.kind !== "ATTACHED_EXCEL") {
-    return fail(404, "EXCEL_NOT_ATTACHED", QUOTE_EXCEL_MISSING_MESSAGE);
+    // 붙은 엑셀이 없다 — 그제야 「엑셀 전용인가」가 뜻을 가진다. 둘 다 사실인 말이어야 한다.
+    return quote.isExcelOnly
+      ? fail(404, "EXCEL_NOT_ATTACHED", QUOTE_EXCEL_MISSING_MESSAGE)
+      : fail(409, "NOT_EXCEL_ONLY", NOT_EXCEL_ONLY_MESSAGE);
   }
   const { attachment, extension } = source;
 
-  // ── 8) 검사 판정 — 첨부 내려받기와 같은 함수 ───────────────────────────
+  // ── 7) 검사 판정 — 첨부 내려받기와 같은 함수 ───────────────────────────
   // 여기까지 온 파일은 주인이 살아 있는 견적서이고 휴지통에 없으므로 막는 것은 검사 상태뿐이다.
   const decision = decideAttachmentDownload({
     repairCaseId: null,
@@ -156,12 +188,12 @@ export async function GET(
     return fail(403, "SCAN_BLOCKED", decision.message);
   }
 
-  // ── 9) 옛 .xls — 그릴 수 없다. 바이트를 읽지 않는다 ──────────────────────
+  // ── 8) 옛 .xls — 그릴 수 없다. 바이트를 읽지 않는다 ──────────────────────
   if (extension === "xls") {
     return fail(415, "XLS_LEGACY", QUOTE_EXCEL_PREVIEW_FAILURE_MESSAGES.XLS_LEGACY);
   }
 
-  // ── 10) 저장소에서 읽기 — 경로 검증 · 20MB 상한 ─────────────────────────
+  // ── 9) 저장소에서 읽기 — 경로 검증 · 20MB 상한 ──────────────────────────
   let received: { ok: true; bytes: Buffer } | { ok: false };
   try {
     // 루트 밖을 가리키면 여기서 던진다. 존재 여부는 read 가 알려 준다.
@@ -188,10 +220,13 @@ export async function GET(
     return fail(422, "FILE_TOO_LARGE", "붙인 엑셀이 20MB를 넘어 미리보기를 그리지 않았습니다.");
   }
 
-  // ── 11) 격자 — 메모리에서만 읽는다 ─────────────────────────────────────
+  // ── 10) 격자 — 메모리에서만 읽는다, 그 견적서 종류의 탭으로 ────────────────
   let result: QuoteExcelPreviewResult;
   try {
-    result = buildQuoteExcelPreview(received.bytes);
+    // 🔴 탭은 **DB 에 적힌 종류**로 고른다(머리말 '어느 탭을 그리나') — [저장]이 꽂는 사본의
+    //    활성 탭을 세울 때 보는 값과 같은 칸이다. 그 탭이 없으면 서비스가 ①a 의 탭을 그리고
+    //    경고를 싣는다.
+    result = buildQuoteExcelPreview(received.bytes, { kind: quote.kind });
   } catch (error) {
     // 서비스는 내용 때문에 던지지 않는다. 여기로 오면 결함이다 — 오류 이름만 남긴다.
     console.error("[quote-excel-preview] 미리보기를 만들다 멈췄다", {
@@ -205,7 +240,7 @@ export async function GET(
     return fail(STATUS_BY_PREVIEW_FAILURE[result.code], result.code, result.message);
   }
 
-  // ── 12) JSON ────────────────────────────────────────────────────────
+  // ── 11) JSON ────────────────────────────────────────────────────────
   return NextResponse.json(
     { grid: result.grid, warnings: result.warnings },
     {

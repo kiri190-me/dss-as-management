@@ -10,10 +10,13 @@ import { readSheetPrintGrid } from "../../xlsx/sheet-print-grid";
 import { resolveSheetPart } from "../../xlsx/workbook-parts";
 import { ZipArchive } from "../../xlsx/zip-reader";
 import { writeZip, type ZipEntryInput } from "../../xlsx/zip-writer";
+import { quoteExcelSheetIndexForKind } from "../../../components/quotes/new-quote-excel-sheets";
+import { readHandwrittenQuoteWorkbook } from "../../xlsx/handwritten-quote-reader";
 import {
   buildQuoteExcelPreview,
   QUOTE_EXCEL_PREVIEW_FAILURE_MESSAGES,
   QUOTE_EXCEL_PREVIEW_LIMITS,
+  quoteExcelPreviewKindSheetMissingWarning,
   readAttachmentBytesWithinLimit,
   type QuoteExcelPreviewGrid,
   type QuoteExcelPreviewResult,
@@ -417,6 +420,91 @@ describe("시트 고르기 — ①a 그대로, 없으면 첫 시트", () => {
     const { grid, warnings } = expectOk(buildQuoteExcelPreview(workbook));
     assert.ok(texts(grid).includes("M-001"));
     assert.deepEqual(warnings, []);
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 종류의 탭 — `options.kind` (2026-12-13)
+ * ============================================================================
+ * 폼 · PDF · 미리보기가 **같은 장**을 봐야 한다(사용자 결정 B). 폼은
+ * quoteExcelSheetIndexForKind 로 고른 탭을 읽고, [저장]은 그 종류의 탭을 활성으로 세워 꽂으며
+ * 도우미는 활성 탭만 PDF 로 낸다. 여기서는 미리보기도 그 규칙을 보는가를 **그린 글자**로 잰다.
+ *
+ * 🔵 「무엇을 재는지」를 먼저 못 박는다 — 두 탭이 **서로 다른 글자**를 담고 있고, `kind` 없이
+ * 부르면 ①a 가 OH 를 고른다. 그래서 `kind: "DOMESTIC"` 로 그림이 바뀌는 것이 곧 이 조각이다.
+ * ============================================================================
+ */
+describe("🔴 종류의 탭 — options.kind", () => {
+  /** 내자 · OH 두 장짜리. 활성 탭은 OH(1) 라 `kind` 가 없으면 ①a 가 OH 를 고른다. */
+  const twoKinds = workbookOf({
+    sheets: [
+      { name: QUOTE_SHEET_NAME, cells: [str(QUOTE_CELLS.quoteNumber, "내자-001")] },
+      { name: OH_QUOTE_SHEET_NAME, cells: [str(OH_QUOTE_CELLS.quoteNumber, "OH-001")] },
+    ],
+    activeTab: 1,
+  });
+
+  test("🔵 재는 것 — 두 탭의 글자가 다르고, `kind` 없이 부르면 ①a 는 OH 를 고른다(바뀌기 전의 그림)", () => {
+    const { grid, warnings } = expectOk(buildQuoteExcelPreview(twoKinds));
+    assert.ok(texts(grid).includes("OH-001") && !texts(grid).includes("내자-001"), JSON.stringify(texts(grid)));
+    assert.deepEqual(warnings, []);
+    // 🔴 화면 쪽 규칙이 실제로 **다른 탭**을 가리킨다 — 그렇지 않으면 아래 시험이 공짜로 통과한다.
+    const read = readHandwrittenQuoteWorkbook(twoKinds);
+    assert.ok(read.ok);
+    if (!read.ok) return;
+    assert.equal(read.sheetIndex, 1, "①a 가 OH 를 고르지 않았다 — 전제가 깨졌다");
+    assert.equal(quoteExcelSheetIndexForKind(read.sheets, "DOMESTIC"), 0);
+    assert.equal(quoteExcelSheetIndexForKind(read.sheets, "OVERHAUL"), 1);
+    assert.equal(quoteExcelSheetIndexForKind(read.sheets, "CABLE"), null);
+  });
+
+  test("🔴 kind 를 주면 그 종류의 탭을 그린다 — 내자는 내자 탭, OH 는 OH 탭", () => {
+    const domestic = expectOk(buildQuoteExcelPreview(twoKinds, { kind: "DOMESTIC" }));
+    assert.ok(texts(domestic.grid).includes("내자-001"), "내자 탭을 안 그렸다");
+    assert.ok(!texts(domestic.grid).includes("OH-001"), "①a 가 고른 탭이 그대로 나왔다");
+    assert.deepEqual(domestic.warnings, []);
+
+    const overhaul = expectOk(buildQuoteExcelPreview(twoKinds, { kind: "OVERHAUL" }));
+    assert.ok(texts(overhaul.grid).includes("OH-001") && !texts(overhaul.grid).includes("내자-001"));
+    assert.deepEqual(overhaul.warnings, []);
+  });
+
+  test("🔴 그 종류의 탭이 없으면 ①a 가 고른 탭 그대로 · 그 까닭을 경고로 — PDF 도 그 탭으로 나간다", () => {
+    const { grid, warnings } = expectOk(buildQuoteExcelPreview(twoKinds, { kind: "CABLE" }));
+    assert.ok(texts(grid).includes("OH-001"), "①a 가 고른 탭을 안 그렸다");
+    assert.deepEqual(warnings, [
+      "고르신 기타 견적서의 시트가 이 엑셀에 없어 「OH견적서」 시트를 그렸습니다 — 저장 뒤 PDF 도 엑셀에 저장된 탭 그대로 나갑니다.",
+    ]);
+    assert.equal(warnings[0], quoteExcelPreviewKindSheetMissingWarning("CABLE", OH_QUOTE_SHEET_NAME));
+  });
+
+  test("🔴 종류로 골랐으면 ①a 의 「탭 순서의 첫 시트」 경고를 싣지 않는다 — 안 그린 탭을 설명하게 된다", () => {
+    // 활성 탭이 견적서가 아닌 시트(2) 라 ①a 는 가를 수 없어 탭 순서의 첫 시트(내자)를 고르고 경고한다.
+    const ambiguous = workbookOf({
+      sheets: [
+        { name: QUOTE_SHEET_NAME, cells: [str(QUOTE_CELLS.quoteNumber, "내자-001")] },
+        { name: OH_QUOTE_SHEET_NAME, cells: [str(OH_QUOTE_CELLS.quoteNumber, "OH-001")] },
+        { name: "Sheet1", cells: [str("A1", "메모")] },
+      ],
+      activeTab: 2,
+    });
+    const bare = expectOk(buildQuoteExcelPreview(ambiguous));
+    assert.ok(texts(bare.grid).includes("내자-001"));
+    assert.equal(bare.warnings.length, 1, JSON.stringify(bare.warnings));
+    assert.ok(bare.warnings[0].includes("탭 순서의 첫 시트"), bare.warnings[0]);
+
+    const chosen = expectOk(buildQuoteExcelPreview(ambiguous, { kind: "OVERHAUL" }));
+    assert.ok(texts(chosen.grid).includes("OH-001") && !texts(chosen.grid).includes("내자-001"));
+    assert.deepEqual(chosen.warnings, [], "그리지 않은 탭을 설명하는 경고가 남았다");
+  });
+
+  test("알아본 견적서 시트가 없으면 kind 가 있어도 첫 시트 — 경고는 그 한 줄뿐", () => {
+    const noQuoteSheet = workbookOf({ sheets: [{ name: "내 견적", cells: [str("A1", "손으로 만든 견적")] }] });
+    const { grid, warnings } = expectOk(buildQuoteExcelPreview(noQuoteSheet, { kind: "DOMESTIC" }));
+    assert.ok(texts(grid).includes("손으로 만든 견적"));
+    assert.equal(warnings.length, 1, JSON.stringify(warnings));
+    assert.ok(warnings[0].includes("통합문서의 첫 시트 「내 견적」"), warnings[0]);
   });
 });
 

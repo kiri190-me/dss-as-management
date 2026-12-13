@@ -1,4 +1,5 @@
 import type { QuoteExcelPreviewGrid } from "@/lib/server/services/quote-excel-preview";
+import type { QuoteKind } from "@/lib/validation/quote-input";
 import type { QuotePrintSignedPdf } from "./quote-attachment-files";
 
 export type { QuoteExcelPreviewGrid };
@@ -14,8 +15,19 @@ export type { QuoteExcelPreviewGrid };
  *
  * ── 🔴 편집 폼을 건드리지 않고 스스로 받아 온다 ──────────────────────────────
  * 미리보기는 편집 폼 안에서도(겹쳐 뜬 미리보기) 독립 인쇄 화면에서도 뜬다. 격자를 폼이 들고
- * 넘기게 하면 폼이 바뀌어야 하므로, 미리보기가 견적서 id 로 직접 받아 온다. 저장 전 새 견적서
- * (id 없음)는 붙인 엑셀도 아직 서버에 없으니 부르지 않고 「저장한 뒤 …」를 보인다.
+ * 넘기게 하면 폼이 바뀌어야 하므로, 미리보기가 견적서 id 로 직접 받아 온다.
+ *
+ * ── 🔴 저장 전에도 그린다 — 길이 둘이다 (2026-12-13) ─────────────────────────
+ *  · **저장된 장**(id 있음) — GET /api/quotes/{id}/excel-preview. 붙어 있는 엑셀을 그리고,
+ *    어느 탭을 그릴지는 서버가 **DB 의 견적서 종류**로 고른다.
+ *  · **저장 전 새 견적서**(id 없음) — 폼이 **들고 있는 엑셀 파일**(아직 올리지 않았다)을
+ *    POST /api/quotes/preview-excel 로 보내 그린다. 그릴 탭은 **폼이 지금 고른 종류**다.
+ *    🔴 그 전에는 「저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다」만 보였다 — 새 견적서에서
+ *    [미리보기 · PDF] 를 누르는 바로 그 목적(저장하기 전에 어떻게 나갈지 보기)이 막혀 있었다.
+ *
+ * 🔴 **들고 있는 파일은 저장된 장에서는 쓰지 않는다.** 수정 화면은 칸에 고른 파일을 그 자리에서
+ * 올리므로(파일은 견적서 칸이 아니다) 들고 있는 것이 남아 있다면 **올리기에 실패한 파일**이다 —
+ * 그것을 그리면 「저장하면 이렇게 나갑니다」가 거짓이 된다. 저장된 장은 늘 서버의 것을 그린다.
  *
  * ── 결재 PDF 와의 관계 (2026-09-16 사용자 결정 2) ───────────────────────────
  *  · **엑셀 모양이 먼저다.** 결재 PDF 가 있으면 [결재 PDF 보기]로 바꿔 보고, 거기서 [엑셀
@@ -41,7 +53,17 @@ export type QuoteExcelPreviewFetch = (
   init: { method: "GET"; headers: { Accept: string }; signal?: AbortSignal }
 ) => Promise<PreviewResponse>;
 
+/**
+ * 저장 전 길의 fetch — 본문이 **파일 바이트 그대로**다(①a 읽기 통로와 같은 모양).
+ * 올리기 클라이언트들처럼 시험이 바꿔 끼운다.
+ */
+export type QuoteExcelPreviewUploadFetch = (
+  url: string,
+  init: { method: "POST"; body: Blob; signal?: AbortSignal }
+) => Promise<PreviewResponse>;
+
 const browserFetch: QuoteExcelPreviewFetch = (url, init) => fetch(url, init);
+const browserUploadFetch: QuoteExcelPreviewUploadFetch = (url, init) => fetch(url, init);
 
 /**
  * 화면에 보이는 문장들. XLS_LEGACY 는 사용자 결정(2026-09-16) 문장이다 — 통로의 문장과
@@ -51,6 +73,10 @@ const browserFetch: QuoteExcelPreviewFetch = (url, init) => fetch(url, init);
  * 이 화면이 그리려는 것은 **붙인 수기 엑셀**이므로, 그 파일이 있는 칸을 가리킨다.
  */
 export const QUOTE_EXCEL_PREVIEW_TEXT = {
+  /**
+   * 🔴 **저장 전이고 고른 엑셀도 없을 때**만 나온다(2026-12-13 — 그 전에는 저장 전이면 늘
+   * 이 줄이었다). 들고 있는 엑셀이 있으면 저장 전에도 격자를 그린다(머리말 '길이 둘').
+   */
   UNSAVED: "저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다",
   LOADING: "붙인 수기 견적서 엑셀을 읽는 중입니다…",
   XLS_LEGACY:
@@ -80,6 +106,13 @@ export function quoteExcelPreviewUrl(quoteId: string): string {
   return `/api/quotes/${encodeURIComponent(quoteId)}/excel-preview`;
 }
 
+/** 저장 전 길의 통로. 견적서 id 가 없고 **그릴 종류**만 싣는다(api/quotes/preview-excel). */
+export const QUOTE_EXCEL_PREVIEW_UNSAVED_URL = "/api/quotes/preview-excel";
+
+export function quoteExcelPreviewUnsavedUrl(kind: QuoteKind): string {
+  return `${QUOTE_EXCEL_PREVIEW_UNSAVED_URL}?kind=${encodeURIComponent(kind)}`;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -88,7 +121,7 @@ function failed(reason: QuoteExcelPreviewFailureReason, message: string): QuoteE
   return { kind: "failed", reason, message };
 }
 
-/** 통로를 부르고 격자 또는 까닭을 돌려준다. 던지지 않는다. */
+/** 저장된 장의 통로를 부르고 격자 또는 까닭을 돌려준다. 던지지 않는다. */
 export async function fetchQuoteExcelPreview(
   quoteId: string,
   fetchImpl: QuoteExcelPreviewFetch = browserFetch,
@@ -104,7 +137,37 @@ export async function fetchQuoteExcelPreview(
   } catch {
     return failed("OTHER", QUOTE_EXCEL_PREVIEW_TEXT.NETWORK);
   }
+  return readPreviewResponse(response);
+}
 
+/**
+ * 저장 전 길 — **들고 있는 엑셀 파일**을 통로에 보내 격자를 받는다. 던지지 않는다.
+ *
+ * 🔴 파일을 보내지만 **아무것도 올리지 않는다** — 통로가 메모리에서 읽고 버린다
+ * (api/quotes/preview-excel/route.ts 의 '읽기 전용'). 칸에 붙이는 일은 지금까지처럼
+ * 올리기(quote-attachment-upload.ts)가 하고, 새 견적서는 [저장] 뒤에 올린다.
+ */
+export async function fetchQuoteExcelPreviewOfFile(
+  file: Blob,
+  kind: QuoteKind,
+  fetchImpl: QuoteExcelPreviewUploadFetch = browserUploadFetch,
+  signal?: AbortSignal
+): Promise<QuoteExcelPreviewOutcome> {
+  let response: PreviewResponse;
+  try {
+    response = await fetchImpl(quoteExcelPreviewUnsavedUrl(kind), {
+      method: "POST",
+      body: file,
+      ...(signal === undefined ? {} : { signal }),
+    });
+  } catch {
+    return failed("OTHER", QUOTE_EXCEL_PREVIEW_TEXT.NETWORK);
+  }
+  return readPreviewResponse(response);
+}
+
+/** 두 길이 같은 모양의 응답을 준다 — 푸는 곳도 하나다(`{ grid, warnings }` · `{ error, code }`). */
+async function readPreviewResponse(response: PreviewResponse): Promise<QuoteExcelPreviewOutcome> {
   let body: unknown = null;
   try {
     body = await response.json();
@@ -168,26 +231,54 @@ export function readQuoteExcelPreviewBody(body: unknown): { grid: QuoteExcelPrev
   return { grid: { ...(grid as QuoteExcelPreviewGrid), pictures: pictures as QuoteExcelPreviewGrid["pictures"] }, warnings };
 }
 
-/** 통로를 불러야 하는가 — 저장된 장이고, 엑셀이 없다고 이미 알고 있지 않을 때. */
-export function shouldFetchQuoteExcelPreview(params: { quoteId: string | null; hasExcel?: boolean }): boolean {
-  return params.quoteId !== null && params.hasExcel !== false;
+/**
+ * 무엇을 어느 통로로 받아 올까 — 받아 올 것이 없으면 null(머리말 '길이 둘').
+ *
+ *  · **SAVED** — 저장된 장(id 있음)이고 엑셀이 없다고 이미 알고 있지 않을 때.
+ *  · **PENDING_FILE** — 저장 전(id 없음)인데 폼이 엑셀을 들고 있을 때. 그릴 종류도 함께다.
+ *
+ * 🔴 **들고 있는 파일은 저장 전에만 본다**(머리말). 저장된 장에서 들고 있는 것은 올리기에
+ * 실패한 파일이라, 그리면 「저장하면 이렇게 나갑니다」가 거짓이 된다.
+ */
+export type QuoteExcelPreviewRequest =
+  | { kind: "SAVED"; quoteId: string }
+  | { kind: "PENDING_FILE"; file: Blob; quoteKind: QuoteKind };
+
+export function quoteExcelPreviewRequestOf(params: {
+  quoteId: string | null;
+  hasExcel?: boolean;
+  /** 폼이 아직 올리지 않고 들고 있는 수기 엑셀. 없으면 null · undefined. */
+  pendingExcel?: Blob | null;
+  /** 폼이 지금 고른 견적서 종류 — 저장 전 길에서 **그릴 탭**을 정한다. 모르면 못 부른다. */
+  quoteKind?: QuoteKind;
+}): QuoteExcelPreviewRequest | null {
+  if (params.quoteId === null) {
+    const file = params.pendingExcel ?? null;
+    // 종류를 모르면 부르지 않는다 — 통로가 400 으로 거절한다(조용히 딴 탭을 그리지 않는다).
+    if (file === null || params.quoteKind === undefined) return null;
+    return { kind: "PENDING_FILE", file, quoteKind: params.quoteKind };
+  }
+  if (params.hasExcel === false) return null;
+  return { kind: "SAVED", quoteId: params.quoteId };
 }
 
 /**
  * 지금 그릴 엑셀 쪽의 상태.
- *  · 저장 전(id 없음) → unsaved — 부르지 않는다.
- *  · 엑셀이 없다고 이미 안다(`hasExcel === false`, 인쇄 화면이 칸을 읽어 넘긴다) → 부르지 않고
- *    「엑셀 없음」.
- *  · 그 밖 → 받은 결과, 아직이면 loading.
+ *  · 받아 올 것이 있다(위 요청) → 받은 결과, 아직이면 loading.
+ *  · 저장 전인데 들고 있는 엑셀도 없다 → unsaved(「저장한 뒤 …」).
+ *  · 저장된 장인데 엑셀이 없다고 이미 안다(`hasExcel === false`, 인쇄 화면이 칸을 읽어 넘긴다)
+ *    → 부르지 않고 「엑셀 없음」.
  */
 export function quoteExcelPreviewStateOf(params: {
   quoteId: string | null;
   hasExcel?: boolean;
+  pendingExcel?: Blob | null;
+  quoteKind?: QuoteKind;
   outcome: QuoteExcelPreviewOutcome | null;
 }): QuoteExcelPreviewState {
+  if (quoteExcelPreviewRequestOf(params) !== null) return params.outcome ?? { kind: "loading" };
   if (params.quoteId === null) return { kind: "unsaved" };
-  if (params.hasExcel === false) return failed("EXCEL_NOT_ATTACHED", QUOTE_EXCEL_PREVIEW_TEXT.EXCEL_NOT_ATTACHED);
-  return params.outcome ?? { kind: "loading" };
+  return failed("EXCEL_NOT_ATTACHED", QUOTE_EXCEL_PREVIEW_TEXT.EXCEL_NOT_ATTACHED);
 }
 
 /** 엑셀 전용 미리보기의 두 화면 — 엑셀 모양(기본) · 결재 PDF. */

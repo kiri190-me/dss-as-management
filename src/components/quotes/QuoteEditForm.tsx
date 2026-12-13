@@ -3130,6 +3130,19 @@ export default function QuoteEditForm({
         workSections={activeWorkSections}
         signedPdf={attachments.signedPdfForPreview}
         hasExcel={attachments.excelAttachedOrQueued}
+        /**
+         * 🔴 **저장 전에도 엑셀 모양을 그린다**(2026-12-13) — 새 견적서는 고른 엑셀을 아직
+         * 올리지 않고 **훅이 들고 있으므로**(pending), 그 파일을 그대로 넘긴다. 미리보기가
+         * 저장 전 통로(POST /api/quotes/preview-excel)로 보내 격자를 받는다.
+         *
+         * 🔴 **새 ref 를 만들지 않는다** — [빼기] · 올리기 성공 · 지우기에서 이 칸이 제대로
+         * 비므로 「칸에서 뺐는데 없는 파일로 그린다」가 생기지 않는다. 바로 앞 판(f6a1709a)이
+         * 같은 까닭으로 별도 ref 설계를 물렸다.
+         *
+         * 🔴 저장된 장에서는 미리보기가 이 값을 보지 않는다(quote-print-excel-preview.ts 의
+         * quoteExcelPreviewRequestOf) — 거기서 들고 있는 것은 올리기에 실패한 파일이다.
+         */
+        pendingExcel={attachments.pending.QUOTE_EXCEL ?? null}
         quote={{
           // 엑셀 전용이면 앱 양식 대신 결재 PDF 를 보인다(QuotePrintView 의 엑셀 전용 갈래) —
           // 받아 볼 문서가 손으로 만든 엑셀이기 때문이다. 일반 견적서는 아래 값으로 지금 그대로.

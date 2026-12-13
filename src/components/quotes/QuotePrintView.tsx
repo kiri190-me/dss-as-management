@@ -13,8 +13,9 @@ import {
   QUOTE_EXCEL_PREVIEW_TEXT,
   excelOnlyPreviewLayout,
   fetchQuoteExcelPreview,
+  fetchQuoteExcelPreviewOfFile,
+  quoteExcelPreviewRequestOf,
   quoteExcelPreviewStateOf,
-  shouldFetchQuoteExcelPreview,
   type ExcelOnlyPreviewView,
   type QuoteExcelPreviewGrid,
   type QuoteExcelPreviewOutcome,
@@ -245,6 +246,7 @@ export default function QuotePrintView({
   backHref,
   signedPdf = null,
   hasExcel,
+  pendingExcel,
 }: {
   quote: QuotePrintData;
   /** 양식에서 읽어 온 회사 정보·기본 문구·계좌. 못 읽은 칸은 null 이고 그 줄은 비운다. */
@@ -297,6 +299,15 @@ export default function QuotePrintView({
    * 모양을 받으러 가지 않고 곧바로 「엑셀 없음」을 보인다(2026-09-16 견적서 ②b).
    */
   hasExcel?: boolean;
+  /**
+   * 편집 폼이 **아직 올리지 않고 들고 있는** 수기 엑셀(2026-12-13). 새 견적서는 id 가 없어
+   * 서버에 붙은 파일이 없으므로, 이 파일을 보내 **저장 전에도** 엑셀 모양을 그린다
+   * (quote-print-excel-preview.ts 머리말 '길이 둘'). 그릴 탭은 `quote.kind` 다.
+   *
+   * 🔴 **저장된 장에서는 쓰지 않는다** — 거기서 들고 있는 것은 올리기에 실패한 파일이다.
+   * 🔴 안 주면 예전 그대로다(독립 인쇄 화면은 줄 것이 없다).
+   */
+  pendingExcel?: Blob | null;
 }) {
   // 엑셀 전용 장은 앱 양식 대신 결재 PDF 를 보인다. 일반 견적서는 아래 그대로다.
   if (quote.isExcelOnly === true) {
@@ -308,6 +319,7 @@ export default function QuotePrintView({
         backHref={backHref}
         signedPdf={signedPdf}
         hasExcel={hasExcel}
+        pendingExcel={pendingExcel}
       />
     );
   }
@@ -836,8 +848,9 @@ function ExcelOnlyQuotePreview({
   backHref,
   signedPdf,
   hasExcel,
+  pendingExcel,
 }: ExcelOnlyQuotePreviewProps) {
-  const excel = useQuoteExcelPreview(quoteId, hasExcel);
+  const excel = useQuoteExcelPreview({ quoteId, hasExcel, pendingExcel, quoteKind: quote.kind });
   const [view, setView] = useState<ExcelOnlyPreviewView>("excel");
 
   return (
@@ -848,6 +861,7 @@ function ExcelOnlyQuotePreview({
       backHref={backHref}
       signedPdf={signedPdf}
       hasExcel={hasExcel}
+      pendingExcel={pendingExcel}
       excel={excel}
       view={view}
       onViewChange={setView}
@@ -862,33 +876,53 @@ type ExcelOnlyQuotePreviewProps = {
   backHref?: string;
   signedPdf: QuotePrintSignedPdf | null;
   hasExcel?: boolean;
+  pendingExcel?: Blob | null;
 };
 
 /**
- * 붙인 엑셀의 격자를 받아 온다 — 저장된 장이고 엑셀이 없다고 이미 알고 있지 않을 때만 부른다.
+ * 엑셀의 격자를 받아 온다 — 두 길이다(quote-print-excel-preview.ts 머리말 '길이 둘'):
+ * **저장된 장**은 id 로, **저장 전**은 폼이 들고 있는 파일로. 무엇을 부를지 고르는 규칙은
+ * 그 모듈의 함수 하나(quoteExcelPreviewRequestOf)이고 여기서 따로 가르지 않는다.
  *
  * 🔴 효과 본문에서 상태를 곧바로 바꾸지 않는다(react-hooks/set-state-in-effect) — 결과는
  * 응답이 온 뒤의 콜백에서만 넣고, 「읽는 중」은 «이 요청의 결과가 아직 없음»에서 셈한다.
- * 화면이 닫히거나 id 가 바뀌면 부르던 것을 끊고(AbortController) 늦게 온 답을 버린다.
+ * 화면이 닫히거나 id · 파일 · 종류가 바뀌면 부르던 것을 끊고(AbortController) 늦게 온 답을
+ * 버린다. 🔴 효과가 보는 것은 **요청 객체가 아니라 그 안의 값 셋**이다 — 요청은 그릴 때마다
+ * 새로 만들어지므로 그것을 의존성에 두면 매번 다시 부른다.
  */
-function useQuoteExcelPreview(quoteId: string | null, hasExcel: boolean | undefined): QuoteExcelPreviewState {
-  const requestKey = shouldFetchQuoteExcelPreview({ quoteId, hasExcel }) ? quoteId : null;
-  const [loaded, setLoaded] = useState<{ key: string; outcome: QuoteExcelPreviewOutcome } | null>(null);
+function useQuoteExcelPreview(params: {
+  quoteId: string | null;
+  hasExcel?: boolean;
+  pendingExcel?: Blob | null;
+  quoteKind?: QuotePrintData["kind"];
+}): QuoteExcelPreviewState {
+  const request = quoteExcelPreviewRequestOf(params);
+  const savedId = request?.kind === "SAVED" ? request.quoteId : null;
+  const file = request?.kind === "PENDING_FILE" ? request.file : null;
+  const fileKind = request?.kind === "PENDING_FILE" ? request.quoteKind : null;
+  const [loaded, setLoaded] = useState<{
+    savedId: string | null;
+    file: Blob | null;
+    outcome: QuoteExcelPreviewOutcome;
+  } | null>(null);
 
   useEffect(() => {
-    if (requestKey === null) return;
     const controller = new AbortController();
-    void fetchQuoteExcelPreview(requestKey, undefined, controller.signal).then((outcome) => {
-      if (!controller.signal.aborted) setLoaded({ key: requestKey, outcome });
+    const pending =
+      file !== null && fileKind !== null
+        ? fetchQuoteExcelPreviewOfFile(file, fileKind, undefined, controller.signal)
+        : savedId !== null
+          ? fetchQuoteExcelPreview(savedId, undefined, controller.signal)
+          : null;
+    if (pending === null) return;
+    void pending.then((outcome) => {
+      if (!controller.signal.aborted) setLoaded({ savedId, file, outcome });
     });
     return () => controller.abort();
-  }, [requestKey]);
+  }, [savedId, file, fileKind]);
 
-  return quoteExcelPreviewStateOf({
-    quoteId,
-    hasExcel,
-    outcome: loaded !== null && loaded.key === requestKey ? loaded.outcome : null,
-  });
+  const mine = loaded !== null && loaded.savedId === savedId && loaded.file === file;
+  return quoteExcelPreviewStateOf({ ...params, outcome: mine ? loaded.outcome : null });
 }
 
 /**
@@ -1074,9 +1108,12 @@ function ExcelOnlyExcelArea({ state }: { state: QuoteExcelPreviewState }) {
 }
 
 /**
- * 붙인 엑셀의 인쇄 모양 한 장. 종이 셈(`planPaper`)과 칸 그리기(`SheetPrintGridView`)는 보고서
+ * 수기 엑셀의 인쇄 모양 한 장. 종이 셈(`planPaper`)과 칸 그리기(`SheetPrintGridView`)는 보고서
  * 미리보기와 **같은 조각**이다 — 용지 · 방향 · 배율 · 여백은 그 엑셀의 인쇄 설정에서 오고, 넘치면
  * 한 장에 들어가도록 더 줄인다(보고서와 같은 판단).
+ *
+ * 🔴 이름표에 「붙인」이라 적지 않는다(2026-12-13) — 저장 전 새 견적서에서는 **아직 붙기 전의
+ * 파일**을 그린다(quote-print-excel-preview.ts 머리말 '길이 둘').
  */
 function ExcelOnlyQuoteSheet({ grid, warnings }: { grid: QuoteExcelPreviewGrid; warnings: readonly string[] }) {
   const plan = planPaper(grid);
@@ -1085,11 +1122,20 @@ function ExcelOnlyQuoteSheet({ grid, warnings }: { grid: QuoteExcelPreviewGrid; 
   const shrunk = plan.scale < grid.page.scale * 0.99;
 
   return (
-    <section aria-label="붙인 수기 견적서 엑셀의 인쇄 모양" className="flex flex-col gap-3">
+    <section aria-label="수기 견적서 엑셀의 인쇄 모양" className="flex flex-col gap-3">
       <style>{excelOnlySheetStyles(plan, grid.widthPt * scale, grid.page.horizontallyCentered)}</style>
 
       <p className="text-xs leading-relaxed text-zinc-500 print:hidden dark:text-zinc-400">
-        붙인 수기 견적서 엑셀을 <b>PDF 로 만들었을 때의 모양</b>으로 그린 것입니다 — 용지 · 방향 · 배율은 그 엑셀의
+        {/* 🔴 「예상치」라고 말한다(2026-12-13 쓰는 분의 말 — 「저장했을 때 만들어질 PDF 의
+            예상치를 보여 주는 것 뿐」). 저장 전에도 그리게 되면서 이 화면은 **아직 없는 파일**을
+            그릴 수 있게 됐다 — 그 사실을 적지 않으면 사람은 이미 만들어진 문서로 읽는다.
+            🔴 뒷말이 실제와 맞아야 한다: 종류의 탭이 없으면 서비스가 **아래 경고 목록에** 그
+            까닭을 싣고(services/quote-excel-preview.ts), 꽂는 사본도 그때는 활성 탭을 세우지
+            않아 PDF 가 엑셀에 저장된 탭 그대로 나간다. */}
+        저장했을 때 만들어질 <b>PDF 의 예상치</b>입니다 — <b>견적서 종류에 맞는 탭</b>을 그리고(그 탭이 이 엑셀에
+        없으면 아래에 그 까닭을 적습니다), [저장]을 누르면 그 탭이 그대로 PDF 가 되어 공유폴더에 들어갑니다. 이 화면은
+        아무것도 올리거나 저장하지 않습니다.{" "}
+        「수기 견적서 엑셀」 칸의 그 엑셀을 <b>PDF 로 만들었을 때의 모양</b>으로 그린 것입니다 — 용지 · 방향 · 배율은 그 엑셀의
         인쇄 설정을 따릅니다. 인쇄 창에서 대상 <b>&ldquo;PDF로 저장&rdquo;</b>, 배율 <b>기본(100%)</b>, 여백{" "}
         <b>기본</b>으로 두세요. 머리글·바닥글(주소·날짜)은 인쇄 창의 <b>&ldquo;머리글 및 바닥글&rdquo;</b> 체크를
         해제하면 사라집니다. 칸의 글꼴 · 테마 색 · 조건부 서식은 그리지 않습니다 — 정본은 「수기 견적서 엑셀」 칸에

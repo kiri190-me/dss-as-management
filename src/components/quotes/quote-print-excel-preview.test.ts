@@ -3,16 +3,20 @@ import assert from "node:assert/strict";
 
 import {
   QUOTE_EXCEL_PREVIEW_TEXT,
+  QUOTE_EXCEL_PREVIEW_UNSAVED_URL,
   excelOnlyPreviewLayout,
   fetchQuoteExcelPreview,
+  fetchQuoteExcelPreviewOfFile,
   quoteExcelPreviewFailureOf,
+  quoteExcelPreviewRequestOf,
   quoteExcelPreviewStateOf,
+  quoteExcelPreviewUnsavedUrl,
   quoteExcelPreviewUrl,
   readQuoteExcelPreviewBody,
-  shouldFetchQuoteExcelPreview,
   type QuoteExcelPreviewFetch,
   type QuoteExcelPreviewGrid,
   type QuoteExcelPreviewState,
+  type QuoteExcelPreviewUploadFetch,
 } from "./quote-print-excel-preview";
 import type { QuotePrintSignedPdf } from "./quote-attachment-files";
 
@@ -115,6 +119,98 @@ describe("부르기", () => {
     assert.deepEqual(outcome.grid.rows, GRID.rows);
     assert.deepEqual(outcome.warnings, ["첫 시트를 그렸습니다"], "글자가 아닌 경고는 버린다");
     assert.equal(outcome.grid.pictures[0].src, PNG_DATA_URI);
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 저장 전 길 — 들고 있는 엑셀을 보내 그린다 (2026-12-13)
+ * ============================================================================
+ * 새 견적서는 아직 id 가 없어 서버에 붙은 파일이 없다. 폼이 들고 있는 **그 파일**을 저장 전
+ * 통로(POST /api/quotes/preview-excel)로 보내 같은 모양의 응답을 받는다.
+ * ============================================================================
+ */
+describe("저장 전 길 — 파일을 보내 부르기", () => {
+  type UploadCall = { url: string; init: Parameters<QuoteExcelPreviewUploadFetch>[1] };
+
+  function fakeUpload(respond: () => { ok: boolean; status: number; json(): Promise<unknown> }): {
+    fetchImpl: QuoteExcelPreviewUploadFetch;
+    calls: UploadCall[];
+  } {
+    const calls: UploadCall[] = [];
+    return {
+      calls,
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        return respond();
+      },
+    };
+  }
+
+  const FILE = new Blob(["가짜 엑셀 바이트"]);
+
+  test("주소에 **그릴 종류**가 실린다 — 견적서 id 는 없다", () => {
+    assert.equal(QUOTE_EXCEL_PREVIEW_UNSAVED_URL, "/api/quotes/preview-excel");
+    assert.equal(quoteExcelPreviewUnsavedUrl("DOMESTIC"), "/api/quotes/preview-excel?kind=DOMESTIC");
+    assert.equal(quoteExcelPreviewUnsavedUrl("OVERHAUL"), "/api/quotes/preview-excel?kind=OVERHAUL");
+    assert.equal(quoteExcelPreviewUnsavedUrl("CABLE"), "/api/quotes/preview-excel?kind=CABLE");
+  });
+
+  test("🔴 POST · 본문은 그 파일 **그대로** · 끊는 신호를 넘긴다", async () => {
+    const { fetchImpl, calls } = fakeUpload(jsonResponse(200, { grid: GRID, warnings: [] }));
+    const controller = new AbortController();
+    const outcome = await fetchQuoteExcelPreviewOfFile(FILE, "OVERHAUL", fetchImpl, controller.signal);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "/api/quotes/preview-excel?kind=OVERHAUL");
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(calls[0].init.body, FILE, "들고 있는 파일이 아닌 것을 보냈다");
+    assert.equal(calls[0].init.signal, controller.signal);
+    assert.equal(outcome.kind, "ready");
+  });
+
+  test("응답을 푸는 곳은 두 길이 같다 — 성공 · 실패 · 던지지 않음", async () => {
+    const ready = await fetchQuoteExcelPreviewOfFile(
+      FILE,
+      "DOMESTIC",
+      fakeUpload(jsonResponse(200, { grid: GRID, warnings: ["그림 1장은 빼고 그렸습니다.", 3] })).fetchImpl
+    );
+    assert.equal(ready.kind, "ready");
+    if (ready.kind === "ready") assert.deepEqual(ready.warnings, ["그림 1장은 빼고 그렸습니다."]);
+
+    const legacy = await fetchQuoteExcelPreviewOfFile(
+      FILE,
+      "DOMESTIC",
+      fakeUpload(jsonResponse(415, { error: "서버 문장", code: "XLS_LEGACY" })).fetchImpl
+    );
+    assert.deepEqual(legacy, {
+      kind: "failed",
+      reason: "XLS_LEGACY",
+      message: QUOTE_EXCEL_PREVIEW_TEXT.XLS_LEGACY,
+    });
+
+    // 통로가 종류를 거절했다(400) — 서버의 문장을 그대로 보인다.
+    const badKind = await fetchQuoteExcelPreviewOfFile(
+      FILE,
+      "CABLE",
+      fakeUpload(jsonResponse(400, { error: "견적서 종류를 확인할 수 없습니다.", code: "INVALID_KIND" })).fetchImpl
+    );
+    assert.deepEqual(badKind, {
+      kind: "failed",
+      reason: "OTHER",
+      message: "견적서 종류를 확인할 수 없습니다.",
+    });
+
+    const offline = await fetchQuoteExcelPreviewOfFile(FILE, "DOMESTIC", async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    assert.deepEqual(offline, { kind: "failed", reason: "OTHER", message: QUOTE_EXCEL_PREVIEW_TEXT.NETWORK });
+
+    const broken = await fetchQuoteExcelPreviewOfFile(
+      FILE,
+      "DOMESTIC",
+      fakeUpload(jsonResponse(200, { grid: { rows: "x" } })).fetchImpl
+    );
+    assert.deepEqual(broken, { kind: "failed", reason: "OTHER", message: QUOTE_EXCEL_PREVIEW_TEXT.BROKEN_RESPONSE });
   });
 });
 
@@ -224,22 +320,67 @@ describe("🔴 응답 풀기 — 그림 주소는 data URI 모양만", () => {
   });
 });
 
-describe("상태 — 부를지 · 무엇을 보일지", () => {
-  test("🔴 저장 전(id 없음)은 부르지 않고 「저장한 뒤 …」", () => {
-    assert.equal(shouldFetchQuoteExcelPreview({ quoteId: null, hasExcel: true }), false);
-    assert.deepEqual(quoteExcelPreviewStateOf({ quoteId: null, hasExcel: true, outcome: null }), { kind: "unsaved" });
-    assert.equal(QUOTE_EXCEL_PREVIEW_TEXT.UNSAVED, "저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다");
-  });
+describe("상태 — 무엇을 어느 길로 부를지 · 무엇을 보일지", () => {
+  const FILE = new Blob(["가짜 엑셀 바이트"]);
 
-  test("엑셀이 없다고 이미 알면 부르지 않고 「엑셀 없음」 — 모르면(안 주면) 부른다", () => {
-    assert.equal(shouldFetchQuoteExcelPreview({ quoteId: "q-1", hasExcel: false }), false);
+  test("저장된 장(id 있음)은 그 id 로 부른다 — 엑셀이 없다고 이미 알면 부르지 않는다", () => {
+    assert.deepEqual(quoteExcelPreviewRequestOf({ quoteId: "q-1" }), { kind: "SAVED", quoteId: "q-1" });
+    assert.deepEqual(quoteExcelPreviewRequestOf({ quoteId: "q-1", hasExcel: true }), { kind: "SAVED", quoteId: "q-1" });
+    assert.equal(quoteExcelPreviewRequestOf({ quoteId: "q-1", hasExcel: false }), null);
     assert.deepEqual(quoteExcelPreviewStateOf({ quoteId: "q-1", hasExcel: false, outcome: null }), {
       kind: "failed",
       reason: "EXCEL_NOT_ATTACHED",
       message: QUOTE_EXCEL_PREVIEW_TEXT.EXCEL_NOT_ATTACHED,
     });
-    assert.equal(shouldFetchQuoteExcelPreview({ quoteId: "q-1" }), true);
-    assert.equal(shouldFetchQuoteExcelPreview({ quoteId: "q-1", hasExcel: true }), true);
+  });
+
+  /**
+   * 🔴 **여기가 2026-12-13 에 바뀐 자리다.** 그 전에는 「저장 전이면 **무조건** 부르지 않는다」
+   * 였다 — 새 견적서에서 [미리보기 · PDF] 를 눌러도 「저장한 뒤 …」 한 줄뿐이었다. 이제 폼이
+   * 들고 있는 엑셀이 있으면 저장 전 길로 부른다. 「저장한 뒤 …」는 **들고 있는 것이 없을 때**의
+   * 말로 남는다.
+   */
+  test("🔴 저장 전 — 들고 있는 엑셀이 있으면 그 파일로 부른다(종류까지 싣는다)", () => {
+    assert.deepEqual(quoteExcelPreviewRequestOf({ quoteId: null, pendingExcel: FILE, quoteKind: "OVERHAUL" }), {
+      kind: "PENDING_FILE",
+      file: FILE,
+      quoteKind: "OVERHAUL",
+    });
+    assert.deepEqual(
+      quoteExcelPreviewStateOf({ quoteId: null, pendingExcel: FILE, quoteKind: "OVERHAUL", outcome: null }),
+      { kind: "loading" }
+    );
+    const ready = { kind: "ready" as const, grid: GRID, warnings: [] };
+    assert.equal(
+      quoteExcelPreviewStateOf({ quoteId: null, pendingExcel: FILE, quoteKind: "DOMESTIC", outcome: ready }),
+      ready
+    );
+  });
+
+  test("🔴 저장 전인데 들고 있는 엑셀이 없으면 — 부르지 않고 「저장한 뒤 …」", () => {
+    assert.equal(quoteExcelPreviewRequestOf({ quoteId: null, hasExcel: true, quoteKind: "DOMESTIC" }), null);
+    assert.equal(quoteExcelPreviewRequestOf({ quoteId: null, pendingExcel: null, quoteKind: "DOMESTIC" }), null);
+    assert.deepEqual(quoteExcelPreviewStateOf({ quoteId: null, hasExcel: true, outcome: null }), { kind: "unsaved" });
+    assert.equal(QUOTE_EXCEL_PREVIEW_TEXT.UNSAVED, "저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다");
+  });
+
+  test("🔴 종류를 모르면 저장 전 길로 부르지 않는다 — 통로가 400 으로 거절할 요청을 보내지 않는다", () => {
+    assert.equal(quoteExcelPreviewRequestOf({ quoteId: null, pendingExcel: FILE }), null);
+    assert.deepEqual(quoteExcelPreviewStateOf({ quoteId: null, pendingExcel: FILE, outcome: null }), {
+      kind: "unsaved",
+    });
+  });
+
+  test("🔴 저장된 장에서는 들고 있는 파일을 보지 않는다 — 그것은 올리기에 실패한 파일이다", () => {
+    assert.deepEqual(quoteExcelPreviewRequestOf({ quoteId: "q-1", pendingExcel: FILE, quoteKind: "DOMESTIC" }), {
+      kind: "SAVED",
+      quoteId: "q-1",
+    });
+    // 칸이 비어 있다고 아는 장이면 들고 있어도 부르지 않는다(지금까지와 같다).
+    assert.equal(
+      quoteExcelPreviewRequestOf({ quoteId: "q-1", hasExcel: false, pendingExcel: FILE, quoteKind: "DOMESTIC" }),
+      null
+    );
   });
 
   test("받기 전에는 읽는 중, 받으면 그 결과", () => {
