@@ -142,6 +142,42 @@ export type CustomerPortalItem = {
    * 차이를 기능의 차이로 읽는다.
    */
   kind: WeeklyReportKind | null;
+  /**
+   * 그 건의 **사내 목표 완료일** — `repair_cases.internal_target_shipment_date`.
+   *
+   * 🔴 **이름이 「출하일」인데 뜻은 「완료일」이다.** 2026-11-03 에 화면 이름만
+   * 「사내 목표 완료일」로 바뀌었고 칸 이름은 일부러 그대로 두었다(마이그레이션이
+   * 필요한데 얻는 것이 없다 — domain/types.ts 의 같은 칸 주석). 🔴 **그러니 여기서
+   * 이름을 새로 짓지 않는다** — 같은 것이 시스템마다 다른 열쇠로 불리면 맞대 볼 수가
+   * 없다.
+   *
+   * ⚠️ 위 customerRequestedDueDate 주석은 **그리는 자리가 없는 값을 줄마다 들려 보내지
+   * 말라**고 적고 있다(`borrowed` 를 안 싣는 까닭). 알고 어기는 것이므로 울타리를
+   * 하나 세워 둔다 — 🔴 **이 값이 실제로 실리는지를 DB 시험이 못 박는다**
+   * (queries/customer-portal-internal-target-date.integration.test.ts). 안 그러면
+   * 매핑 한 줄이 빠져도 아무 오류가 나지 않고, 비고를 붙이는 다음 조각이 「값이
+   * 비었다」를 제 버그로 읽는다.
+   *
+   * 🔴 **이 칸 자체는 고객사 엑셀의 열이 아니다.** 엑셀은 양식이 고른 열만 적는데
+   * (domain/customer-portal-forms.ts 의 PortalSystemField) 이 칸은 그 목록에 없다 —
+   * 열로 내보내려면 이 타입이 아니라 그 union 을 고쳐야 한다. 지금 상태는 위 DB 시험의
+   * ④ 가 세 양식 모두에서 못 박는다. 🔵 domain/customer-portal-export.test.ts 로는
+   * 못 잰다 — 거기는 가짜 아이템으로 재고 있어 **진짜 줄의 모양이 달라진 날**을 못 본다.
+   *
+   * 🔴 **이웃 셋과 헷갈리지 마라.** `internal_target_inspection_completion_date` 는
+   * 사내 목표 **검수** 완료일이고, `customer_requested_due_date` 는 고객이 요청한
+   * 납기일(위 customerRequestedDueDate), `actual_shipment_date` 는 실제로 나간
+   * 날이다. 셋 다 다른 칸이다.
+   *
+   * 🔵 **비어 있는 건이 흔하다** — 안 적힌 건이 많아 「사내 목표 완료일 미등록」 알림이
+   * 따로 있을 정도다(domain/notifications.ts 의 needsInternalTargetShipmentDate).
+   * null 을 빈 글자로 바꾸지 않는다: 「없음」과 「빈 글자」가 섞이면 받는 쪽이 가를 수
+   * 없고, 비고에 적는 조각이 날짜 없는 건에 꼬리표만 붙이게 된다.
+   *
+   * 🔵 날짜는 drizzle `date()` 가 주는 `"YYYY-MM-DD"` 글자 **그대로**다 — 이 화면의
+   * 다른 날짜 칸들과 같다(변환하지 않는다).
+   */
+  internalTargetShipmentDate: string | null;
 
   // ───── 아래 여섯은 「고객사 양식」 표만 쓴다. ─────
 
@@ -458,6 +494,12 @@ export async function listPortalItemsForCustomer(
       //    쏘지 않는다 — listRepairCasesByCustomerId 가 workflowTypeCodeColumn()
       //    으로 읽어 둔 값이다(queries/repair-cases.ts).
       kind: foldPortalKind(row.workflowType),
+      // 🔴 **조인을 더하지 않는다** — 접수 건 조회가 이미 싣고 온 칸이다
+      //    (db/mappers/repair-case.ts 의 internalTargetShipmentDate). 여기서 한 번 더
+      //    읽으면 같은 칸을 두 길로 읽게 되고, 언젠가 한쪽만 고쳐진다.
+      // 🔴 **null 을 그대로 통과시킨다**(그 칸 주석) — 안 적힌 건이 흔하고, 빈 글자로
+      //    바꾸면 받는 쪽이 「없음」과 「빈 글자」를 가를 수 없다.
+      internalTargetShipmentDate: row.internalTargetShipmentDate,
       endUserName: row.endUserName,
       orderIssuedDate: quote?.orderIssuedDate ?? null,
       // 🔴 고른 **날짜만** 싣는다 — `requestedDueDate.borrowed` 는 그리는 자리가
