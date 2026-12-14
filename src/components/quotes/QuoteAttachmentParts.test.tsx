@@ -97,20 +97,41 @@ describe("두 칸 — 저장된 견적서(수정 화면)", () => {
     assert.ok(!html.includes("att-xlsx/download?view=full"), "엑셀을 페이지 안으로 열려 한다");
   });
 
-  test("[내려받기] · [바꾸기] · [지우기]가 칸마다 하나씩", () => {
+  /**
+   * 🔴 2026-12-14 — **[바꾸기]는 엑셀 칸에만 남았다.** 결재 PDF 는 새로 올릴 수 없고, 바꾸기는
+   * 곧 새로 올리기이기 때문이다(같은 칸에 새 파일을 올려 옛 파일을 휴지통으로 보낸다).
+   * [내려받기] · [지우기]는 **두 칸 모두** 그대로여야 한다 — 그것이 없으면 운영에 붙어 있는
+   * 결재 PDF 2장을 보지도 치우지도 못한다.
+   */
+  test("[내려받기] · [지우기]는 칸마다 하나씩, [바꾸기]는 엑셀 칸에만", () => {
     assert.equal(count(html, ">내려받기<"), 2);
     assert.ok(html.includes('href="/api/attachments/att-pdf/download"'), html);
     assert.ok(html.includes('href="/api/attachments/att-xlsx/download"'), html);
-    assert.equal(count(html, ">바꾸기<"), 2);
+    assert.equal(count(html, ">바꾸기<"), 1, "거둔 칸에도 [바꾸기]가 있다");
+    assert.ok(html.includes('aria-label="수기 견적서 엑셀 바꾸기"'), html);
+    assert.ok(!html.includes('aria-label="결재 견적서 PDF 바꾸기"'), "결재 PDF 를 새로 올릴 수 있다");
     assert.equal(count(html, ">지우기<"), 2);
     assert.ok(html.includes('aria-label="결재 견적서 PDF 지우기"'), html);
     assert.equal(count(html, ">파일 올리기<"), 0, "파일이 있는 칸에 [파일 올리기]가 있다");
   });
 
-  test("파일 고르기 칸은 칸마다 받는 형식만 — 하나씩(multiple 아님)", () => {
-    assert.ok(html.includes('accept=".pdf,application/pdf"'), html);
+  test("파일 고르기 칸은 그 칸이 받는 형식만 — 하나씩(multiple 아님) · 거둔 칸에는 아예 없다", () => {
     assert.ok(html.includes('accept=".xlsx,.xls,'), html);
+    // 🔴 결재 PDF 칸에는 고르기 칸 자체가 서지 않는다 — accept 가 남아 있으면 단추도 남은 것이다.
+    assert.ok(!html.includes('accept=".pdf,application/pdf"'), "결재 PDF 칸에 고르기 칸이 있다");
     assert.ok(!html.includes("multiple"), "칸마다 파일은 하나다");
+  });
+
+  /**
+   * 🔵 **떨구기가 실제로 막혔는지는 여기서 못 잰다** — FileDropZone 의 `disabled` 는 손잡이로
+   * 들어갈 뿐 그려진 글자에 남지 않는다. 그 자리는 원본을 읽는 이웃 시험이 본다
+   * (quote-attachment-screens.test.ts). 여기서는 **사람이 읽는 글자**만 잰다.
+   */
+  test("거둔 칸은 받는 형식 대신 「새로 올릴 수 없는 칸입니다」를 적는다", () => {
+    assert.ok(html.includes("새로 올릴 수 없는 칸입니다"), html);
+    // 엑셀 칸은 지금 그대로 — 받는 형식과 상한을 적는다.
+    assert.ok(html.includes("xlsx · xls · 20MB 까지"), html);
+    assert.ok(!html.includes("pdf · 20MB 까지"), "거둔 칸이 아직 형식을 받는 것처럼 적는다");
   });
 
   test("🔴 [저장]과 따로 곧바로 반영된다고 적는다", () => {
@@ -126,13 +147,23 @@ describe("두 칸 — 저장된 견적서(수정 화면)", () => {
 });
 
 describe("빈 칸", () => {
-  test("수정 화면의 빈 칸 — 안내와 [파일 올리기]뿐, 보기 · 내려받기 · 지우기 없음", () => {
+  /**
+   * 🔴 2026-12-14 — **빈 장에는 칸이 하나뿐이다.** 결재 견적서 PDF 는 붙어 있는 장에만 서므로
+   * (quote-attachment-files.ts 의 quoteAttachmentSlotsToShow), 아무것도 붙지 않은 견적서에는
+   * 「수기 견적서 엑셀」 칸만 선다 — 새로 올릴 길이 화면에 없다는 것이 이 시험의 알맹이다.
+   */
+  test("수정 화면의 빈 칸 — 엑셀 칸 하나와 [파일 올리기]뿐, 결재 PDF 칸은 서지 않는다", () => {
     const html = renderSlots({ mode: "saved" });
-    assert.equal(count(html, "아직 붙인 파일이 없습니다."), 2);
-    assert.equal(count(html, ">파일 올리기<"), 2);
+    assert.ok(html.includes("수기 견적서 엑셀"), html);
+    assert.ok(!html.includes("결재 견적서 PDF"), "비어 있는데 결재 PDF 칸이 섰다");
+    assert.equal(count(html, "아직 붙인 파일이 없습니다."), 1);
+    assert.equal(count(html, ">파일 올리기<"), 1);
     for (const absent of [">보기<", ">내려받기<", ">지우기<", ">바꾸기<"]) {
       assert.ok(!html.includes(absent), `빈 칸에 '${absent}' 가 있다`);
     }
+    // 머리말 오른쪽의 한 줄도 선 칸만 센다 — 없는 칸을 가리키면 사람이 그 칸을 찾는다.
+    assert.ok(html.includes("수기 엑셀 1개"), html);
+    assert.ok(!html.includes("결재 PDF 1개"), html);
   });
 
   test("수정 화면에서 못 올린 파일은 까닭과 함께 들고 [다시 올리기] · [빼기]", () => {
@@ -147,34 +178,94 @@ describe("빈 칸", () => {
   });
 
   test("사전 검사에 걸린 까닭은 칸 안에 보인다", () => {
+    // 🔴 재는 칸을 2026-12-14 에 엑셀로 옮겼다 — 결재 PDF 칸은 비어 있으면 서지 않아서,
+    //    그 칸의 까닭은 그릴 자리가 없다(그 칸에 고르기 단추도 없으므로 까닭도 안 생긴다).
     const html = renderSlots({
       mode: "saved",
-      errors: { SIGNED_QUOTE_PDF: "결재.jpg: 결재 견적서는 PDF 로만 올릴 수 있습니다" },
+      errors: { QUOTE_EXCEL: "견적.pdf: 수기 견적서는 엑셀(xlsx · xls)로만 올릴 수 있습니다" },
     });
     assert.ok(html.includes('role="alert"'), html);
-    assert.ok(html.includes("결재 견적서는 PDF 로만 올릴 수 있습니다"), html);
+    assert.ok(html.includes("수기 견적서는 엑셀(xlsx · xls)로만 올릴 수 있습니다"), html);
   });
 
   test("올리는 중인 칸", () => {
-    const html = renderSlots({ mode: "saved", busyCategory: "SIGNED_QUOTE_PDF" });
+    const html = renderSlots({ mode: "saved", busyCategory: "QUOTE_EXCEL" });
     assert.equal(count(html, "올리는 중…"), 1);
   });
 });
 
 describe("새 견적서 — 들고 있다가 [저장] 뒤에 올린다", () => {
   test("🔴 들고 있다고 적는다 — 고른 파일은 [저장]하면 올라간다", () => {
-    const html = renderSlots({ mode: "pending", pending: { SIGNED_QUOTE_PDF: { name: "결재.pdf", size: 2048 } } });
+    // 🔴 들고 있는 칸을 2026-12-14 에 엑셀로 옮겼다 — 새 견적서에서는 결재 PDF 를 고를
+    //    수 없으므로(칸이 서지 않는다) 들고 있을 수도 없다. 아래 시험이 그것을 따로 잰다.
+    const html = renderSlots({ mode: "pending", pending: { QUOTE_EXCEL: { name: "수기.xlsx", size: 2048 } } });
     assert.ok(html.includes("아직 저장 전이라 고른 파일을 들고만 있습니다"), html);
-    assert.ok(html.includes("결재.pdf"), html);
+    assert.ok(html.includes("수기.xlsx"), html);
     assert.ok(html.includes("2.0 KB · [저장]하면 올라갑니다"), html);
     assert.ok(html.includes(">다른 파일로<") && html.includes(">빼기<"), html);
     // 아직 서버에 없는 파일이다 — 보기 · 내려받기 · 지우기가 있을 수 없다.
     for (const absent of [">보기<", ">내려받기<", ">지우기<"]) {
       assert.ok(!html.includes(absent), `대기 파일에 '${absent}' 가 있다`);
     }
-    // 다른 칸은 비어 있다.
-    assert.ok(html.includes("아직 고른 파일이 없습니다."), html);
-    assert.equal(count(html, ">파일 올리기<"), 1);
+    // 칸이 하나뿐이고 그 칸은 차 있다 — 빈 칸 안내도 [파일 올리기]도 없다.
+    assert.ok(!html.includes("아직 고른 파일이 없습니다."), html);
+    assert.equal(count(html, ">파일 올리기<"), 0);
+  });
+
+  /**
+   * 🔴 **새 견적서에서는 결재 견적서 PDF 를 고를 길이 없다** (2026-12-14). 칸이 서지 않으므로
+   * 고르기 단추도 떨구는 자리도 없고, 들고 있다가 [저장] 뒤에 올라가는 일도 없다.
+   */
+  test("🔴 새 견적서에는 결재 PDF 칸이 아예 없다 — 고를 길도 들고 있을 길도 없다", () => {
+    const html = renderSlots({ mode: "pending" });
+    assert.ok(!html.includes("결재 견적서 PDF"), "새 견적서에 결재 PDF 칸이 섰다");
+    assert.ok(!html.includes('accept=".pdf,application/pdf"'), "결재 PDF 고르기 칸이 있다");
+    assert.ok(html.includes("수기 견적서 엑셀"), html);
+    assert.equal(count(html, ">파일 올리기<"), 1, "엑셀 칸의 [파일 올리기]는 그대로다");
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 결재 견적서 PDF — **붙어 있으면 보이고, 비어 있으면 칸 자체가 없다** (2026-12-14)
+ * ============================================================================
+ * 사용자: 「[결재 견적서 pdf] 칸을 없애줘. 수기 견적서 엑셀만 넣을 꺼야.」 그런데 운영에는
+ * 그 분류로 올라간 파일이 **2장** 있었다. 그냥 빼면 그 2장은 디스크와 표에 남은 채 아무
+ * 화면에도 뜨지 않는다 — 그래서 **지우는 길을 남긴 채** 새로 올리는 길만 닫았다.
+ *
+ * 🔵 **빈 표본으로 공짜로 통과하지 않게** 먼저 잰다: 같은 조각이 칸이 서는 장과 서지 않는
+ * 장을 둘 다 그린다는 것(아래 첫 시험).
+ * ============================================================================
+ */
+describe("결재 견적서 PDF — 붙어 있을 때만 선다 (2026-12-14)", () => {
+  const attached = renderSlots({ mode: "saved", slots: { SIGNED_QUOTE_PDF: PDF_FILE, QUOTE_EXCEL: EXCEL_FILE } });
+  const empty = renderSlots({ mode: "saved", slots: { QUOTE_EXCEL: EXCEL_FILE } });
+
+  test("🔵 무엇을 재는가 — 같은 조각이 한쪽은 그리고 한쪽은 안 그린다", () => {
+    assert.ok(attached.includes("결재 견적서 PDF"), attached);
+    assert.ok(!empty.includes("결재 견적서 PDF"), empty);
+    // 두 장 다 엑셀 칸은 그대로다 — 사라진 것이 「구역 전체」가 아니라 그 칸 하나임을 잰다.
+    assert.ok(attached.includes("수기 견적서 엑셀") && empty.includes("수기 견적서 엑셀"));
+  });
+
+  test("붙어 있는 장 — [보기] · [내려받기] · [지우기]는 그대로, [바꾸기] · [파일 올리기]는 없다", () => {
+    assert.ok(attached.includes("DSS 2026-077 결재본.pdf"), attached);
+    assert.ok(attached.includes('href="/api/attachments/att-pdf/download?view=full"'), attached);
+    assert.ok(attached.includes('href="/api/attachments/att-pdf/download"'), attached);
+    assert.ok(attached.includes('aria-label="결재 견적서 PDF 지우기"'), attached);
+    assert.ok(!attached.includes('aria-label="결재 견적서 PDF 바꾸기"'), attached);
+    assert.ok(!attached.includes('aria-label="결재 견적서 PDF 파일 올리기"'), attached);
+    // 차례는 그대로다 — 결재 PDF 칸이 엑셀 칸 앞에 선다.
+    assert.ok(attached.indexOf("결재 견적서 PDF") < attached.indexOf("수기 견적서 엑셀"), attached);
+    assert.ok(attached.includes("결재 PDF 1개 · 수기 엑셀 1개"), "머리말이 선 칸을 세지 않는다");
+  });
+
+  test("🔴 비어 있는 장 — 칸도 머리말의 수도 사라진다(새로 올릴 자리가 없다)", () => {
+    assert.ok(!empty.includes('aria-label="결재 견적서 PDF 파일 올리기"'), empty);
+    assert.ok(!empty.includes('accept=".pdf,application/pdf"'), empty);
+    assert.ok(!empty.includes('data-file-drop="quote-attachment-SIGNED_QUOTE_PDF"'), "떨구는 자리가 남았다");
+    assert.equal(empty.includes("결재 PDF 1개"), false, empty);
+    assert.ok(empty.includes("수기 엑셀 1개"), empty);
   });
 });
 
@@ -183,7 +274,12 @@ describe("엑셀 전용 안내 · 방금 한 일", () => {
     const notice = "수기 견적서 엑셀을 붙여 주세요 — 테스트";
     const withNotice = renderSlots({ mode: "saved", notice });
     assert.ok(withNotice.includes(notice), withNotice);
-    assert.ok(withNotice.indexOf(notice) < withNotice.indexOf("결재 견적서 PDF"), "안내가 칸 아래에 있다");
+    /**
+     * 🔴 2026-12-14 — 빈 장의 첫 칸은 「수기 견적서 엑셀」이다(결재 PDF 칸은 붙어 있을 때만).
+     * 🔵 **칸 이름표로 잰다**(`>…<`) — 안내 문장 자체에 그 낱말이 들어 있어서, 글자만 찾으면
+     * 안내가 저를 가리키고 이 시험은 늘 통과한다.
+     */
+    assert.ok(withNotice.indexOf(notice) < withNotice.indexOf(">수기 견적서 엑셀<"), "안내가 칸 아래에 있다");
     assert.ok(withNotice.includes("border-amber-300"), withNotice);
     assert.ok(!renderSlots({ mode: "saved" }).includes("수기 견적서 엑셀을 붙여 주세요"));
   });
@@ -258,6 +354,28 @@ describe("지우기 확인 창", () => {
     assert.ok(html.includes("첨부 휴지통으로 옮깁니다"), html);
     assert.ok(html.includes("DSS 2026-077 결재본.pdf"), html);
     assert.ok(html.includes(">취소<") && html.includes(">지우기<"), html);
+    /**
+     * 🔴 2026-12-14 — **거둔 칸은 돌아올 길이 없다고 적는다.** 그 전 문장(「칸은 비어 새
+     * 파일을 올릴 수 있습니다」)은 결재 PDF 에서 거짓이 됐다 — 지우면 칸 자체가 사라진다.
+     * 그 말을 그대로 뒀다면 사람은 「다시 올리면 되지」 하고 지운 뒤에야 알게 된다.
+     */
+    assert.ok(html.includes("지우면 칸 자체가 사라지고 다시 붙일 수 없습니다"), html);
+    assert.ok(!html.includes("칸은 비어 새 파일을 올릴 수 있습니다"), html);
+  });
+
+  test("🔵 엑셀 칸은 지금 그대로 — 지운 뒤 다시 올릴 수 있다고 적는다", () => {
+    const html = renderToStaticMarkup(
+      <QuoteAttachmentDeleteDialog
+        category="QUOTE_EXCEL"
+        file={EXCEL_FILE}
+        isSubmitting={false}
+        error={null}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    assert.ok(html.includes("칸은 비어 새 파일을 올릴 수 있습니다"), html);
+    assert.ok(!html.includes("다시 붙일 수 없습니다"), html);
   });
 
   test("옮기는 중 · 실패 문장", () => {

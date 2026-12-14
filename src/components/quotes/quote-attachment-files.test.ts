@@ -2,6 +2,10 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { quoteSupplyAmountOf } from "@/lib/domain/quote-list";
+import {
+  QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE,
+  isQuoteAttachmentUploadAllowed,
+} from "@/lib/domain/attachment-category";
 import { isLegacyXlsFileName } from "./quote-excel-parse";
 import {
   EXCEL_ONLY_NO_SIGNED_PDF_TEXT,
@@ -22,6 +26,8 @@ import {
   planExcelOnlyToggle,
   quoteAttachmentDeleteText,
   quoteAttachmentDownloadUrl,
+  quoteAttachmentSlotsCountText,
+  quoteAttachmentSlotsToShow,
   quoteAttachmentUploadedText,
   quoteAttachmentUploadProgressText,
   quoteAttachmentUploadUrl,
@@ -52,6 +58,15 @@ const read = (relativePath: string) =>
   readFileSync(new URL(relativePath, repoUrl), "utf8").replace(/\r\n/g, "\n");
 
 describe("칸 정의", () => {
+  /** 칸에 무엇이든 붙어 있다는 것만 뜻하는 파일 하나 — 어느 칸에 넣든 값은 보지 않는다. */
+  const SHOWN_FILE: QuoteAttachmentSlotFileView = {
+    id: "att-1",
+    originalFileName: "붙어 있는 것.pdf",
+    fileSize: 1024,
+    uploadedAt: "2026-12-14T01:00:00.000Z",
+    uploadedByName: "홍길동",
+  };
+
   test("칸은 둘이고 차례는 결재 PDF → 수기 엑셀이다", () => {
     assert.deepEqual(
       QUOTE_ATTACHMENT_SLOTS.map((slot) => [slot.category, slot.label]),
@@ -77,19 +92,88 @@ describe("칸 정의", () => {
       [true, false]
     );
   });
+
+  /**
+   * ==========================================================================
+   * 🔴 **새로 올릴 수 있는 칸은 엑셀 하나다** (2026-12-14 사용자 결정)
+   * ==========================================================================
+   * 「[결재 견적서 pdf] 칸을 없애줘. 수기 견적서 엑셀만 넣을 꺼야.」 그런데 운영에는 그
+   * 분류의 파일이 2장 붙어 있다 — 그래서 **있을 수 있는 칸**(QUOTE_ATTACHMENT_SLOTS)은
+   * 둘 그대로 두고, **새로 올릴 수 있는 칸**만 갈랐다. 둘을 한 목록으로 되돌리면 그 2장이
+   * 아무 화면에도 뜨지 않거나(칸 조회가 못 읽는다) 다시 올릴 수 있게 된다.
+   * ==========================================================================
+   */
+  test("🔴 올릴 수 있는 칸은 엑셀 하나 — 결재 PDF 는 거둔 칸이다", () => {
+    assert.deepEqual(
+      QUOTE_ATTACHMENT_SLOTS.map((slot) => [slot.category, slot.uploadable]),
+      [
+        ["SIGNED_QUOTE_PDF", false],
+        ["QUOTE_EXCEL", true],
+      ]
+    );
+    // 판정은 올리기 통로와 **같은 함수** 하나다 — 여기 따로 적으면 두 자리가 갈린다.
+    assert.equal(isQuoteAttachmentUploadAllowed("SIGNED_QUOTE_PDF"), false);
+    assert.equal(isQuoteAttachmentUploadAllowed("QUOTE_EXCEL"), true);
+  });
+
+  test("🔴 세울 칸 — 엑셀은 늘, 결재 PDF 는 **붙어 있을 때만**", () => {
+    const file = SHOWN_FILE;
+    // 비어 있는 장 — 칸이 하나뿐이다(새로 올릴 자리가 화면에 없다).
+    assert.deepEqual(
+      quoteAttachmentSlotsToShow({ SIGNED_QUOTE_PDF: null, QUOTE_EXCEL: null }).map((slot) => slot.category),
+      ["QUOTE_EXCEL"]
+    );
+    assert.deepEqual(quoteAttachmentSlotsToShow({}).map((slot) => slot.category), ["QUOTE_EXCEL"]);
+    // 붙어 있는 장(운영의 2장) — 칸이 서고 차례도 그대로다.
+    assert.deepEqual(
+      quoteAttachmentSlotsToShow({ SIGNED_QUOTE_PDF: file, QUOTE_EXCEL: null }).map((slot) => slot.category),
+      ["SIGNED_QUOTE_PDF", "QUOTE_EXCEL"]
+    );
+    assert.deepEqual(
+      quoteAttachmentSlotsToShow({ SIGNED_QUOTE_PDF: file, QUOTE_EXCEL: file }).map((slot) => slot.category),
+      ["SIGNED_QUOTE_PDF", "QUOTE_EXCEL"]
+    );
+  });
+
+  test("머리말 오른쪽의 한 줄은 **선 칸만** 센다", () => {
+    const file = SHOWN_FILE;
+    assert.equal(
+      quoteAttachmentSlotsCountText(quoteAttachmentSlotsToShow({ SIGNED_QUOTE_PDF: file, QUOTE_EXCEL: file })),
+      "결재 PDF 1개 · 수기 엑셀 1개"
+    );
+    assert.equal(quoteAttachmentSlotsCountText(quoteAttachmentSlotsToShow({})), "수기 엑셀 1개");
+  });
 });
 
-describe("사전 검사 — 확장자 · 빈 파일 · 20MB", () => {
-  test("결재 PDF 칸은 pdf 만 받는다(대소문자 무관)", () => {
-    assert.equal(checkQuoteAttachmentFile({ name: "결재본.pdf", size: 10 }, "SIGNED_QUOTE_PDF"), null);
-    assert.equal(checkQuoteAttachmentFile({ name: "결재본.PDF", size: 10 }, "SIGNED_QUOTE_PDF"), null);
-    for (const name of ["결재본.xlsx", "결재본.jpg", "결재본", "결재본.pdf.exe"]) {
+describe("사전 검사 — 거둔 칸 · 확장자 · 빈 파일 · 20MB", () => {
+  /**
+   * 🔴 2026-12-14 — **결재 PDF 칸은 형식을 따지기 전에 거절한다.** 그 칸은 새로 올릴 수
+   * 없으므로(사용자 결정) 멀쩡한 `.pdf` 도 들어갈 수 없다. 그 전에는 여기서 `.pdf` 에 null 을
+   * 돌려줬다 — 그 시험이 지키던 것(형식 판정)은 아래 엑셀 칸이 그대로 지킨다.
+   */
+  test("🔴 결재 PDF 칸은 **무엇을 골라도** 거둔 칸 문장으로 거절한다 — .pdf 도", () => {
+    for (const name of ["결재본.pdf", "결재본.PDF", "결재본.xlsx", "결재본", "결재본.pdf.exe"]) {
       assert.equal(
         checkQuoteAttachmentFile({ name, size: 10 }, "SIGNED_QUOTE_PDF"),
-        "결재 견적서는 PDF 로만 올릴 수 있습니다",
+        QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE,
         name
       );
     }
+    // 크기가 멀쩡해도 · 20MB 를 넘어도 같은 까닭이다(형식 · 크기보다 앞이다).
+    assert.equal(
+      checkQuoteAttachmentFile({ name: "결재본.pdf", size: 21 * MB }, "SIGNED_QUOTE_PDF"),
+      QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE
+    );
+  });
+
+  test("🔴 거절 문장은 올리기 통로의 400 과 같은 것 하나다 — 화면과 서버가 같은 말을 한다", () => {
+    const route = read("src/app/api/quotes/[id]/attachments/route.ts");
+    assert.ok(route.includes("QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE"), "통로가 그 문장을 쓰지 않는다");
+    assert.ok(route.includes('fail(400, "CATEGORY_UPLOAD_RETIRED", QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE)'), route);
+    // 🔵 문장이 말해야 하는 셋 — 왜 막혔나 · 대신 무엇을 쓰나 · 붙어 있는 것은 어떻게 되나.
+    assert.ok(QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE.includes("새로 올릴 수 없습니다"), QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE);
+    assert.ok(QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE.includes("수기 견적서 엑셀만"), QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE);
+    assert.ok(QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE.includes("지우기만 됩니다"), QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE);
   });
 
   test("수기 엑셀 칸은 xlsx · xls 만 받는다", () => {
@@ -111,8 +195,10 @@ describe("사전 검사 — 확장자 · 빈 파일 · 20MB", () => {
   });
 
   test("빈 파일과 20MB 초과는 보내기 전에 막는다 — 20MB 꼭 맞으면 통과", () => {
-    assert.equal(checkQuoteAttachmentFile({ name: "a.pdf", size: 0 }, "SIGNED_QUOTE_PDF"), "빈 파일은 올릴 수 없습니다");
-    assert.equal(checkQuoteAttachmentFile({ name: "a.pdf", size: 20 * MB }, "SIGNED_QUOTE_PDF"), null);
+    // 🔴 재는 칸을 2026-12-14 에 엑셀로 옮겼다 — 결재 PDF 칸은 그보다 앞에서 거절되므로
+    //    빈 파일 · 크기 판정이 그 칸에서는 드러나지 않는다(바로 위 시험).
+    assert.equal(checkQuoteAttachmentFile({ name: "a.xlsx", size: 0 }, "QUOTE_EXCEL"), "빈 파일은 올릴 수 없습니다");
+    assert.equal(checkQuoteAttachmentFile({ name: "a.xlsx", size: 20 * MB }, "QUOTE_EXCEL"), null);
     assert.equal(
       checkQuoteAttachmentFile({ name: "a.xlsx", size: 20 * MB + 1 }, "QUOTE_EXCEL"),
       "20MB를 넘습니다 (20.0MB)"
@@ -122,8 +208,13 @@ describe("사전 검사 — 확장자 · 빈 파일 · 20MB", () => {
 
   test("형식이 먼저다 — 틀린 형식의 빈 파일은 형식 까닭으로 막힌다", () => {
     assert.equal(
+      checkQuoteAttachmentFile({ name: "a.txt", size: 0 }, "QUOTE_EXCEL"),
+      "수기 견적서는 엑셀(xlsx · xls)로만 올릴 수 있습니다"
+    );
+    // 🔴 그보다 앞서는 것이 거둔 칸이다 — 같은 파일도 결재 PDF 칸에서는 다른 까닭으로 막힌다.
+    assert.equal(
       checkQuoteAttachmentFile({ name: "a.txt", size: 0 }, "SIGNED_QUOTE_PDF"),
-      "결재 견적서는 PDF 로만 올릴 수 있습니다"
+      QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE
     );
   });
 });
@@ -224,13 +315,24 @@ describe("새 견적서의 대기 파일", () => {
     assert.deepEqual(withPendingQuoteAttachment(replaced, "QUOTE_EXCEL", null), {});
   });
 
-  test("🔴 올릴 차례는 고른 순서가 아니라 칸 차례(결재 PDF → 엑셀)다", () => {
+  /**
+   * 🔴 2026-12-14 — **거둔 칸은 들고 있어도 올리지 않는다.** 그 전에는 「올릴 차례는 고른
+   * 순서가 아니라 칸 차례(결재 PDF → 엑셀)다」를 여기서 쟀는데, 결재 PDF 는 이제 고를 수
+   * 없어 차례에 설 일이 없다. 차례 자체는 그대로 QUOTE_ATTACHMENT_SLOT_CATEGORIES 를 돈다
+   * (그 목록은 손대지 않았다 — 위 「칸 정의」).
+   *
+   * 들고 있는 결재 PDF 를 일부러 넣어 보는 까닭: 길을 막기 **전에** 열어 둔 화면이 남아
+   * 있을 수 있다. 그것을 보내면 통로가 400 으로 거절하고, 그 거절은 [저장] 직후의 「파일을
+   * 못 올렸습니다」로 보여 사람이 **저장이 잘못된 줄** 안다 — 견적서는 멀쩡히 저장된 뒤다.
+   */
+  test("🔴 거둔 칸은 들고 있어도 올릴 차례에 서지 않는다 — 엑셀만 올라간다", () => {
     let pending = withPendingQuoteAttachment<string>({}, "QUOTE_EXCEL", "a.xlsx");
     pending = withPendingQuoteAttachment(pending, "SIGNED_QUOTE_PDF", "b.pdf");
-    assert.deepEqual(pendingQuoteAttachmentQueue(pending), [
-      { category: "SIGNED_QUOTE_PDF", file: "b.pdf" },
-      { category: "QUOTE_EXCEL", file: "a.xlsx" },
-    ]);
+    // 🔵 표본이 비어서 통과하는 것이 아니다 — 들고 있는 것은 분명히 둘이다.
+    assert.deepEqual(Object.keys(pending).sort(), ["QUOTE_EXCEL", "SIGNED_QUOTE_PDF"]);
+    assert.deepEqual(pendingQuoteAttachmentQueue(pending), [{ category: "QUOTE_EXCEL", file: "a.xlsx" }]);
+    // 거둔 칸 하나만 들고 있으면 올릴 것이 없다(보내 봐야 거절당한다).
+    assert.deepEqual(pendingQuoteAttachmentQueue(withPendingQuoteAttachment<string>({}, "SIGNED_QUOTE_PDF", "b.pdf")), []);
     assert.deepEqual(pendingQuoteAttachmentQueue({}), []);
   });
 });

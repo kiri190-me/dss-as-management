@@ -245,6 +245,63 @@ export function isQuoteAttachmentSlotCategory(category: AttachmentCategory): cat
 }
 
 /**
+ * 견적서 칸 가운데 **새로 올리는 길을 닫은 칸** (2026-12-14 사용자: 「[결재 견적서 pdf] 칸을
+ * 없애줘. 수기 견적서 엑셀만 넣을 꺼야.」) — 결재 견적서 PDF 하나다.
+ *
+ * ── 🔴 바로 위 목록에서 빼지 **않은** 까닭 ─────────────────────────────────
+ * QUOTE_ATTACHMENT_SLOT_CATEGORIES 는 「견적서에 **있을 수 있는** 칸」이고, 화면의 칸 차례만
+ * 먹이는 것이 아니라 **칸 조회**(db/queries/attachments.ts 의 listQuoteAttachmentSlots)와 그
+ * 응답을 읽는 쪽까지 먹인다. 거기서 빼면 2026-12-14 운영에 붙어 있는 결재 PDF **2장**이
+ * 디스크와 attachments 표에 남은 채 **아무 화면에도 뜨지 않는다** — 보지도 지우지도 못하는
+ * 가장 나쁜 상태다. 그래서 「무엇이 있을 수 있나」는 그대로 두고 「무엇을 **새로 올릴 수**
+ * 있나」만 여기서 가른다. 수리 건에서 다섯을 거둘 때 쓴 방법과 같다
+ * (위 REPAIR_CASE_RETIRED_CATEGORIES — 값은 남기고 들어오는 길만 막는다).
+ *
+ * ── 🔴 지우는 길은 막지 않는다 ────────────────────────────────────────────
+ * 붙어 있는 장에서는 칸이 그대로 서고 **보기 · 내려받기 · 지우기**가 된다(바꾸기 · 다시
+ * 올리기만 빠진다). 그것이 없으면 운영의 2장을 영영 치울 수 없다. 사람이 지우면 그 장에서도
+ * 칸이 사라지고 **돌아올 길은 없다** — 2026-12-14 에 그렇게 정했다.
+ *
+ * ── 🔴 isAttachmentCategoryAllowedForOwner 는 **그대로 둔다** ──────────────
+ * 그 함수는 「이 분류를 이 주인에게 쓸 수 있나」를 답하고 createAttachmentRecord 의 마지막
+ * 방어선이다. 거기서 막으면 이미 올라간 2장과 같은 모양의 행을 **아무도 다시 만들 수 없게**
+ * 되는데, 견적서 첨부의 칸 교체 · 휴지통 · 되살리기를 재는 시험들이 바로 그 분류로 행을
+ * 만들어 잰다(db/mutations/quote-attachments.integration.test.ts). 새로 들어오는 길은 **올리기
+ * 통로 하나**뿐이고(서버가 스스로 만드는 견적서 첨부는 QUOTE_EXCEL 뿐이다 —
+ * server/services/quote-issue.ts), 그 통로가 아래 문장으로 거절한다.
+ */
+export const QUOTE_RETIRED_SLOT_CATEGORIES = [
+  "SIGNED_QUOTE_PDF",
+] as const satisfies readonly QuoteAttachmentSlotCategory[];
+
+export type QuoteRetiredSlotCategory = (typeof QUOTE_RETIRED_SLOT_CATEGORIES)[number];
+
+export function isQuoteRetiredSlotCategory(category: AttachmentCategory): category is QuoteRetiredSlotCategory {
+  return (QUOTE_RETIRED_SLOT_CATEGORIES as readonly AttachmentCategory[]).includes(category);
+}
+
+/**
+ * 이 분류로 견적서에 **새 파일을 올릴 수 있는가** — 화면의 고르기 단추(칸 정의의 uploadable)와
+ * 올리기 통로의 거절이 이 함수 하나를 본다. 두 곳에 따로 적으면 「화면에는 단추가 있는데 통로가
+ * 거절하는」(또는 그 반대의) 날이 온다.
+ */
+export function isQuoteAttachmentUploadAllowed(category: AttachmentCategory): boolean {
+  return isQuoteAttachmentSlotCategory(category) && !isQuoteRetiredSlotCategory(category);
+}
+
+/**
+ * 거둔 칸에 올리려 할 때 사람이 읽을 문장 — 올리기 통로의 400 과 화면의 거절 줄이 **같은
+ * 문장**이다(형식 거절이 그런 것처럼). 「안 된다」만 적지 않고 **무엇을 대신 쓰는지**와
+ * **이미 붙은 것은 어떻게 되는지**까지 적는다 — 그 둘이 없으면 사람이 붙어 있는 PDF 를
+ * 지워도 되는 줄 알거나, 왜 막혔는지 몰라 다시 시도한다.
+ *
+ * 🔵 거둔 칸이 하나뿐이라 이름을 문장에 그대로 적었다. 둘째가 생기면 이름을 분류 이름표에서
+ * 뽑는 함수로 바꿀 자리다(attachmentCategoryLabels).
+ */
+export const QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE =
+  "이제 결재 견적서 PDF 는 새로 올릴 수 없습니다 — 견적서에는 수기 견적서 엑셀만 붙입니다. 이미 붙어 있는 결재 PDF 는 보기 · 내려받기 · 지우기만 됩니다.";
+
+/**
  * 제품 모델에만 붙는 분류 (2026-09-30) — 파라미터 · 통전검사 **둘뿐이다.**
  *
  * 🔴 **점검표(CHECKLIST)가 여기 없는 것은 빠뜨린 것이 아니다.** 되돌리지 말 것.

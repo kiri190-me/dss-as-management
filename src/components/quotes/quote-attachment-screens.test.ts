@@ -139,6 +139,63 @@ describe("수정 화면 — 견적서 파일 두 칸", () => {
   });
 });
 
+/**
+ * ============================================================================
+ * 🔴 결재 견적서 PDF — **새로 올릴 수 없다** (2026-12-14 사용자 결정)
+ * ============================================================================
+ * 「[결재 견적서 pdf] 칸을 없애줘. 수기 견적서 엑셀만 넣을 꺼야.」 운영에 그 분류의 파일이
+ * 2장 있어서 **칸을 지우지 않고** 「붙어 있으면 보이고, 비어 있으면 칸이 안 뜬다」로 정했다.
+ *
+ * 여기서 재는 것은 **길이 몇 개인가**이다 — 화면이 칸을 고르는 곳 하나 · 떨구기 · 올리기
+ * 통로. 그려진 결과는 QuoteAttachmentParts.test.tsx 가, 판정 값은
+ * quote-attachment-files.test.ts · attachment-category.test.ts 가 본다.
+ * ============================================================================
+ */
+describe("결재 견적서 PDF — 새로 올리는 길이 없다 (2026-12-14)", () => {
+  const parts = read("src/components/quotes/QuoteAttachmentParts.tsx");
+  const section = read("src/components/quotes/QuoteAttachmentsSection.tsx");
+  const uploadRoute = read("src/app/api/quotes/[id]/attachments/route.ts");
+  /** 통로는 **코드만** 본다 — 머리말이 까닭을 적느라 쓴 낱말에 걸리지 않게(이웃 시험과 같다). */
+  const routeCode = uploadRoute.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+  test("🔴 세울 칸을 고르는 곳은 한 곳 — 화면이 칸 목록을 그대로 그리지 않는다", () => {
+    const flatParts = flat(parts);
+    assert.ok(flatParts.includes("const shownSlots = quoteAttachmentSlotsToShow(slots);"), "칸을 고르지 않는다");
+    assert.ok(flatParts.includes("{shownSlots.map((definition) => ("), "고른 칸을 그리지 않는다");
+    assert.ok(!parts.includes("QUOTE_ATTACHMENT_SLOTS"), "있을 수 있는 칸을 그대로 그린다");
+    // 머리말 오른쪽의 수도 같은 목록에서 나온다 — 두 벌이면 없는 칸을 가리키는 날이 온다.
+    assert.ok(flatParts.includes("{quoteAttachmentSlotsCountText(shownSlots)}"), parts);
+  });
+
+  test("🔴 거둔 칸에는 떨구기도 막혀 있다 — 단추만 빼면 그 길로 새 파일이 들어온다", () => {
+    assert.ok(flat(parts).includes("disabled={disabled || busy || !uploadable}"), "떨구는 자리가 열려 있다");
+  });
+
+  test("🔴 올리기 통로도 거절한다 — 본문을 한 바이트도 받기 전에", () => {
+    const rejectAt = indexOrFail(routeCode, "if (isQuoteRetiredSlotCategory(rawCategory)) {");
+    assert.ok(
+      routeCode.includes('fail(400, "CATEGORY_UPLOAD_RETIRED", QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE)'),
+      "거절 문장이 화면과 다른 것이다"
+    );
+    // 20MB 를 다 받아 놓고 거절하지 않는다 — 본문을 잡는 줄보다 앞이어야 한다.
+    assert.ok(rejectAt < indexOrFail(routeCode, "const body = request.body;"), "본문을 받은 뒤에 거절한다");
+    assert.ok(rejectAt < indexOrFail(routeCode, "storage.writeTemp(body"), "파일을 다 받은 뒤에 거절한다");
+  });
+
+  test("🔴 지우는 길은 막지 않았다 — 운영에 붙어 있는 2장을 치워야 한다", () => {
+    // 지우기는 서버 액션 하나이고, 어느 칸인지 가리지 않는다.
+    assert.ok(
+      flat(section).includes("await softDeleteAttachmentAction({ attachmentId: file.id, quoteId: quoteId ?? undefined });"),
+      "지우기 액션을 부르지 않는다"
+    );
+    assert.ok(!section.includes("isQuoteRetiredSlotCategory"), "지우기 쪽에 칸을 가리는 조건이 생겼다");
+    const action = read("src/lib/server/actions/attachments.ts");
+    for (const marker of ["QUOTE_RETIRED", "isQuoteRetiredSlotCategory"]) {
+      assert.equal(action.includes(marker), false, `첨부 지우기 액션에 ${marker} 가 섞였다`);
+    }
+  });
+});
+
 describe("새 견적서 — [저장] 뒤에 파일을 올린다", () => {
   const submit = sliceBetween(form, "async function handleSubmit(", "const disabled = isSubmitting || isConflict;");
 

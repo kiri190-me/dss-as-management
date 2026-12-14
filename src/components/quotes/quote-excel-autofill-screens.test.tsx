@@ -450,7 +450,12 @@ describe("알림 조각", () => {
     );
     assert.equal(count(html, "엑셀 칸 곁의 알림"), 1, html);
     assert.ok(indexOrFail(html, "수기 견적서 엑셀") < indexOrFail(html, "엑셀 칸 곁의 알림"), html);
-    assert.ok(indexOrFail(html, "결재 견적서 PDF") < indexOrFail(html, "수기 견적서 엑셀"), html);
+    /**
+     * 🔴 2026-12-14 — 결재 PDF 칸은 **붙어 있는 장에만** 선다(새 견적서에는 아예 없다).
+     * 재던 것은 「알림이 엑셀 칸에만 붙는다」이고, 그 뜻은 칸이 사라진 지금 더 세게 잴 수
+     * 있다 — 결재 PDF 칸 자체가 이 화면에 없다.
+     */
+    assert.ok(!html.includes("결재 견적서 PDF"), html);
   });
 
   test("안 주면 지금 그대로 — 칸에 아무것도 붙지 않는다", () => {

@@ -6,12 +6,13 @@ import type { QuoteAttachmentSlotCategory } from "@/lib/domain/attachment-catego
 import {
   QUOTE_ATTACHMENT_PENDING_NOTE,
   QUOTE_ATTACHMENT_SAVED_NOTE,
-  QUOTE_ATTACHMENT_SLOTS,
   describeQuoteAttachmentFile,
   describeQuoteLineCounts,
   formatPendingFileSize,
   quoteAttachmentDeleteText,
   quoteAttachmentDownloadUrl,
+  quoteAttachmentSlotsCountText,
+  quoteAttachmentSlotsToShow,
   quoteAttachmentViewUrl,
   quoteListFileBadges,
   type QuoteAttachmentSlotDefinition,
@@ -148,7 +149,7 @@ export function QuoteAttachmentSlotCard({
    */
   details?: React.ReactNode;
 }) {
-  const { label, accept, viewableInBrowser } = definition;
+  const { label, accept, viewableInBrowser, uploadable } = definition;
   const failedHold = mode === "saved" && pending !== null;
 
   return (
@@ -156,11 +157,14 @@ export function QuoteAttachmentSlotCard({
       칸 위에 폴더에서 끌어다 놓아도 된다 — 떨군 파일은 고르기 단추와 **같은
       onPickFile** 을 타므로 판정(quote-attachment-files.ts 의 checkQuoteAttachmentFile)도
       같다. 칸마다 파일은 하나라 multiple 은 false 다 — 여럿을 놓으면 거절하고 알린다.
+
+      🔴 **거둔 칸(uploadable 이 false)에는 놓을 수 없다**(2026-12-14). 단추만 빼고 떨구기를
+      열어 두면 그 길로 새 파일이 들어가고, 화면은 막았다고 적어 둔 채 통로가 거절한다.
     */
     <FileDropZone
       name={`quote-attachment-${definition.category}`}
       multiple={false}
-      disabled={disabled || busy}
+      disabled={disabled || busy || !uploadable}
       hint={`${label} 하나를 여기에 놓으세요`}
       onFiles={(files) => onPickFile(files[0])}
       className="flex min-w-0 flex-col gap-2 rounded-md border border-zinc-200 p-3 dark:border-zinc-800"
@@ -168,7 +172,7 @@ export function QuoteAttachmentSlotCard({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-sm font-medium text-zinc-900 dark:text-zinc-50">{label}</span>
         <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-          {definition.extensions.join(" · ")} · 20MB 까지
+          {uploadable ? `${definition.extensions.join(" · ")} · 20MB 까지` : "새로 올릴 수 없는 칸입니다"}
         </span>
       </div>
 
@@ -203,9 +207,12 @@ export function QuoteAttachmentSlotCard({
             {error ? ` — ${error}` : ""}
           </p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <button type="button" onClick={onRetry} disabled={disabled} className={SMALL_BUTTON_CLASS}>
-              다시 올리기
-            </button>
+            {/* 🔴 거둔 칸에는 [다시 올리기]가 없다 — 보내 봐야 통로가 거절한다. [빼기]만 남는다. */}
+            {uploadable ? (
+              <button type="button" onClick={onRetry} disabled={disabled} className={SMALL_BUTTON_CLASS}>
+                다시 올리기
+              </button>
+            ) : null}
             <button type="button" onClick={onClearPending} disabled={disabled} className={SMALL_BUTTON_CLASS}>
               빼기
             </button>
@@ -235,13 +242,21 @@ export function QuoteAttachmentSlotCard({
             <a href={quoteAttachmentDownloadUrl(file.id)} className={SMALL_BUTTON_CLASS}>
               내려받기
             </a>
-            <QuoteAttachmentFilePicker
-              accept={accept}
-              label="바꾸기"
-              ariaLabel={`${label} 바꾸기`}
-              disabled={disabled}
-              onFile={onPickFile}
-            />
+            {/*
+              🔴 거둔 칸에는 [바꾸기]가 없다(2026-12-14) — 바꾸기는 **새로 올리기**이기
+              때문이다(같은 칸에 새 파일을 올려 옛 파일을 휴지통으로 보낸다). [보기] ·
+              [내려받기] · [지우기]는 그대로 남는다 — 운영에 붙어 있는 것을 보고 치우려면
+              그 셋이 필요하다.
+            */}
+            {uploadable ? (
+              <QuoteAttachmentFilePicker
+                accept={accept}
+                label="바꾸기"
+                ariaLabel={`${label} 바꾸기`}
+                disabled={disabled}
+                onFile={onPickFile}
+              />
+            ) : null}
             <button
               type="button"
               onClick={onRequestDelete}
@@ -254,18 +269,21 @@ export function QuoteAttachmentSlotCard({
           </>
         ) : mode === "pending" && pending ? (
           <>
-            <QuoteAttachmentFilePicker
-              accept={accept}
-              label="다른 파일로"
-              ariaLabel={`${label} 다른 파일로`}
-              disabled={disabled}
-              onFile={onPickFile}
-            />
+            {/* 🔴 거둔 칸은 [다른 파일로]도 **새로 고르기**다 — 올릴 수 없는 칸에서는 빼기만. */}
+            {uploadable ? (
+              <QuoteAttachmentFilePicker
+                accept={accept}
+                label="다른 파일로"
+                ariaLabel={`${label} 다른 파일로`}
+                disabled={disabled}
+                onFile={onPickFile}
+              />
+            ) : null}
             <button type="button" onClick={onClearPending} disabled={disabled} className={SMALL_BUTTON_CLASS}>
               빼기
             </button>
           </>
-        ) : file ? null : (
+        ) : file || !uploadable ? null : (
           <QuoteAttachmentFilePicker
             accept={accept}
             label="파일 올리기"
@@ -283,7 +301,13 @@ export function QuoteAttachmentSlotCard({
 
 // ────────────────────────────────────────────────── 두 칸
 
-/** 「견적서 파일」 구역 — 안내 · 두 칸 · 방금 한 일의 한 줄. */
+/**
+ * 「견적서 파일」 구역 — 안내 · 칸 · 방금 한 일의 한 줄.
+ *
+ * 🔴 **칸 수는 장마다 다르다**(2026-12-14). 세울 칸은 quoteAttachmentSlotsToShow 가 고른다 —
+ * 「수기 견적서 엑셀」은 늘 서고, 거둔 「결재 견적서 PDF」는 **붙어 있는 장에만** 선다.
+ * 머리말 오른쪽의 한 줄도 그 칸만 센다(한쪽만 고치면 없는 칸을 가리키게 된다).
+ */
 export function QuoteAttachmentSlotsView({
   mode,
   slots,
@@ -321,6 +345,7 @@ export function QuoteAttachmentSlotsView({
   /** 칸마다 맨 아래에 붙는 것(QuoteAttachmentSlotCard 의 details). 안 주면 지금 그대로다. */
   slotDetails?: Partial<Record<QuoteAttachmentSlotCategory, React.ReactNode>>;
 }) {
+  const shownSlots = quoteAttachmentSlotsToShow(slots);
   return (
     <section
       aria-label="견적서 파일"
@@ -328,7 +353,7 @@ export function QuoteAttachmentSlotsView({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">견적서 파일</h2>
-        <span className="text-xs text-zinc-500 dark:text-zinc-400">결재 PDF 1개 · 수기 엑셀 1개</span>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">{quoteAttachmentSlotsCountText(shownSlots)}</span>
       </div>
       <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
         {mode === "saved" ? QUOTE_ATTACHMENT_SAVED_NOTE : QUOTE_ATTACHMENT_PENDING_NOTE}
@@ -344,7 +369,7 @@ export function QuoteAttachmentSlotsView({
       ) : null}
 
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        {QUOTE_ATTACHMENT_SLOTS.map((definition) => (
+        {shownSlots.map((definition) => (
           <QuoteAttachmentSlotCard
             key={definition.category}
             definition={definition}

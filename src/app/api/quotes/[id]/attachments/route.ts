@@ -16,9 +16,11 @@ import {
   normalizeFileExtension,
 } from "@/lib/domain/attachment-allowlist";
 import {
+  QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE,
   attachmentCategoryLabels,
   isAttachmentCategory,
   isQuoteAttachmentSlotCategory,
+  isQuoteRetiredSlotCategory,
   type QuoteAttachmentSlotCategory,
 } from "@/lib/domain/attachment-category";
 import { ATTACHMENT_OWNER_PERMISSIONS } from "@/lib/domain/attachment-download-policy";
@@ -44,8 +46,10 @@ import { AttachmentTooLargeError } from "@/lib/storage/storage-adapter";
  *   권한      **quotes WRITE**(판정 파일의 표 ATTACHMENT_OWNER_PERMISSIONS.CHANGE.QUOTE) —
  *             견적서 한 장에 대한 판정은 없다
  *   대상 조회  getQuoteAttachmentUploadTarget
- *   분류      **요청값(category) — 두 칸만**
- *             SIGNED_QUOTE_PDF(pdf) · QUOTE_EXCEL(xlsx · xls)
+ *   분류      **요청값(category) — 2026-12-14 부터 QUOTE_EXCEL(xlsx · xls) 하나뿐이다.**
+ *             SIGNED_QUOTE_PDF 는 **새로 올리는 길만** 닫았다(400 ·
+ *             CATEGORY_UPLOAD_RETIRED). 이미 붙어 있는 것의 칸 조회 · 보기 ·
+ *             내려받기 · 지우기는 한 글자도 안 바뀌었다 — 아래 본문의 🔴 참조
  *   설명      받지 않는다(칸 이름이 곧 설명이다)
  *   상한      **칸마다 한 파일 — 다시 올리면 바꾼다.** 옛 파일은
  *             첨부 휴지통으로(mutations/attachments.ts 의
@@ -67,6 +71,10 @@ import { AttachmentTooLargeError } from "@/lib/storage/storage-adapter";
  * 판단).
  *
  * ── 결재 PDF 는 사내 공유폴더에도 복사한다 (2026-09-15 B1b) ─────────────────
+ * 🔴 **이 문단의 길은 2026-12-14 부터 닿지 않는다** — 결재 PDF 는 위에서 400 으로 막히므로
+ * 아래 6)의 갈래로 들어오는 요청이 없다. 그래도 지우지 않은 까닭은 되돌리기가 한 줄이어야
+ * 하고(막는 if 하나), 응답의 `archive` 칸과 그것을 읽는 화면 · 해독기가 그대로 서 있기
+ * 때문이다. 아래 7)의 수기 엑셀 쪽은 **지금도 돈다** — 둘을 한 덩어리로 보지 말 것.
  * 결재 PDF 칸의 기록이 **성공한 뒤에만** 그 견적서의 공유폴더 폴더에 `… - 有印.pdf` 로
  * 복사한다(services/quote-issue.ts 의 archiveSignedQuotePdf — 던지지 않는다). 결과는 201
  * 응답의 `archive` 칸에만 싣는다(domain/quote-issue-result.ts 의 모양 — 저장 · 같은 내용 ·
@@ -104,6 +112,7 @@ type FailureCode =
   | "QUOTE_IN_TRASH"
   | "INVALID_CATEGORY"
   | "CATEGORY_NOT_ALLOWED_FOR_OWNER"
+  | "CATEGORY_UPLOAD_RETIRED"
   | "INVALID_FILE_NAME"
   | "EXTENSION_NOT_ALLOWED"
   | "EXTENSION_NOT_ALLOWED_FOR_CATEGORY"
@@ -190,6 +199,28 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     );
   }
   const category: QuoteAttachmentSlotCategory = rawCategory;
+
+  /**
+   * 🔴 **거둔 칸은 새로 받지 않는다** (2026-12-14 사용자: 「[결재 견적서 pdf] 칸을 없애줘.
+   * 수기 견적서 엑셀만 넣을 꺼야.」) — 화면에서 단추를 뺀 것과 **같은 함수**로 가른다
+   * (domain/attachment-category.ts 의 QUOTE_RETIRED_SLOT_CATEGORIES). 화면만 막으면 이
+   * 주소를 그대로 부르는 길이 열려 있다.
+   *
+   * 🔴 **지우기는 막지 않았다** — 2026-12-14 운영에 결재 PDF 2장이 붙어 있고, 그것을 치우는
+   * 길(첨부 지우기 액션)이 막히면 영영 남는다. 여기서 닫은 것은 **새로 들어오는 길** 하나다.
+   *
+   * 400 인 까닭: 쿼리 문자열의 값이 지금은 받을 수 없는 값이라는 뜻이라, 바로 위 분류 거절과
+   * 같은 자리다. 뒤의 본문은 아직 한 바이트도 읽지 않았다.
+   *
+   * 🔵 **재는 값이 `category` 가 아니라 `rawCategory` 인 것은 일부러다.** 여기서 `category`
+   * 를 좁히면 그 뒤로 그 값은 `"QUOTE_EXCEL"` 하나가 되어, 아래 6)의 결재 PDF 갈래
+   * (`category === "SIGNED_QUOTE_PDF"`)가 **겹치지 않는 비교**로 컴파일에서 막힌다. 그
+   * 갈래는 지금 닿지 않지만 남겨 두기로 했다(파일 머리말의 🔴) — 되돌리기는 이 `if` 한
+   * 덩어리를 걷는 일이어야 한다.
+   */
+  if (isQuoteRetiredSlotCategory(rawCategory)) {
+    return fail(400, "CATEGORY_UPLOAD_RETIRED", QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE);
+  }
 
   const originalFileName = (searchParams.get("fileName") ?? "").trim();
   if (originalFileName.length === 0 || originalFileName.length > MAX_ORIGINAL_FILE_NAME_LENGTH) {
@@ -300,6 +331,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   // ── 6) 결재 PDF 면 사내 공유폴더에 사본 (파일 헤더의 「공유폴더에도 복사한다」) ────
   // 기록이 성공한 뒤에만 — 칸에 붙지 않은 파일을 서류함에 꽂지 않는다. 던지지 않으므로
   // 공유폴더가 실패해도 아래 201 과 기존 칸은 그대로다.
+  // 🔴 2026-12-14 부터 **이 갈래로 들어오는 요청이 없다**(결재 PDF 는 위에서 400). 남겨 둔
+  // 까닭은 파일 헤더의 같은 표시 참조 — 아래 7)의 수기 엑셀 쪽은 지금도 돈다.
   const archive =
     category === "SIGNED_QUOTE_PDF"
       ? await archiveSignedQuotePdf({

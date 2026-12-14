@@ -7,7 +7,10 @@ import {
 } from "@/lib/domain/attachment-allowlist";
 import {
   QUOTE_ATTACHMENT_SLOT_CATEGORIES,
+  QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE,
   attachmentCategoryLabels,
+  isQuoteAttachmentUploadAllowed,
+  isQuoteRetiredSlotCategory,
   type QuoteAttachmentSlotCategory,
 } from "@/lib/domain/attachment-category";
 import { formatBytes } from "@/lib/domain/image-shrink";
@@ -43,6 +46,13 @@ export type QuoteAttachmentSlotDefinition = {
   accept: string;
   /** 브라우저가 새 탭에서 페이지 안으로 여는 형식인가 — PDF 만(받기 통로의 inline 목록). */
   viewableInBrowser: boolean;
+  /**
+   * 이 칸에 **새 파일을 올릴 수 있는가**(2026-12-14). false 면 [파일 올리기] · [바꾸기] ·
+   * [다른 파일로] 가 서지 않고 칸 위에 파일을 떨구지도 못한다 — 붙어 있는 파일의 [보기] ·
+   * [내려받기] · [지우기]만 남는다. 판정은 올리기 통로와 **같은 함수**를 부른다
+   * (domain/attachment-category.ts 의 isQuoteAttachmentUploadAllowed).
+   */
+  uploadable: boolean;
 };
 
 /**
@@ -50,6 +60,10 @@ export type QuoteAttachmentSlotDefinition = {
  * 사람이 화면에서 먼저 보든 서버에서 받든 같은 문장을 읽는다.
  */
 const FORMAT_REJECTIONS: Record<QuoteAttachmentSlotCategory, string> = {
+  // 🔴 결재 PDF 줄에는 2026-12-14 부터 닿지 않는다 — 그 칸은 아래 checkQuoteAttachmentFile 의
+  // 맨 앞에서 먼저 거절된다(거둔 칸). 지우지 않은 까닭은 통로의 415 문구(route.ts 의
+  // SLOT_EXTENSION_HINTS)와 글자가 같은지 시험이 양쪽을 맞대어 보기 때문이고, 그 통로의 줄도
+  // 칸 전부를 열쇠로 갖는 표다.
   SIGNED_QUOTE_PDF: "결재 견적서는 PDF 로만 올릴 수 있습니다",
   QUOTE_EXCEL: "수기 견적서는 엑셀(xlsx · xls)로만 올릴 수 있습니다",
 };
@@ -66,12 +80,50 @@ function slotDefinition(category: QuoteAttachmentSlotCategory): QuoteAttachmentS
     extensions,
     accept,
     viewableInBrowser: extensions.length > 0 && extensions.every((extension) => extension === "pdf"),
+    uploadable: isQuoteAttachmentUploadAllowed(category),
   };
 }
 
-/** 화면의 칸 차례 — QUOTE_ATTACHMENT_SLOT_CATEGORIES 의 차례가 곧 이것이다. */
+/**
+ * **있을 수 있는** 칸 전부와 그 차례 — QUOTE_ATTACHMENT_SLOT_CATEGORIES 의 차례가 곧 이것이다.
+ *
+ * 🔴 이 목록을 그대로 그리지 않는다(2026-12-14). 그릴 칸은 아래 quoteAttachmentSlotsToShow 가
+ * 고른다 — 결재 견적서 PDF 칸은 **붙어 있는 장에만** 선다.
+ */
 export const QUOTE_ATTACHMENT_SLOTS: readonly QuoteAttachmentSlotDefinition[] =
   QUOTE_ATTACHMENT_SLOT_CATEGORIES.map(slotDefinition);
+
+/**
+ * 지금 화면에 **세울** 칸 — 차례는 위 목록 그대로다(2026-12-14 사용자 결정).
+ *
+ *  · 새로 올릴 수 있는 칸(수기 견적서 엑셀) — 언제나 선다. 지금까지와 같다.
+ *  · 거둔 칸(결재 견적서 PDF) — **붙어 있을 때만** 선다. 비어 있으면 칸 자체가 없으므로
+ *    새로 올릴 길이 없고, 붙어 있으면 보기 · 내려받기 · 지우기로 치울 수 있다.
+ *
+ * 🔴 **「붙어 있나」는 칸에 그릴 파일 하나로만 본다** — 들고 있는 파일(pending)은 보지 않는다.
+ * 거둔 칸은 고를 수 없으니 들고 있을 수도 없고, 혹 남아 있더라도 올릴 길이 없는 파일 때문에
+ * 칸을 세우면 사람이 올릴 수 있다고 읽는다.
+ *
+ * 🔴 사람이 그 파일을 지우면 그 장에서도 칸이 사라진다 — **되돌릴 길은 없다**(의도한 것이다).
+ */
+export function quoteAttachmentSlotsToShow(
+  slots: Partial<Record<QuoteAttachmentSlotCategory, QuoteAttachmentSlotFileView | null>>
+): QuoteAttachmentSlotDefinition[] {
+  return QUOTE_ATTACHMENT_SLOTS.filter((slot) => slot.uploadable || (slots[slot.category] ?? null) !== null);
+}
+
+/**
+ * 구역 머리말 오른쪽의 한 줄(「수기 엑셀 1개」) — **지금 선 칸만** 센다. 칸은 사라졌는데 이
+ * 줄에만 「결재 PDF 1개」가 남으면, 사람은 없는 칸을 찾는다.
+ */
+const SLOT_COUNT_NAMES: Record<QuoteAttachmentSlotCategory, string> = {
+  SIGNED_QUOTE_PDF: "결재 PDF",
+  QUOTE_EXCEL: "수기 엑셀",
+};
+
+export function quoteAttachmentSlotsCountText(shown: readonly QuoteAttachmentSlotDefinition[]): string {
+  return shown.map((slot) => `${SLOT_COUNT_NAMES[slot.category]} 1개`).join(" · ");
+}
 
 export function quoteAttachmentSlotLabel(category: QuoteAttachmentSlotCategory): string {
   return attachmentCategoryLabels[category];
@@ -87,13 +139,21 @@ function formatMegabytes(bytes: number): string {
 /**
  * 보내기 전에 거른다. 틀리면 사람이 읽을 까닭, 맞으면 null.
  *
- * 순서는 스크린샷 · 파일 화면과 같다 — 형식 → 빈 파일 → 크기. 형식은 **이름의 확장자**로
- * 본다(서버도 그렇게 본다). 이름만 바꾼 파일은 서버의 앞머리 바이트 대조가 막는다.
+ * 순서는 스크린샷 · 파일 화면과 같다 — (올릴 수 있는 칸인가) → 형식 → 빈 파일 → 크기. 형식은
+ * **이름의 확장자**로 본다(서버도 그렇게 본다). 이름만 바꾼 파일은 서버의 앞머리 바이트 대조가
+ * 막는다.
+ *
+ * 🔴 **거둔 칸이 맨 앞이다**(2026-12-14) — 올릴 수 없는 칸이면 형식이 맞아도 못 올린다.
+ * 그 칸에는 고르기 단추도 떨구기도 없지만(QuoteAttachmentParts.tsx), 길을 막기 **전에** 열어
+ * 둔 화면이 남아 있을 수 있다. 거기서 고른 파일을 그냥 들여보내면 수정 화면에서는 20MB 를 다
+ * 보낸 뒤 400 을 받고, 새 견적서에서는 올릴 차례에서 조용히 빠진다
+ * (pendingQuoteAttachmentQueue). 문장은 통로의 400 과 **같은 것** 하나다.
  */
 export function checkQuoteAttachmentFile(
   file: { name: string; size: number },
   category: QuoteAttachmentSlotCategory
 ): string | null {
+  if (isQuoteRetiredSlotCategory(category)) return QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE;
   const extension = normalizeFileExtension(file.name);
   if (!extension || !isExtensionAllowedForCategory(extension, category)) {
     return FORMAT_REJECTIONS[category];
@@ -237,12 +297,20 @@ export function withPendingQuoteAttachment<F>(
   return next;
 }
 
-/** 올릴 차례 — 칸 차례(결재 PDF → 엑셀) 그대로. 비어 있는 칸은 건너뛴다. */
+/**
+ * 올릴 차례 — 칸 차례 그대로. 비어 있는 칸은 건너뛴다.
+ *
+ * 🔴 **거둔 칸은 들고 있어도 올리지 않는다**(2026-12-14). 그 칸은 고를 수 없으니 보통은 비어
+ * 있지만, 길을 막기 전에 골라 둔 화면이 열린 채로 남아 있을 수 있다. 보내 봐야 통로가 400 으로
+ * 거절하고(QUOTE_RETIRED_SLOT_UPLOAD_MESSAGE), 그 거절은 [저장] 직후의 「파일을 못 올렸습니다」
+ * 로 보여 사람이 저장이 잘못된 줄 안다 — 견적서는 멀쩡히 저장된 뒤다.
+ */
 export function pendingQuoteAttachmentQueue<F>(
   pending: PendingQuoteAttachments<F>
 ): { category: QuoteAttachmentSlotCategory; file: F }[] {
   const queue: { category: QuoteAttachmentSlotCategory; file: F }[] = [];
   for (const category of QUOTE_ATTACHMENT_SLOT_CATEGORIES) {
+    if (isQuoteRetiredSlotCategory(category)) continue;
     const file = pending[category];
     if (file !== undefined) queue.push({ category, file });
   }
@@ -305,11 +373,19 @@ export function quoteAttachmentUploadedText(category: QuoteAttachmentSlotCategor
     : `「${label}」 파일을 올렸습니다.`;
 }
 
-/** 지우기 확인 창의 두 줄. */
+/**
+ * 지우기 확인 창의 두 줄.
+ *
+ * 🔴 **거둔 칸은 둘째 줄이 다르다**(2026-12-14). 「칸은 비어 새 파일을 올릴 수 있습니다」는
+ * 결재 견적서 PDF 에서는 **거짓**이 됐다 — 지우면 그 장에서도 칸이 사라지고 다시 붙일 길이
+ * 없다. 같은 문장을 그대로 두면 사람이 「다시 올리면 되지」 하고 지운 뒤에야 그 사실을 안다.
+ */
 export function quoteAttachmentDeleteText(category: QuoteAttachmentSlotCategory): { title: string; body: string } {
   return {
     title: `「${quoteAttachmentSlotLabel(category)}」 파일을 지우시겠습니까?`,
-    body: "첨부 휴지통으로 옮깁니다. [저장]을 누르지 않아도 바로 반영되고, 칸은 비어 새 파일을 올릴 수 있습니다.",
+    body: isQuoteRetiredSlotCategory(category)
+      ? "첨부 휴지통으로 옮깁니다. [저장]을 누르지 않아도 바로 반영됩니다. 이 칸은 이제 새로 올릴 수 없어서, 지우면 칸 자체가 사라지고 다시 붙일 수 없습니다."
+      : "첨부 휴지통으로 옮깁니다. [저장]을 누르지 않아도 바로 반영되고, 칸은 비어 새 파일을 올릴 수 있습니다.",
   };
 }
 

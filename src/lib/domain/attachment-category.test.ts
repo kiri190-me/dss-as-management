@@ -9,6 +9,7 @@ import {
   PRODUCT_MODEL_ONLY_CATEGORIES,
   QUOTE_ATTACHMENT_FILES_PER_SLOT,
   QUOTE_ATTACHMENT_SLOT_CATEGORIES,
+  QUOTE_RETIRED_SLOT_CATEGORIES,
   REPAIR_CASE_ONLY_CATEGORIES,
   REPAIR_CASE_RETIRED_CATEGORIES,
   attachmentCategoriesForOwner,
@@ -19,6 +20,8 @@ import {
   isMalwareScanStatus,
   isProductModelOnlyCategory,
   isQuoteAttachmentSlotCategory,
+  isQuoteAttachmentUploadAllowed,
+  isQuoteRetiredSlotCategory,
   isRepairCaseOnlyCategory,
   isRepairCaseRetiredCategory,
   liveQuoteAttachmentInSlot,
@@ -691,6 +694,49 @@ test("견적서 두 칸은 견적서 전용이다 — 접수 건 · 제품 모�
   assert.equal(isQuoteAttachmentSlotCategory("QUOTE"), false);
   assert.equal(isQuoteAttachmentSlotCategory("SCREENSHOT"), false);
   assert.equal(isQuoteAttachmentSlotCategory("OTHER"), false);
+});
+
+/**
+ * ============================================================================
+ * 🔴 거둔 견적서 칸 — **새로 올리는 길만** 닫았다 (2026-12-14 사용자 결정)
+ * ============================================================================
+ * 「[결재 견적서 pdf] 칸을 없애줘. 수기 견적서 엑셀만 넣을 꺼야.」 그런데 2026-12-14 운영에는
+ * 그 분류로 올라간 파일이 **2장** 있었다(살아 있는 것 2 · 붙은 견적서 2). 그래서 목록에서
+ * 빼는 대신 「무엇을 새로 올릴 수 있나」만 갈랐다.
+ *
+ * 🔵 **빈 목록으로 공짜로 통과하지 않게** 무엇을 재는지부터 못 박는다 — 거둔 칸은 하나다.
+ * ============================================================================
+ */
+test("🔴 거둔 견적서 칸은 결재 PDF 하나 — 올리는 길만 닫히고 분류 · 주인 · 이름표는 그대로다", () => {
+  assert.deepEqual([...QUOTE_RETIRED_SLOT_CATEGORIES], ["SIGNED_QUOTE_PDF"]);
+  assert.equal(QUOTE_RETIRED_SLOT_CATEGORIES.length, 1);
+
+  for (const code of QUOTE_RETIRED_SLOT_CATEGORIES) {
+    assert.equal(isQuoteRetiredSlotCategory(code), true, code);
+    assert.equal(isQuoteAttachmentUploadAllowed(code), false, `${code} 를 아직 올릴 수 있다`);
+
+    /**
+     * 🔴 **「있을 수 있는 칸」은 그대로다.** 이 셋 가운데 하나라도 무너지면 운영의 2장이
+     * 디스크와 attachments 표에 남은 채 **아무 화면에도 뜨지 않는다** — 칸 조회
+     * (db/queries/attachments.ts 의 listQuoteAttachmentSlots)가 이 목록을 그대로 돌고,
+     * 행을 만드는 마지막 방어선은 isAttachmentCategoryAllowedForOwner 를 본다.
+     */
+    assert.equal(isQuoteAttachmentSlotCategory(code), true, `${code} 가 견적서 칸 목록에서 빠졌다`);
+    assert.equal(isAttachmentCategoryAllowedForOwner(code, "QUOTE"), true, `${code} 가 견적서 주인에서 빠졌다`);
+    assert.ok((ATTACHMENT_CATEGORY_CODES as readonly string[]).includes(code), `${code} 가 분류 목록에서 지워졌다`);
+    assert.ok(attachmentCategoryEnum.enumValues.includes(code), `${code} 가 DB enum 에서 지워졌다`);
+  }
+  assert.equal(attachmentCategoryLabels.SIGNED_QUOTE_PDF, "결재 견적서 PDF");
+
+  // 수기 엑셀 칸은 **아무것도 바뀌지 않았다** — 거둔 칸이 하나라는 반대쪽 증거다.
+  assert.equal(isQuoteRetiredSlotCategory("QUOTE_EXCEL"), false);
+  assert.equal(isQuoteAttachmentUploadAllowed("QUOTE_EXCEL"), true);
+
+  // 견적서 칸이 아닌 분류는 애초에 올릴 수 없다 — 「거두지 않았으니 열린다」가 아니다.
+  for (const code of ["QUOTE", "OTHER", "INTAKE_PHOTO", "CHECKLIST"] as const) {
+    assert.equal(isQuoteRetiredSlotCategory(code), false, code);
+    assert.equal(isQuoteAttachmentUploadAllowed(code), false, `${code} 를 견적서에 올릴 수 있다`);
+  }
 });
 
 test("주인 없는 분류는 스크린샷 하나뿐이다 — 나머지는 모두 붙을 자리가 있다", () => {

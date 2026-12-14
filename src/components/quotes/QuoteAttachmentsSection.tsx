@@ -196,7 +196,7 @@ export function useQuoteAttachments({
   }
 
   function pickFile(category: QuoteAttachmentSlotCategory, file: File) {
-    // 형식 · 20MB 는 보내기 전에 막는다(서버가 다시 본다).
+    // 올릴 수 있는 칸인가 · 형식 · 20MB 는 보내기 전에 막는다(서버가 다시 본다).
     const rejection = checkQuoteAttachmentFile(file, category);
     // 🔴 옛 .xls 알림이 볼 이름(2026-12-12). **거절된 파일은 칸에 들어가지 않으므로** 이름도
     // 비운다 — 그래야 알림이 칸에 실제로 있는 파일을 말한다. `.xls` 는 여기서 거절되지
