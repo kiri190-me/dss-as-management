@@ -518,4 +518,56 @@ describe("내자 → 수리 건", () => {
     assert.equal(caseAfter.customerRequestedDueDate, caseBefore.customerRequestedDueDate);
     assert.equal(caseAfter.version, caseBefore.version);
   });
+
+  /**
+   * ── 🔴 **날짜를 다 지운 저장 — 2026-12-14 이전에는 여기만 조용했다** ────────────
+   * 「같은 건의 **다른 줄**에 날짜가 몇인가」를 상관 서브질의로 셌는데, 그 모양이
+   * **언제나 0 건**으로 구워졌다(mutations/domestic-orders.ts 의
+   * applyRepairCaseDueDateLink 주석에 구워진 SQL 전문이 있다).
+   *
+   * 🔵 **바로 위 시험은 그래도 통과했다** — 모호 판정이 수와 함께 **줄 수**도 보기
+   * 때문이다(줄이 둘이면 그 자리에서 이미 모호다). 🔴 **갈리는 자리는 이 줄의 날짜를
+   * 다 지운 저장 하나뿐이다**: 센 수가 전부 0 이면 「고칠 날짜가 아예 없다」로 읽혀
+   * 아무 말 없이 끝났는데, 다른 줄에 날짜가 남아 있으면 그것은 「없다」가 아니라
+   * **「어느 날짜인지 사람만 안다」**이다(domain/requested-due-date-link.ts 의
+   * resolveRequestedDueDateLinkShape — 그 함수는 한 글자도 안 고쳤다).
+   */
+  test("🔴 줄이 둘일 때 **이 줄의 날짜를 다 지우면** 모호라고 말한다 — 다른 줄에 날짜가 남아 있다", async () => {
+    const caseId = await createCase("2096-09-01");
+    const firstId = await createOrder({
+      repairCaseId: caseId,
+      dueDates: [{ dueDate: "2096-09-10", note: "1차 발주", deliveredDate: null, deliveredBy: null }],
+    });
+    const secondId = await createOrder({
+      repairCaseId: caseId,
+      dueDates: [{ dueDate: "2096-09-25", note: "2차 발주", deliveredDate: null, deliveredBy: null }],
+    });
+    // 🔵 **표본이 비어서 공짜로 통과하지 않게** 전제를 먼저 잰다 — 다른 줄에 날짜가
+    //    남아 있어야, 그리고 수리 건에 값이 적혀 있어야 이 갈림에 닿는다.
+    assert.equal((await readDueDateRows(firstId)).length, 1, "전제가 깨졌다 — 다른 줄에 날짜가 없다");
+    const caseBefore = await readCase(caseId);
+    assert.ok(caseBefore.customerRequestedDueDate, "전제가 깨졌다 — 빈 칸은 애초에 안 묶는다");
+
+    const result = await updateDomesticOrder({
+      id: secondId,
+      expectedVersion: (await readOrder(secondId)).version,
+      fields: fields({ repairCaseId: caseId, dueDates: [] }),
+      actorUserId,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    if (!result.ok) return;
+    assert.equal(
+      result.requestedDueDateLink?.linked,
+      false,
+      "다른 줄의 날짜가 안 세어졌다 — 아무 말 없이 끝나면 사람은 양쪽이 맞춰진 줄 안다"
+    );
+    if (result.requestedDueDateLink?.linked !== false) return;
+    assert.equal(result.requestedDueDateLink.reason, "AMBIGUOUS");
+
+    // 지운 줄은 지워졌고, 수리 건은 한 글자도 안 바뀌었다(version 까지).
+    assert.deepEqual(await readDueDateRows(secondId), [], "지우는 저장인데 행이 남았다");
+    const caseAfter = await readCase(caseId);
+    assert.equal(caseAfter.customerRequestedDueDate, caseBefore.customerRequestedDueDate);
+    assert.equal(caseAfter.version, caseBefore.version);
+  });
 });

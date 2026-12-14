@@ -602,6 +602,114 @@ describe("내자 → 수리 건", () => {
     assert.equal(caseAfter.actualShipmentDate, "2097-09-20");
     assert.equal(caseAfter.version, caseBefore.version, "충돌한 저장이 수리 건을 건드렸다");
   });
+
+  /**
+   * ── 🔴 **분할 발주 — 2026-12-14 이전에는 여기가 조용히 틀렸다** ────────────────
+   * 「같은 건의 **다른 줄**에 납품 기록이 몇인가」를 상관 서브질의로 셌는데, 그 모양이
+   * **언제나 0 건**으로 구워졌다(mutations/domestic-orders.ts 의
+   * applyRepairCaseShipmentLink 주석에 구워진 SQL 전문이 있다). 그래서 다른 줄에 이미
+   * 납품 기록이 있어도 모호로 안 걸리고 **수리 건의 실제 출하일을 그냥 덮어썼다.**
+   *
+   * 🔴 **이 시험이 없으면 다시 조용해진다.** 그 결함은 오류를 한 줄도 내지 않고, 위
+   * 시험들은 **한 건에 내자 줄이 하나뿐인 표본**만 쓴다 — 세는 수가 0 이든 맞든 결과가
+   * 같아서 전부 통과했다. 그것이 지금까지 아무도 몰랐던 까닭이다.
+   */
+  test("🔴 분할 발주 — **다른 줄에 납품 기록이 있으면** 모호로 걸려 실제 출하일을 안 덮는다", async () => {
+    const caseId = await createCase();
+    await db
+      .update(repairCases)
+      .set({ actualShipmentDate: "2097-09-20" })
+      .where(eq(repairCases.id, caseId));
+
+    // 1차 발주 줄 — 납품 기록이 하나 달려 있다. 이 저장이 수리 건을 2097-10-22 로
+    // 맞춘다(그때는 줄이 하나뿐이라 가리킬 것이 분명했다).
+    const first = await createOrder({
+      repairCaseId: caseId,
+      dueDates: [
+        row("2097-10-20", { note: "1차 발주", deliveredDate: "2097-10-22", deliveredBy: "담당자1" }),
+      ],
+    });
+    // 🔵 **표본이 비어서 공짜로 통과하지 않게** 전제를 먼저 잰다 — 다른 줄에 기록이
+    //    정말 있어야 아래 단언이 무엇인가를 재는 것이 된다.
+    assert.equal(
+      (await readRows(first.id))[0].deliveredDate,
+      "2097-10-22",
+      "전제가 깨졌다 — 1차 줄에 납품 기록이 없다"
+    );
+    assert.equal(
+      (await readCase(caseId)).actualShipmentDate,
+      "2097-10-22",
+      "전제가 깨졌다 — 1차 줄이 안 묶였다"
+    );
+
+    // 2차 발주 줄 — 같은 건에 붙은 **다른 줄**이다. 만들 때는 납품일이 없다.
+    const second = await createOrder({
+      repairCaseId: caseId,
+      dueDates: [row("2097-11-15", { note: "2차 발주" })],
+    });
+    const caseBefore = await readCase(caseId);
+
+    // 🔴 여기서 2차분의 납품일을 적는다. 이제 그 건에 납품 기록이 둘이라 **어느 날짜가
+    //    그 건의 출하일인지는 사람만 안다.**
+    const saved = await saveRows(
+      second.id,
+      [row("2097-11-15", { note: "2차 발주", deliveredDate: "2097-11-18", deliveredBy: "담당자2" })],
+      { repairCaseId: caseId }
+    );
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    if (!saved.ok) return;
+    assert.equal(
+      saved.deliveredDateLink?.linked,
+      false,
+      "다른 줄의 납품 기록이 안 세어졌다 — 2차분 납품일이 수리 건의 출하일을 덮는다"
+    );
+    if (saved.deliveredDateLink?.linked !== false) return;
+    assert.equal(saved.deliveredDateLink.reason, "AMBIGUOUS");
+
+    // 내자 쪽은 저장됐고, 수리 건은 한 글자도 안 바뀌었다(version 까지).
+    assert.equal((await readRows(second.id))[0].deliveredDate, "2097-11-18");
+    const caseAfter = await readCase(caseId);
+    assert.equal(caseAfter.actualShipmentDate, "2097-10-22", "2차분 납품일이 1차분 출하일을 덮었다");
+    assert.equal(caseAfter.version, caseBefore.version, "안 바꿨는데 version 이 올랐다");
+  });
+
+  test("🔵 다른 줄에 **기록이 없으면** 그대로 묶인다 — 모호가 넓게 번지면 안 된다", async () => {
+    const caseId = await createCase();
+    await db
+      .update(repairCases)
+      .set({ actualShipmentDate: "2097-09-20" })
+      .where(eq(repairCases.id, caseId));
+    // 같은 건에 붙은 다른 줄 — 납기요청일만 있고 **납품 기록은 없다.** 위 시험의 짝이다:
+    // 「줄이 여럿」이 아니라 **「기록을 가진 줄이 여럿」**일 때만 모호다
+    // (domain/delivered-date-link.ts 의 resolveDeliveredLinkShape).
+    const other = await createOrder({
+      repairCaseId: caseId,
+      dueDates: [row("2097-10-20", { note: "1차 발주" })],
+    });
+    const second = await createOrder({
+      repairCaseId: caseId,
+      dueDates: [row("2097-11-15", { note: "2차 발주" })],
+    });
+    assert.equal(
+      (await readRows(other.id))[0].deliveredDate,
+      null,
+      "전제가 깨졌다 — 다른 줄에 납품 기록이 있다"
+    );
+
+    const saved = await saveRows(
+      second.id,
+      [row("2097-11-15", { note: "2차 발주", deliveredDate: "2097-11-18" })],
+      { repairCaseId: caseId }
+    );
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    if (!saved.ok) return;
+    assert.deepEqual(
+      saved.deliveredDateLink,
+      { linked: true },
+      "기록 없는 줄이 모호를 만들었다 — 그러면 분할 발주 건은 영영 못 묶인다"
+    );
+    assert.equal((await readCase(caseId)).actualShipmentDate, "2097-11-18");
+  });
 });
 
 describe("수리 건 → 내자", () => {

@@ -765,16 +765,39 @@ async function applyRepairCaseDueDateLink(
     .for("update");
   if (!target) return null;
 
-  // 같은 건에 붙은 **다른** 살아 있는 줄들 — 날짜가 몇 개인지만 센다.
-  const otherLines = await tx
+  // ── 같은 건에 붙은 **다른** 살아 있는 줄들 — 줄마다 날짜가 몇인지 센다 ─────────
+  // 🔴 **상관 서브질의로 세면 조용히 0 이 된다**(2026-12-14 `toSQL()` 실측). drizzle 은
+  //    **표가 하나뿐인** 질의에서는 `sql` 템플릿 안의 칼럼을 **표 이름 없이** 굽는다 —
+  //    2026-12-14 이전에 이 자리에 있던 모양이 이렇게 구워졌다:
+  //
+  //      select "id", (
+  //        select count(*) from "domestic_order_due_dates"
+  //        where "domestic_order_id" = "id"
+  //      ) from "domestic_orders" where (...)
+  //
+  //    저 안쪽 `"id"` 는 바깥 `domestic_orders.id` 가 아니라 **서브질의 제 표의 id** 로
+  //    풀린다(그 표에도 uuid `id` 가 있다). 문법도 타입도 맞아서 **오류 한 줄 없이 언제나
+  //    0 건**이다.
+  // 🔴 그래서 **「다른 줄에 날짜가 있다」를 못 보던 자리가 하나 있었다**: 이 줄의 날짜를
+  //    **다 지운** 저장이다. 그때 센 수가 전부 0 이면 판정이 NO_ROW(=할 일 없음)로 떨어져
+  //    **아무 말도 없이** 끝났는데, 다른 줄에 날짜가 남아 있으면 그것은 「고를 것이 없다」가
+  //    아니라 **「어느 날짜인지 사람만 안다」**(AMBIGUOUS)이다.
+  // 🔵 **날짜를 남긴 저장은 전부터 멀쩡했다** — 모호 판정이 수와 함께 **줄 수**도 보고,
+  //    다른 줄이 하나라도 있으면 그 자리에서 이미 모호가 되기 때문이다. 세는 수가 틀려도
+  //    결과가 같아 **시험이 통과해 왔다**(바로 아래 납품일 묶기는 그렇지 않다 — 거기는
+  //    「기록을 가진 줄 수」를 세므로 0 이 곧 오판이다).
+  // 🔵 **조인하면 표가 둘이라** 칼럼이 `"domestic_orders"."id"` 처럼 표 이름까지 붙어
+  //    구워진다. 그래서 행을 그대로 받아 와 **세는 일을 코드에서** 한다 — 세는 규칙이 눈에
+  //    보이고, 위 함정에 다시 걸리지 않는다(applyRepairCaseInternalTargetLink 와 같은 모양).
+  // 🔴 LEFT JOIN 이다: 날짜가 하나도 없는 줄도 **한 줄로 세어져야** 한다. INNER 면 그 줄이
+  //    통째로 사라져 「줄이 여럿인가」가 뒤집힌다 — 모호여야 할 저장이 조용히 덮어쓴다.
+  const otherLineRows = await tx
     .select({
-      id: domesticOrders.id,
-      dueDateCount: sql<number>`(
-        select count(*) from ${domesticOrderDueDates}
-        where ${domesticOrderDueDates.domesticOrderId} = ${domesticOrders.id}
-      )`,
+      orderId: domesticOrders.id,
+      dueDateId: domesticOrderDueDates.id,
     })
     .from(domesticOrders)
+    .leftJoin(domesticOrderDueDates, eq(domesticOrderDueDates.domesticOrderId, domesticOrders.id))
     .where(
       and(
         eq(domesticOrders.repairCaseId, params.repairCaseId),
@@ -783,13 +806,18 @@ async function applyRepairCaseDueDateLink(
       )
     );
 
+  const dueDateCountByLine = new Map<string, number>();
+  for (const row of otherLineRows) {
+    const counted = dueDateCountByLine.get(row.orderId) ?? 0;
+    dueDateCountByLine.set(row.orderId, counted + (row.dueDateId !== null ? 1 : 0));
+  }
+
   const plan = resolveRepairCaseDueDateWriteThrough({
     editedLine: {
       previousDueDates: params.previousDueDates,
       nextDueDates: params.nextDueDates,
     },
-    // count(*) 는 드라이버에 따라 글자로 온다 — 숫자로 못 박아 넘긴다.
-    otherLines: otherLines.map((line) => ({ dueDateCount: Number(line.dueDateCount) })),
+    otherLines: [...dueDateCountByLine.values()].map((dueDateCount) => ({ dueDateCount })),
     customerRequestedDueDate: target.customerRequestedDueDate,
     receivedAt: target.receivedAt,
   });
@@ -863,17 +891,36 @@ async function applyRepairCaseShipmentLink(
     .for("update");
   if (!target) return null;
 
-  // 같은 건에 붙은 **다른** 살아 있는 줄들 — 납품 기록이 몇인지만 센다.
-  const otherLines = await tx
+  // ── 같은 건에 붙은 **다른** 살아 있는 줄들 — 줄마다 납품 기록이 몇인지 센다 ──────
+  // 🔴 **여기가 그 함정에 제대로 걸려 있던 자리다**(2026-12-14 `toSQL()` 실측). 전에 이
+  //    자리에 있던 상관 서브질의는 이렇게 구워졌다 — 표가 하나뿐인 질의라 drizzle 이
+  //    칼럼을 표 이름 없이 굽는다(위 납기요청일 묶기의 같은 주석):
+  //
+  //      select "id", (
+  //        select count(*) from "domestic_order_due_dates"
+  //        where "domestic_order_id" = "id"
+  //          and "delivered_date" is not null
+  //      ) from "domestic_orders" where (...)
+  //
+  //    저 안쪽 `"id"` 가 **서브질의 제 표의 id** 로 풀려 **언제나 0 건**이었다.
+  // 🔴 그래서 **분할 발주 건에서 다른 줄의 납품 기록이 안 보였다**: 모호 판정은 「기록을
+  //    가진 줄이 둘 이상인가」를 보는데(domain/delivered-date-link.ts —
+  //    resolveDeliveredLinkShape), 다른 줄이 전부 0 으로 세어지면 **언제나 SINGLE** 이다.
+  //    그 결과 다른 줄에 이미 납품 기록이 있어도 모호로 안 걸리고 **수리 건의 실제
+  //    출하일을 그냥 덮어썼다.** 🔵 납기요청일 쪽과 달리 **줄 수로 구제되지 않는다** —
+  //    저쪽은 「줄이 여럿인가」도 함께 보지만 이쪽은 **기록을 가진 줄만** 세기 때문이다.
+  // 🔵 조인하면 표가 둘이라 칼럼이 표 이름까지 붙어 구워진다. 행을 그대로 받아 와 **세는
+  //    일을 코드에서** 한다(위 묶기 · applyRepairCaseInternalTargetLink 와 같은 모양).
+  // 🔴 LEFT JOIN 이다: 회차가 하나도 없는 줄도 「기록 0인 줄」로 세어져야 한다(INNER 면 그
+  //    줄이 통째로 사라진다). 🔵 기록 0인 줄은 모호를 만들지 않는다 — 그것이 저 판정의 뜻
+  //    이고, 여기서 줄을 빠뜨리든 더하든 **그 뜻을 바꾸지 않는다.**
+  const otherLineRows = await tx
     .select({
-      id: domesticOrders.id,
-      deliveredCount: sql<number>`(
-        select count(*) from ${domesticOrderDueDates}
-        where ${domesticOrderDueDates.domesticOrderId} = ${domesticOrders.id}
-          and ${domesticOrderDueDates.deliveredDate} is not null
-      )`,
+      orderId: domesticOrders.id,
+      deliveredDate: domesticOrderDueDates.deliveredDate,
     })
     .from(domesticOrders)
+    .leftJoin(domesticOrderDueDates, eq(domesticOrderDueDates.domesticOrderId, domesticOrders.id))
     .where(
       and(
         eq(domesticOrders.repairCaseId, params.repairCaseId),
@@ -882,13 +929,18 @@ async function applyRepairCaseShipmentLink(
       )
     );
 
+  const deliveredCountByLine = new Map<string, number>();
+  for (const row of otherLineRows) {
+    const counted = deliveredCountByLine.get(row.orderId) ?? 0;
+    deliveredCountByLine.set(row.orderId, counted + (row.deliveredDate !== null ? 1 : 0));
+  }
+
   const plan = resolveRepairCaseShipmentWriteThrough({
     editedLine: {
       previousDeliveredDates: params.previousDeliveredDates,
       nextDeliveredDates: params.nextDeliveredDates,
     },
-    // count(*) 는 드라이버에 따라 글자로 온다 — 숫자로 못 박아 넘긴다.
-    otherLines: otherLines.map((line) => ({ deliveredCount: Number(line.deliveredCount) })),
+    otherLines: [...deliveredCountByLine.values()].map((deliveredCount) => ({ deliveredCount })),
     repairCaseActualShipmentDate: target.actualShipmentDate,
     receivedAt: target.receivedAt,
   });
