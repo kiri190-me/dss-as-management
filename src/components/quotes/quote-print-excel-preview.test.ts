@@ -391,8 +391,7 @@ describe("상태 — 무엇을 어느 길로 부를지 · 무엇을 보일지", 
 });
 
 describe("🔴 사용자 결정 2 — 엑셀 모양이 먼저, 결재 PDF 는 바꿔 본다", () => {
-  const SAVED: QuotePrintSignedPdf = { kind: "saved", id: "att-pdf", originalFileName: "결재본.pdf" };
-  const PENDING: QuotePrintSignedPdf = { kind: "pending", fileName: "대기.pdf" };
+  const SAVED: QuotePrintSignedPdf = { id: "att-pdf", originalFileName: "결재본.pdf" };
   const READY: QuoteExcelPreviewState = { kind: "ready", grid: GRID, warnings: [] };
   const LOADING: QuoteExcelPreviewState = { kind: "loading" };
   const FAILURES: QuoteExcelPreviewState[] = [
@@ -425,32 +424,79 @@ describe("🔴 사용자 결정 2 — 엑셀 모양이 먼저, 결재 PDF 는 �
     });
   });
 
-  test("결재 PDF 가 없으면(올라가지 않은 것 포함) 단추가 없다 — [결재 PDF 보기] 화면으로 갈 수도 없다", () => {
-    const withoutSavedPdf: (QuotePrintSignedPdf | null)[] = [null, PENDING];
-    for (const signedPdf of withoutSavedPdf) {
+  /**
+   * 🔴 2026-12-14 — **결재 PDF 가 안 붙은 장에서는 그 이야기를 한 줄도 하지 않는다.** 그 전에는
+   * 엑셀을 못 그릴 때 「볼 것이 하나라도 있게」 빈 결재 PDF 칸(「아직 없습니다」)을 함께 보였다.
+   * 이제 그 칸은 새로 올릴 수 없으므로 붙어 있지 않으면 **거기에도 볼 것이 없다.**
+   *
+   * 🔵 상태 **전부**를 돌린다(읽는 중 · 그렸다 · 실패 넷 · 저장 전) — 한 상태만 재면 「엑셀을
+   * 못 그릴 때만 칸이 남는」 옛 갈래가 살아 있어도 통과한다. 재는 것은 결재 PDF 쪽 셋이고,
+   * **엑셀 쪽(showExcel)과 인쇄(canPrint)는 바뀌지 않았다**는 것도 같이 못 박는다.
+   */
+  test("🔴 결재 PDF 가 안 붙었으면 — 어떤 상태에서도 칸도 단추도 없다, 엑셀 쪽은 그대로", () => {
+    const everyState: QuoteExcelPreviewState[] = [READY, LOADING, ...FAILURES];
+    assert.equal(everyState.length, 7, "표본이 줄었다 — 상태를 하나 빠뜨렸다");
+    for (const state of everyState) {
       for (const view of ["excel", "pdf"] as const) {
-        assert.deepEqual(excelOnlyPreviewLayout({ state: READY, view, signedPdf }), {
-          showExcel: true,
-          showPdfPanel: false,
-          toggle: null,
-          canPrint: true,
-        });
+        assert.deepEqual(
+          excelOnlyPreviewLayout({ state, view, signedPdf: null }),
+          {
+            showExcel: true,
+            showPdfPanel: false,
+            toggle: null,
+            canPrint: state.kind === "ready",
+          },
+          `${state.kind} · ${view}`
+        );
       }
     }
   });
 
-  test("🔴 엑셀을 못 그리면 — 실패 문장과 함께 결재 PDF 칸(볼 것이 하나라도 있게), 바꿔 볼 단추 · 인쇄 없음", () => {
-    const anyPdf: (QuotePrintSignedPdf | null)[] = [SAVED, PENDING, null];
+  /**
+   * 🔴 **없앤 것은 결재 PDF 쪽뿐이다**(2026-12-14). 붙은 장과 안 붙은 장을 같은 상태 · 같은
+   * 보기로 나란히 세워, 다른 칸이 **결재 PDF 쪽 둘(showPdfPanel · toggle)뿐**임을 못 박는다.
+   *
+   * 🔵 이 잣대가 없으면 「안 붙은 장은 인쇄도 막자」 · 「격자도 숨기자」 같은 변경이 위 두
+   * 시험(각각 한쪽만 본다)을 **둘 다 통과하면서** 들어온다. 엑셀을 못 그릴 때 보기(view)가
+   * 「pdf」로 남아 있는 자리까지 포함해 돌린다 — 바꿔 볼 단추가 없어도 상태는 남을 수 있다.
+   */
+  test("🔴 안 붙은 장이 붙은 장과 다른 곳은 결재 PDF 쪽 둘뿐 — 엑셀 모양 · 인쇄는 똑같다", () => {
+    for (const state of [READY, LOADING, ...FAILURES]) {
+      for (const view of ["excel", "pdf"] as const) {
+        const attached = excelOnlyPreviewLayout({ state, view, signedPdf: SAVED });
+        const bare = excelOnlyPreviewLayout({ state, view, signedPdf: null });
+        assert.equal(bare.canPrint, state.kind === "ready", `${state.kind} · ${view}: 인쇄가 달라졌다`);
+        // 🔵 [결재 PDF 보기] 화면에 머물러 있던 장은 붙은 쪽이 엑셀을 감추는 자리다 — 거기서는
+        //    안 붙은 쪽만 엑셀을 그린다. 그 한 자리를 빼면 엑셀 쪽은 늘 같다.
+        const attachedHidesExcel = attached.showPdfPanel && !attached.showExcel;
+        assert.equal(
+          bare.showExcel,
+          attachedHidesExcel ? true : attached.showExcel,
+          `${state.kind} · ${view}: 엑셀 쪽이 달라졌다`
+        );
+        assert.equal(bare.showPdfPanel, false, `${state.kind} · ${view}`);
+        assert.equal(bare.toggle, null, `${state.kind} · ${view}`);
+      }
+    }
+  });
+
+  /**
+   * 🔴 **붙어 있는 장(운영 2장)은 그대로다** — 2026-12-14 에 바뀐 것은 안 붙은 장뿐이다.
+   * 엑셀을 못 그려도 결재 PDF 칸은 그 자리에 선다(볼 것이 하나라도 있게).
+   */
+  test("🔴 붙어 있는데 엑셀을 못 그리면 — 실패 문장과 함께 결재 PDF 칸, 바꿔 볼 단추 · 인쇄 없음", () => {
     for (const state of FAILURES) {
-      for (const signedPdf of anyPdf) {
-        for (const view of ["excel", "pdf"] as const) {
-          assert.deepEqual(excelOnlyPreviewLayout({ state, view, signedPdf }), {
+      for (const view of ["excel", "pdf"] as const) {
+        assert.deepEqual(
+          excelOnlyPreviewLayout({ state, view, signedPdf: SAVED }),
+          {
             showExcel: true,
             showPdfPanel: true,
             toggle: null,
             canPrint: false,
-          });
-        }
+          },
+          `${state.kind} · ${view}`
+        );
       }
     }
   });

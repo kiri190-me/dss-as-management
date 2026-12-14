@@ -29,11 +29,18 @@ export type { QuoteExcelPreviewGrid };
  * 올리므로(파일은 견적서 칸이 아니다) 들고 있는 것이 남아 있다면 **올리기에 실패한 파일**이다 —
  * 그것을 그리면 「저장하면 이렇게 나갑니다」가 거짓이 된다. 저장된 장은 늘 서버의 것을 그린다.
  *
- * ── 결재 PDF 와의 관계 (2026-09-16 사용자 결정 2) ───────────────────────────
- *  · **엑셀 모양이 먼저다.** 결재 PDF 가 있으면 [결재 PDF 보기]로 바꿔 보고, 거기서 [엑셀
- *    모양 보기]로 돌아온다. 결재 PDF 가 없으면 단추가 없다.
- *  · 엑셀을 못 그리면(xls · 엑셀 없음 · 검사 막힘 · 그 밖) 실패 문장과 함께 결재 PDF 칸을
- *    보인다 — 볼 것이 하나라도 있게.
+ * ── 결재 PDF 와의 관계 (2026-09-16 사용자 결정 2 · 2026-12-14) ─────────────────
+ *  · **엑셀 모양이 먼저다.** 결재 PDF 가 **붙어 있으면** [결재 PDF 보기]로 바꿔 보고, 거기서
+ *    [엑셀 모양 보기]로 돌아온다.
+ *  · 🔴 **붙어 있지 않은 장에서는 결재 PDF 이야기를 한 줄도 하지 않는다**(2026-12-14) —
+ *    단추도, 칸도, 요약표의 「결재 PDF」 줄도 없다. 그 칸은 새로 올릴 수 없게 됐으므로
+ *    (domain/attachment-category.ts 의 QUOTE_RETIRED_SLOT_CATEGORIES) 「아직 없습니다」는
+ *    사람이 할 수 있는 일을 가리키지 못하는 말이 됐다.
+ *  · 그래서 **가르는 기준이 하나다 — 「결재 PDF 가 올라가 있나」.** 그 전에는 엑셀을 못 그리면
+ *    (xls · 엑셀 없음 · 검사 막힘) 「볼 것이 하나라도 있게」 결재 PDF 칸을 함께 보였는데,
+ *    붙어 있지 않으면 그 칸에도 볼 것이 없어 까닭이 성립하지 않았다.
+ *  · 🔴 **엑셀을 못 그린 까닭(실패 문장)은 그대로 보인다** — 없애는 것은 결재 PDF 쪽뿐이다.
+ *    사람이 왜 안 보이는지 알아야 「수기 견적서 엑셀」 칸을 고치러 간다.
  *
  * ── 던지지 않는다 ────────────────────────────────────────────────────────
  * 네트워크가 끊겨도, 서버가 JSON 이 아닌 실패를 줘도, 응답 모양이 이상해도 까닭을 돌려준다.
@@ -287,7 +294,11 @@ export type ExcelOnlyPreviewView = "excel" | "pdf";
 export type ExcelOnlyPreviewLayout = {
   /** 엑셀 쪽(읽는 중 · 격자 · 실패 문장)을 그린다. */
   showExcel: boolean;
-  /** 결재 PDF 칸(보기 · 내려받기 · 없음 문장)을 그린다. */
+  /**
+   * 결재 PDF 칸(보기 · 내려받기)을 그린다.
+   *
+   * 🔴 **참이면 결재 PDF 가 붙어 있다**(2026-12-14) — 「없습니다」를 적는 빈 칸은 이제 없다.
+   */
   showPdfPanel: boolean;
   /** 도구모음의 바꿔 보기 단추 — 결재 PDF 가 올라가 있을 때만. */
   toggle: "SHOW_PDF" | "SHOW_EXCEL" | null;
@@ -295,24 +306,27 @@ export type ExcelOnlyPreviewLayout = {
   canPrint: boolean;
 };
 
-/** 사용자 결정 2 의 표 그대로(머리말). */
+/**
+ * 사용자 결정 2 의 표 그대로(머리말).
+ *
+ * 🔴 **맨 앞 갈림이 「결재 PDF 가 붙어 있나」 하나다**(2026-12-14). 안 붙은 장은 아래 어느
+ * 줄에도 닿지 않고 결재 PDF 쪽이 전부 꺼진 채 나간다 — 엑셀 쪽(격자 · 읽는 중 · 실패 문장 ·
+ * 저장 전 안내)과 [인쇄 · PDF로 저장]은 **그 전과 한 칸도 다르지 않다.**
+ */
 export function excelOnlyPreviewLayout(params: {
   state: QuoteExcelPreviewState;
   view: ExcelOnlyPreviewView;
   signedPdf: QuotePrintSignedPdf | null;
 }): ExcelOnlyPreviewLayout {
-  const pdfViewable = params.signedPdf?.kind === "saved";
-  const excelDrawable = params.state.kind === "loading" || params.state.kind === "ready";
+  const canPrint = params.state.kind === "ready";
+  if (params.signedPdf === null) return { showExcel: true, showPdfPanel: false, toggle: null, canPrint };
 
+  // ── 여기서부터는 결재 PDF 가 붙어 있는 장(운영 2장, 2026-12-14 실측)이다 ───────────
+  const excelDrawable = params.state.kind === "loading" || params.state.kind === "ready";
   // 엑셀을 못 그린다 — 실패 문장과 함께 결재 PDF 칸(볼 것이 하나라도 있게). 바꿔 볼 것이 없다.
   if (!excelDrawable) return { showExcel: true, showPdfPanel: true, toggle: null, canPrint: false };
-  if (params.view === "pdf" && pdfViewable) {
+  if (params.view === "pdf") {
     return { showExcel: false, showPdfPanel: true, toggle: "SHOW_EXCEL", canPrint: false };
   }
-  return {
-    showExcel: true,
-    showPdfPanel: false,
-    toggle: pdfViewable ? "SHOW_PDF" : null,
-    canPrint: params.state.kind === "ready",
-  };
+  return { showExcel: true, showPdfPanel: false, toggle: "SHOW_PDF", canPrint };
 }

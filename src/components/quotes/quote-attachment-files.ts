@@ -603,40 +603,44 @@ export function quoteListAmountNote(row: { isExcelOnly: boolean; itemCount: numb
 
 // ────────────────────────────────────────────────── 미리보기(엑셀 전용)
 
-/** 미리보기가 보일 결재 PDF — 올라가 있는 것, 또는 새 견적서가 들고 있는 것. */
-export type QuotePrintSignedPdf =
-  | { kind: "saved"; id: string; originalFileName: string }
-  | { kind: "pending"; fileName: string };
+/**
+ * 미리보기가 보일 결재 PDF — **칸에 올라가 있는 것뿐이다.**
+ *
+ * 🔴 **「올라갈 예정인 것」 갈래를 걷어냈다**(2026-12-14). 그 전에는 `{ kind: "saved" } |
+ * { kind: "pending" }` 둘이었고, 새 견적서가 칸에 골라 둔 PDF 를 pending 으로 넘겨 미리보기가
+ * 「[저장]하면 올라갑니다」라고 말했다. 결재 견적서 PDF 칸은 이제 **고를 수가 없으므로**
+ * (domain/attachment-category.ts 의 QUOTE_RETIRED_SLOT_CATEGORIES — 고르기 단추가 서지 않고,
+ * checkQuoteAttachmentFile · 올리기 통로 · pendingQuoteAttachmentQueue 가 모두 막는다) 그
+ * 상태는 만들어질 수 없다. 남겨 두면 길을 막기 전에 열어 둔 화면에서 **지킬 수 없는 약속**을
+ * 하게 된다 — 저장해도 그 파일은 올라가지 않는다.
+ *
+ * 🔴 가름낱말(`kind`)도 함께 뺐다. 갈래가 하나뿐이면 `kind === "saved"` 는 언제나 참이라
+ * 읽는 사람이 「다른 갈래가 있나」를 찾는다. **「결재 PDF 가 붙어 있나」는 이제 `!== null`
+ * 하나로 잰다** — 미리보기가 무엇을 보일지 가르는 기준도 그 하나다
+ * (quote-print-excel-preview.ts 의 excelOnlyPreviewLayout).
+ */
+export type QuotePrintSignedPdf = { id: string; originalFileName: string };
+
+/**
+ * 칸에 붙어 있는 결재 PDF → 미리보기가 받을 것. 비어 있으면 null.
+ *
+ * 🔴 **두 길이 이 함수 하나를 본다** — 인쇄 화면(서버, 아래 excelOnlyPrintAttachments)과
+ * 편집 화면의 겹쳐 뜬 미리보기(QuoteAttachmentsSection 의 signedPdfForPreview 칸)다. 따로
+ * 적으면 한쪽만 고치는 날이 오고, 그날 두 화면이 다른 것을 보인다.
+ *
+ * 🔴 **들고 있는 파일(pending)은 재료가 아니다**(2026-12-14) — 위 타입 주석의 까닭.
+ */
+export function signedPdfForPreview(slot: { id: string; originalFileName: string } | null): QuotePrintSignedPdf | null {
+  return slot ? { id: slot.id, originalFileName: slot.originalFileName } : null;
+}
 
 /** 인쇄 화면(서버)이 칸 조회에서 미리보기에 넘길 두 값을 고른다. */
 export function excelOnlyPrintAttachments(slots: QuoteAttachmentSlots): {
   signedPdf: QuotePrintSignedPdf | null;
   hasExcel: boolean;
 } {
-  const pdf = slots.SIGNED_QUOTE_PDF;
   return {
-    signedPdf: pdf ? { kind: "saved", id: pdf.id, originalFileName: pdf.originalFileName } : null,
+    signedPdf: signedPdfForPreview(slots.SIGNED_QUOTE_PDF),
     hasExcel: slots.QUOTE_EXCEL !== null,
   };
 }
-
-/** 편집 화면의 겹쳐 뜬 미리보기가 넘길 결재 PDF — 올라간 것이 먼저, 없으면 새 견적서가 든 것. */
-export function signedPdfForPreview(params: {
-  isNewQuote: boolean;
-  slot: QuoteAttachmentSlotFileView | null;
-  pendingFileName: string | null;
-}): QuotePrintSignedPdf | null {
-  if (params.slot) return { kind: "saved", id: params.slot.id, originalFileName: params.slot.originalFileName };
-  if (params.isNewQuote && params.pendingFileName !== null) return { kind: "pending", fileName: params.pendingFileName };
-  return null;
-}
-
-/**
- * 엑셀 전용 미리보기에 결재 PDF 가 없을 때의 문장.
- *
- * 🔴 **가리키는 곳이 바뀌었다**(2026-10-06). 사용자 결정(2026-09-15)의 원래 문장은
- * 「[견적서 받기]로 붙인 엑셀을 받으세요」였는데, 그 링크를 화면에서 없앴다. 엑셀 전용
- * 장의 엑셀은 첨부 칸에만 있으므로(저장은 엑셀 전용 장을 건너뛴다) 그 칸을 가리킨다.
- */
-export const EXCEL_ONLY_NO_SIGNED_PDF_TEXT =
-  "결재 PDF 가 아직 없습니다 — 붙인 엑셀은 견적서 수정 화면의 「수기 견적서 엑셀」 칸에서 받으세요";

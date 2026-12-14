@@ -8,9 +8,11 @@ import type { QuotePrintSignedPdf } from "./quote-attachment-files";
  * ============================================================================
  * 미리보기 화면의 엑셀 전용 갈래 (2026-09-15 Q3)
  * ============================================================================
- * 엑셀 전용 견적서는 앱 양식 대신 결재 PDF 를 보인다(없으면 엑셀이 붙어 있는 칸으로 보낸다).
- * 2026-09-16(견적서 ②b · 사용자 결정 2)부터는 붙인 엑셀의 인쇄 모양이 먼저이고 결재 PDF 는
- * [결재 PDF 보기]로 바꿔 본다 — 엑셀 모양의 상태별 그림은 quote-print-excel-preview-screen.test.tsx.
+ * 엑셀 전용 견적서는 앱 양식을 그리지 않는다. 2026-09-16(견적서 ②b · 사용자 결정 2)부터는
+ * 붙인 엑셀의 인쇄 모양이 먼저이고 결재 PDF 는 [결재 PDF 보기]로 바꿔 본다 — 엑셀 모양의
+ * 상태별 그림은 quote-print-excel-preview-screen.test.tsx.
+ * 🔴 2026-12-14 — 결재 PDF 가 **붙어 있는 장에서만** 그 이야기를 한다(아래 두 묶음이 양쪽을
+ * 맞대어 본다). 그 칸은 새로 올릴 수 없게 됐다(거둔 칸).
  * 🔴 일반 견적서는 **한 글자도 달라지지 않아야 한다** — 맨 아래 묶음이 그것을 붙잡는다.
  * 🔴 [견적서 받기]는 2026-10-06 에 없앴다 — 돌아가기와 함께 QuotePrintView.test.tsx 가 본다.
  * ============================================================================
@@ -57,7 +59,7 @@ const EXCEL_ONLY: QuotePrintData = {
   manualSupplyAmount: "1500000",
 };
 
-const SAVED_PDF: QuotePrintSignedPdf = { kind: "saved", id: "att-pdf", originalFileName: "결재본.pdf" };
+const SAVED_PDF: QuotePrintSignedPdf = { id: "att-pdf", originalFileName: "결재본.pdf" };
 
 function render(overrides: Partial<Props> & { quote: QuotePrintData }): string {
   return renderToStaticMarkup(<QuotePrintView header={HEADER} quoteId="q-1" {...overrides} />);
@@ -88,10 +90,14 @@ describe("엑셀 전용 — 결재 PDF 가 있을 때", () => {
     assert.ok(html.includes("엑셀 전용 견적서"), html);
   });
 
+  /**
+   * 🔴 **붙어 있는 장(운영 2장)은 2026-12-14 에 한 글자도 달라지지 않았다** — 요약표의 한
+   * 줄도 글자 그대로 잰다. 그날 없앤 것은 **안 붙은 장**의 결재 PDF 이야기뿐이다.
+   */
   test("🔴 결정 2 — 기본 화면은 엑셀 모양이고, 결재 PDF 칸 대신 [결재 PDF 보기] 단추가 있다", () => {
     assert.ok(html.includes(">결재 PDF 보기</button>"), html);
     assert.ok(!html.includes("download?view=full"), "기본 화면에 결재 PDF 칸이 먼저 떴다");
-    assert.ok(html.includes("결재본.pdf"), "올라가 있는 결재 PDF 의 이름을 한 줄로 알린다");
+    assert.ok(html.includes("결재본.pdf — [결재 PDF 보기]로 볼 수 있습니다"), "요약표의 한 줄이 달라졌다");
   });
 
   test("🔴 결재 PDF 를 새 탭에서 페이지 안으로 연다(view=full) — 내려받기도 곁에([결재 PDF 보기] 화면)", () => {
@@ -132,35 +138,52 @@ describe("엑셀 전용 — 결재 PDF 가 있을 때", () => {
   });
 });
 
-describe("엑셀 전용 — 결재 PDF 가 없을 때", () => {
-  test("🔴 붙인 엑셀이 어디 있는지 가리킨다 — 없어진 [견적서 받기]를 가리키지 않는다", () => {
+/**
+ * ── 🔴 2026-12-14 사용자 결정 — 안 붙은 장에서는 그 이야기를 한 줄도 하지 않는다 ─────────
+ * 결재 견적서 PDF 는 **새로 올릴 수 없게 됐다**(domain/attachment-category.ts 의 거둔 칸).
+ * 그 전에는 여기서 「결재 PDF 가 아직 없습니다 — 붙인 엑셀은 … 칸에서 받으세요」와 빈 결재
+ * PDF 칸을 보였는데, 다시 붙일 길이 없으니 **사람이 할 수 있는 일을 가리키지 못하는 말**이다.
+ * 없앤 것은 결재 PDF 쪽뿐이고, 엑셀 쪽(모양 · 실패 문장 · 인쇄)은 그대로다.
+ */
+describe("🔴 엑셀 전용 — 결재 PDF 가 안 붙은 장", () => {
+  test("결재 PDF 이야기가 한 줄도 없다 — 요약표 줄도, 칸도, 단추도", () => {
     const html = render({ quote: EXCEL_ONLY, signedPdf: null, hasExcel: true });
-    assert.ok(
-      html.includes("결재 PDF 가 아직 없습니다 — 붙인 엑셀은 견적서 수정 화면의 「수기 견적서 엑셀」 칸에서 받으세요"),
-      html
-    );
-    assert.ok(!html.includes("견적서 받기"), "없어진 단추를 가리킨다");
+    assert.ok(!html.includes("결재"), html);
     assert.ok(!html.includes("download?view=full"), html);
+    assert.ok(!html.includes('aria-label="결재 견적서 PDF"'), html);
+    // 🔵 엑셀 쪽은 그대로다 — 「읽는 중」까지 지워지면 빈 화면이 된다.
+    assert.ok(html.includes("붙인 수기 견적서 엑셀을 읽는 중입니다…"), html);
+    assert.ok(html.includes("엑셀 전용 견적서"), html);
   });
 
+  /**
+   * 🔴 **엑셀이 없다는 것은 그대로 알린다** — 사라진 것은 결재 PDF 칸이고, 그 칸 안에 있던
+   * 「수기 견적서 엑셀도 아직 …」 대신 **엑셀 쪽의 실패 문장**(role=alert)이 같은 일을 더
+   * 자세히 한다(가야 할 칸을 가리킨다). 모르면(안 주면) 아무 말도 하지 않는 것도 그대로다.
+   */
   test("엑셀까지 없으면 눈에 띄게 알린다 — 모르면(안 주면) 알리지 않는다", () => {
     const missing = render({ quote: EXCEL_ONLY, signedPdf: null, hasExcel: false });
-    assert.ok(missing.includes("수기 견적서 엑셀도 아직 붙지 않았습니다"), missing);
     assert.ok(missing.includes('role="alert"'), missing);
+    assert.ok(
+      missing.includes("수기 견적서 엑셀이 붙지 않아 엑셀 모양을 그릴 수 없습니다 — 견적서 수정 화면의 「수기 견적서 엑셀」 칸에 붙여 주세요"),
+      missing
+    );
     const unknown = render({ quote: EXCEL_ONLY, signedPdf: null });
-    assert.ok(!unknown.includes("수기 견적서 엑셀도 아직 붙지 않았습니다"), unknown);
+    assert.ok(!unknown.includes('role="alert"'), unknown);
+    assert.ok(!unknown.includes("붙지 않아"), unknown);
   });
 
-  test("새 견적서가 들고 있는 결재 PDF 는 저장하면 올라간다고", () => {
-    const html = render({
-      quote: EXCEL_ONLY,
-      quoteId: null,
-      onClose: () => {},
-      signedPdf: { kind: "pending", fileName: "결재 대기.pdf" },
-    });
-    assert.ok(html.includes("골라 둔 결재 PDF(결재 대기.pdf)는 [저장]하면 올라갑니다"), html);
-    // 🔴 받기가 없어졌으니 「저장한 뒤에 받을 수 있습니다」도 없다 — 가리킬 데가 없다.
-    assert.ok(!html.includes("Excel 은 저장한 뒤에 받을 수 있습니다"), html);
+  /**
+   * 🔴 그 전에는 새 견적서가 **들고 있는** 결재 PDF 를 「[저장]하면 올라갑니다」라고 알렸다.
+   * 이제 저장해도 올라가지 않으므로(통로가 400 으로 거절한다) 그 약속을 하지 않는다 —
+   * 재료 쪽은 quote-attachment-files.test.ts 의 '결재 PDF 는 올라간 것만'.
+   */
+  test("🔴 「[저장]하면 올라갑니다」를 하지 않는다 — 고를 수 없게 된 길이다(2026-12-14)", () => {
+    const html = render({ quote: EXCEL_ONLY, quoteId: null, onClose: () => {}, signedPdf: null });
+    assert.ok(!html.includes("[저장]하면 올라갑니다"), html);
+    assert.ok(!html.includes("결재"), html);
+    // 🔵 저장 전 안내는 그대로 — 이 화면에 할 말이 하나도 없어지면 안 된다.
+    assert.ok(html.includes("저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다"), html);
     assert.ok(!html.includes("/xlsx"), html);
   });
 

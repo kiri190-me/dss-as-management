@@ -4,7 +4,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import QuotePrintView, { ExcelOnlyQuotePreviewScreen, type QuotePrintData } from "./QuotePrintView";
-import { EXCEL_ONLY_NO_SIGNED_PDF_TEXT, type QuotePrintSignedPdf } from "./quote-attachment-files";
+import { type QuotePrintSignedPdf } from "./quote-attachment-files";
 import {
   QUOTE_EXCEL_PREVIEW_TEXT,
   type ExcelOnlyPreviewView,
@@ -61,7 +61,7 @@ const EXCEL_ONLY: QuotePrintData = {
   manualSupplyAmount: "3500000",
 };
 
-const SAVED_PDF: QuotePrintSignedPdf = { kind: "saved", id: "att-pdf", originalFileName: "결재본.pdf" };
+const SAVED_PDF: QuotePrintSignedPdf = { id: "att-pdf", originalFileName: "결재본.pdf" };
 
 const PNG_DATA_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -185,12 +185,17 @@ describe("읽는 중 — 바깥 조각이 처음 그리는 모습", () => {
     assert.ok(html.includes(">결재 PDF 보기</button>"), html);
   });
 
-  test("🔴 저장 전 새 견적서인데 **고른 엑셀이 없다** → 「저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다」 + 결재 PDF 칸", () => {
-    const html = renderView({ quoteId: null, onClose: () => {}, signedPdf: { kind: "pending", fileName: "대기.pdf" } });
+  /**
+   * 🔴 2026-12-14 — 그 전에는 이 자리에서 **새 견적서가 들고 있는 결재 PDF**(pending)를 넣고
+   * 「골라 둔 결재 PDF(…)는 [저장]하면 올라갑니다」를 재었다. 결재 견적서 PDF 칸은 고를 수
+   * 없게 됐으므로 그 상태 자체가 만들어지지 않는다 — 재는 것은 **엑셀 쪽이 그대로인가**와
+   * 결재 PDF 이야기가 한 줄도 없는가 둘이다.
+   */
+  test("🔴 저장 전 새 견적서인데 **고른 엑셀이 없다** → 「저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다」, 결재 PDF 이야기는 없다", () => {
+    const html = renderView({ quoteId: null, onClose: () => {}, signedPdf: null });
     assert.ok(html.includes("저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다"), html);
     assert.ok(!html.includes(QUOTE_EXCEL_PREVIEW_TEXT.LOADING), "그릴 파일이 없는데 부르러 갔다");
-    assert.ok(html.includes("골라 둔 결재 PDF(대기.pdf)는 [저장]하면 올라갑니다"), html);
-    assert.ok(!html.includes(">결재 PDF 보기</button>"), "올라가지 않은 PDF 로는 바꿔 볼 수 없다");
+    assert.ok(!html.includes("결재"), "안 붙은 장인데 결재 PDF 이야기가 남았다");
   });
 
   /**
@@ -221,11 +226,17 @@ describe("읽는 중 — 바깥 조각이 처음 그리는 모습", () => {
   });
 
 
-  test("엑셀이 없다고 이미 알면 부르지 않고 「엑셀 없음」 — 결재 PDF 칸과 함께", () => {
+  test("엑셀이 없다고 이미 알면 부르지 않고 「엑셀 없음」 — 결재 PDF 가 **붙어 있으면** 그 칸과 함께", () => {
     const html = renderView({ hasExcel: false });
     assert.ok(html.includes(QUOTE_EXCEL_PREVIEW_TEXT.EXCEL_NOT_ATTACHED), html);
     assert.ok(html.includes('data-excel-preview-failure="EXCEL_NOT_ATTACHED"'), html);
     assert.ok(html.includes("download?view=full"), "볼 것이 하나라도 있게 결재 PDF 칸을 보인다");
+
+    // 🔴 2026-12-14 — 안 붙은 장은 칸 없이 **실패 문장만**. 「왜 안 보이는지」는 그대로 보인다.
+    const noPdf = renderView({ hasExcel: false, signedPdf: null });
+    assert.ok(noPdf.includes(QUOTE_EXCEL_PREVIEW_TEXT.EXCEL_NOT_ATTACHED), noPdf);
+    assert.ok(noPdf.includes('data-excel-preview-failure="EXCEL_NOT_ATTACHED"'), noPdf);
+    assert.ok(!noPdf.includes("결재"), "안 붙은 장인데 결재 PDF 이야기가 남았다");
   });
 });
 
@@ -295,11 +306,17 @@ describe("성공 — 붙인 엑셀의 인쇄 모양", () => {
     assert.ok(centered.includes("margin: 0 auto;\n  /* 칸마다의"), "가로 가운데 엑셀은 가운데");
   });
 
-  test("결재 PDF 가 없으면 바꿔 보는 단추가 없고, 사용자가 정한 문장을 한 줄로", () => {
+  /**
+   * 🔴 2026-12-14 — 그 전에는 여기서 「결재 PDF 가 아직 없습니다 — …」 한 줄을 재었다. 그
+   * 칸은 새로 올릴 수 없게 됐으므로 그 줄은 **사람이 할 수 있는 일을 가리키지 못한다.**
+   * 🔵 격자 · [인쇄 · PDF로 저장]이 그대로라는 것을 같이 재서, 「엑셀 쪽까지 지웠다」가
+   * 조용히 통과하지 않게 한다.
+   */
+  test("🔴 결재 PDF 가 안 붙었으면 — 그 이야기가 한 줄도 없다, 엑셀 모양과 인쇄는 그대로", () => {
     const none = renderScreen({ signedPdf: null });
-    assert.ok(!none.includes(">결재 PDF 보기</button>"), none);
-    assert.ok(none.includes(EXCEL_ONLY_NO_SIGNED_PDF_TEXT), none);
+    assert.ok(!none.includes("결재"), none);
     assert.ok(none.includes(">인쇄 · PDF로 저장</button>"), none);
+    assert.ok(none.includes('class="qxp-table"') && none.includes("견 적 서"), none);
   });
 });
 
@@ -336,10 +353,18 @@ describe("🔴 실패 셋 — 실패 문장과 함께 결재 PDF 를 보인다",
     });
   }
 
-  test("결재 PDF 도 없으면 — 실패 문장과 결재 PDF 칸의 「없음」 문장", () => {
-    const html = renderScreen({ excel: cases[0].excel, signedPdf: null });
-    assert.ok(html.includes(cases[0].expected), html);
-    assert.ok(html.includes(EXCEL_ONLY_NO_SIGNED_PDF_TEXT), html);
+  /**
+   * 🔴 2026-12-14 — 실패 셋 **전부**를 다시 돌린다. 「볼 것이 하나라도 있게」 보이던 빈 결재
+   * PDF 칸은 사라지고, 사람이 고치러 갈 수 있는 **실패 문장만** 남는다. 하나만 재면 .xls 는
+   * 고쳤는데 엑셀 없음은 안 고친 날에도 통과한다.
+   */
+  test("🔴 결재 PDF 도 없으면 — 실패 문장만 남고 결재 PDF 칸은 서지 않는다", () => {
+    for (const { name, excel, expected } of cases) {
+      const html = renderScreen({ excel, signedPdf: null });
+      assert.ok(html.includes('role="alert"') && html.includes(expected), `${name}: ${html}`);
+      assert.ok(!html.includes("결재"), `${name}: 안 붙은 장인데 결재 PDF 이야기가 남았다`);
+      assert.ok(!html.includes("인쇄 · PDF로 저장"), `${name}: ${html}`);
+    }
   });
 });
 

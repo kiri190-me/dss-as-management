@@ -8,7 +8,6 @@ import {
 } from "@/lib/domain/attachment-category";
 import { isLegacyXlsFileName } from "./quote-excel-parse";
 import {
-  EXCEL_ONLY_NO_SIGNED_PDF_TEXT,
   QUOTE_ATTACHMENT_SLOTS,
   QUOTE_EXCEL_LEGACY_XLS_NOTICE,
   checkQuoteAttachmentFile,
@@ -646,7 +645,7 @@ describe("목록 표시", () => {
 describe("미리보기의 재료", () => {
   test("인쇄 화면 — 결재 PDF 칸의 파일과 엑셀이 붙어 있는가", () => {
     assert.deepEqual(excelOnlyPrintAttachments({ SIGNED_QUOTE_PDF: SERVER_FILE, QUOTE_EXCEL: null }), {
-      signedPdf: { kind: "saved", id: "server-1", originalFileName: "결재.pdf" },
+      signedPdf: { id: "server-1", originalFileName: "결재.pdf" },
       hasExcel: false,
     });
     assert.deepEqual(excelOnlyPrintAttachments({ SIGNED_QUOTE_PDF: null, QUOTE_EXCEL: SERVER_FILE }), {
@@ -655,25 +654,26 @@ describe("미리보기의 재료", () => {
     });
   });
 
-  test("편집 화면의 겹쳐 뜬 미리보기 — 올라간 것이 먼저, 새 견적서면 들고 있는 것", () => {
-    assert.deepEqual(signedPdfForPreview({ isNewQuote: false, slot: JUST_UPLOADED, pendingFileName: "x.pdf" }), {
-      kind: "saved",
-      id: "new-1",
-      originalFileName: "새 결재.pdf",
-    });
-    assert.deepEqual(signedPdfForPreview({ isNewQuote: true, slot: null, pendingFileName: "x.pdf" }), {
-      kind: "pending",
-      fileName: "x.pdf",
-    });
-    // 수정 화면에서 못 올리고 들고 있는 파일은 「올라갈 것」이 아니다.
-    assert.equal(signedPdfForPreview({ isNewQuote: false, slot: null, pendingFileName: "x.pdf" }), null);
+  test("편집 화면의 겹쳐 뜬 미리보기 — 칸에 붙어 있는 것, 비었으면 null", () => {
+    assert.deepEqual(signedPdfForPreview(JUST_UPLOADED), { id: "new-1", originalFileName: "새 결재.pdf" });
+    assert.equal(signedPdfForPreview(null), null);
   });
 
-  test("🔴 결재 PDF 가 없을 때의 문장은 붙인 엑셀이 있는 칸을 가리킨다 — 없어진 받기가 아니라", () => {
-    assert.equal(
-      EXCEL_ONLY_NO_SIGNED_PDF_TEXT,
-      "결재 PDF 가 아직 없습니다 — 붙인 엑셀은 견적서 수정 화면의 「수기 견적서 엑셀」 칸에서 받으세요"
-    );
-    assert.ok(!EXCEL_ONLY_NO_SIGNED_PDF_TEXT.includes("견적서 받기"), EXCEL_ONLY_NO_SIGNED_PDF_TEXT);
+  /**
+   * 🔴 2026-12-14 — 결재 견적서 PDF 칸이 **거둔 칸**이 되면서 「들고 있는 PDF(pending)」라는
+   * 재료가 사라졌다. 그 전에는 새 견적서가 골라 둔 PDF 를 미리보기에 넘겨 「[저장]하면
+   * 올라갑니다」라고 말했는데, 이제는 저장해도 올라가지 않는다(통로가 400 으로 거절한다 —
+   * 바로 위 '거둔 칸' 묶음).
+   *
+   * 재는 법은 **쓰임새**다 — 타입에서 갈래를 빼도 화면이 들고 있는 파일을 어떻게든 넘기면
+   * 같은 거짓말이 되살아나므로, 넘기는 쪽(QuoteAttachmentsSection)이 **칸만 본다**는 것을
+   * 글자로 붙잡는다. 미리보기 화면에 그 문장이 없다는 것은
+   * quote-print-excel-only.test.tsx 가 그려 본다.
+   */
+  test("🔴 결재 PDF 는 **올라간 것만** 미리보기로 간다 — 들고 있는 파일은 재료가 아니다", () => {
+    const section = read("src/components/quotes/QuoteAttachmentsSection.tsx");
+    assert.ok(section.includes("signedPdfForPreview(slots.SIGNED_QUOTE_PDF)"), section.slice(0, 200));
+    // 🔵 `[^)]` 는 줄바꿈도 먹는다 — 여러 줄로 적은 객체 인자도 걸린다(/s 는 이 tsconfig 에서 못 쓴다).
+    assert.ok(!/signedPdfForPreview\([^)]*pending/.test(section), "들고 있는 파일을 미리보기에 넘긴다");
   });
 });

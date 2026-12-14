@@ -28,7 +28,6 @@ import { quoteSupplyAmountOf } from "@/lib/domain/quote-list";
    문서의 칸이 갈린다(server/services/quote-workbook.ts 도 이 함수로 고른다). */
 import { quoteTemplateKey, type QuoteTemplateKey } from "@/lib/domain/quote-template-variant";
 import {
-  EXCEL_ONLY_NO_SIGNED_PDF_TEXT,
   quoteAttachmentDownloadUrl,
   quoteAttachmentViewUrl,
   type QuotePrintSignedPdf,
@@ -822,11 +821,17 @@ const EXCEL_ONLY_PRIMARY_BUTTON_CLASS =
  *     새 견적서(id 없음)는 「저장한 뒤 엑셀 모양으로 미리 볼 수 있습니다」.
  *   · .xls 는 그리지 않는다(사용자 결정 1) — 까닭과 붙인 엑셀이 어디 있는지를 알린다.
  *
- * ── 결재 PDF 와의 관계 (2026-09-16 사용자 결정 2) ───────────────────────────
+ * ── 결재 PDF 와의 관계 (2026-09-16 사용자 결정 2 · 2026-12-14) ─────────────────
  * **엑셀 모양이 먼저다.** 결재 PDF 가 올라가 있으면 도구모음의 [결재 PDF 보기]로 아래의
- * 결재 PDF 칸으로 바꿔 보고, 거기서 [엑셀 모양 보기]로 돌아온다. 없으면 단추가 없다. 엑셀을
- * 못 그리면 실패 문장과 함께 결재 PDF 칸을 보인다 — 볼 것이 하나라도 있게. 가르는 표는
+ * 결재 PDF 칸으로 바꿔 보고, 거기서 [엑셀 모양 보기]로 돌아온다. 엑셀을 못 그리면 실패
+ * 문장과 함께 그 칸을 보인다 — 볼 것이 하나라도 있게. 가르는 표는
  * quote-print-excel-preview.ts 의 excelOnlyPreviewLayout 하나다.
+ *
+ * 🔴 **결재 PDF 가 붙어 있지 않은 장에서는 그 이야기를 한 줄도 하지 않는다**(2026-12-14) —
+ * 단추도, 칸도, 요약표의 「결재 PDF」 줄도 없다. 그 칸은 새로 올릴 수 없게 됐으므로(결재
+ * 견적서 PDF 는 거둔 칸이다 — domain/attachment-category.ts) 「아직 없습니다」는 사람이 할 수
+ * 있는 일을 가리키지 못한다. 🔴 **엑셀을 못 그린 까닭은 그대로 보인다** — 없앤 것은 결재 PDF
+ * 쪽뿐이다.
  *
  * 돌아가는 자리는 위 QuotePrintView 의 도구모음과 **같은 기준**이다 — `onClose` 를 받았으면
  * 겹쳐 뜬 미리보기라 닫기 단추, 아니면 독립 페이지라 `backHref` 링크(그 까닭은 위 주석).
@@ -959,16 +964,16 @@ export function ExcelOnlyQuotePreviewScreen({
     // 금액을 알 수 없으면 「—」 — 0 으로 접지 않는다(0 은 무상 견적이라는 실제 값이다).
     ["공급가액", supply === null ? "— (아직 적지 않았습니다)" : `${won(supply)} (V.A.T. 별도)`],
   ];
-  // 결재 PDF 칸이 안 보이는 동안에는 한 줄로 그 사정을 적는다 — 없으면 사용자 결정(2026-09-15) 문장.
-  if (!layout.showPdfPanel) {
-    rows.push([
-      "결재 PDF",
-      signedPdf?.kind === "saved"
-        ? `${signedPdf.originalFileName} — [결재 PDF 보기]로 볼 수 있습니다`
-        : signedPdf?.kind === "pending"
-          ? `골라 둔 결재 PDF(${signedPdf.fileName})는 [저장]하면 올라갑니다`
-          : EXCEL_ONLY_NO_SIGNED_PDF_TEXT,
-    ]);
+  /**
+   * 결재 PDF 가 **붙어 있는데** 칸이 아직 안 보이는 동안(= 엑셀 모양 화면)에만 한 줄로 그
+   * 사정을 적는다.
+   *
+   * 🔴 **안 붙은 장에는 이 줄이 아예 없다**(2026-12-14 — 그 전에는 「아직 없습니다 …」가
+   * 들어갔다). 머리말의 '결재 PDF 와의 관계'. 줄을 지우지 않고 문장만 비우면 요약표에 빈
+   * 줄이 서서 「무언가 있어야 하는데 안 보인다」로 읽힌다.
+   */
+  if (signedPdf !== null && !layout.showPdfPanel) {
+    rows.push(["결재 PDF", `${signedPdf.originalFileName} — [결재 PDF 보기]로 볼 수 있습니다`]);
   }
 
   return (
@@ -1028,49 +1033,46 @@ export function ExcelOnlyQuotePreviewScreen({
 
       {layout.showExcel ? <ExcelOnlyExcelArea state={excel} /> : null}
 
-      {layout.showPdfPanel ? (
-      <section
-        aria-label="결재 견적서 PDF"
-        className="rounded-lg border border-zinc-200 bg-white p-4 print:hidden dark:border-zinc-800 dark:bg-zinc-900"
-      >
-        <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">결재 견적서 PDF</h2>
-        {signedPdf?.kind === "saved" ? (
-          <>
-            <p className="mt-2 break-all text-sm text-zinc-800 dark:text-zinc-200">{signedPdf.originalFileName}</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <a
-                href={quoteAttachmentViewUrl(signedPdf.id)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={EXCEL_ONLY_PRIMARY_BUTTON_CLASS}
-              >
-                결재 PDF 보기 (새 탭)
-              </a>
-              <a href={quoteAttachmentDownloadUrl(signedPdf.id)} className={EXCEL_ONLY_BUTTON_CLASS}>
-                내려받기
-              </a>
-            </div>
-            <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-              보안 설정상 이 화면 안에 끼워 보일 수 없어 새 탭에서 엽니다 — 그 화면에서 인쇄 · 저장할 수 있습니다.
+      {/* 🔴 **붙어 있는 장에만 서는 칸**이다(2026-12-14) — `showPdfPanel` 이 참이라는 것이 곧
+          「결재 PDF 가 올라가 있다」이다(excelOnlyPreviewLayout 의 맨 앞 갈림). `signedPdf` 를
+          한 번 더 보는 것은 그 사실을 타입으로 좁히려는 것이지 다른 갈래가 있어서가 아니다 —
+          비어 있을 때 적던 「아직 없습니다」 · 「[저장]하면 올라갑니다」는 걷어냈다. */}
+      {layout.showPdfPanel && signedPdf !== null ? (
+        <section
+          aria-label="결재 견적서 PDF"
+          className="rounded-lg border border-zinc-200 bg-white p-4 print:hidden dark:border-zinc-800 dark:bg-zinc-900"
+        >
+          <h2 className="text-sm font-medium text-zinc-900 dark:text-zinc-50">결재 견적서 PDF</h2>
+          <p className="mt-2 break-all text-sm text-zinc-800 dark:text-zinc-200">{signedPdf.originalFileName}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <a
+              href={quoteAttachmentViewUrl(signedPdf.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={EXCEL_ONLY_PRIMARY_BUTTON_CLASS}
+            >
+              결재 PDF 보기 (새 탭)
+            </a>
+            <a href={quoteAttachmentDownloadUrl(signedPdf.id)} className={EXCEL_ONLY_BUTTON_CLASS}>
+              내려받기
+            </a>
+          </div>
+          <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+            보안 설정상 이 화면 안에 끼워 보일 수 없어 새 탭에서 엽니다 — 그 화면에서 인쇄 · 저장할 수 있습니다.
+          </p>
+          {/* 🔴 결재 PDF 는 붙었는데 엑셀이 없는 장 — 이 칸 안에 남는다(2026-12-14). 결재 PDF 가
+              없는 장에서는 이 칸째로 서지 않지만, 거기서는 엑셀 쪽의 실패 문장(role=alert)이
+              같은 말을 더 자세히 한다(ExcelOnlyExcelArea 의 EXCEL_NOT_ATTACHED). */}
+          {hasExcel === false ? (
+            <p
+              role="alert"
+              className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+            >
+              수기 견적서 엑셀도 아직 붙지 않았습니다 — 견적서 수정 화면의 「수기 견적서 엑셀」 칸에 붙여야 이 장에
+              견적서 파일이 생깁니다.
             </p>
-          </>
-        ) : signedPdf?.kind === "pending" ? (
-          <p className="mt-2 break-all text-sm text-zinc-700 dark:text-zinc-300">
-            골라 둔 결재 PDF({signedPdf.fileName})는 [저장]하면 올라갑니다 — 올린 뒤에 여기서 볼 수 있습니다.
-          </p>
-        ) : (
-          <p className="mt-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">{EXCEL_ONLY_NO_SIGNED_PDF_TEXT}</p>
-        )}
-        {hasExcel === false ? (
-          <p
-            role="alert"
-            className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
-          >
-            수기 견적서 엑셀도 아직 붙지 않았습니다 — 견적서 수정 화면의 「수기 견적서 엑셀」 칸에 붙여야 이 장에
-            견적서 파일이 생깁니다.
-          </p>
-        ) : null}
-      </section>
+          ) : null}
+        </section>
       ) : null}
     </div>
   );

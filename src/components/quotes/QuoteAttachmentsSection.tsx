@@ -342,11 +342,10 @@ export function useQuoteAttachments({
         attachedName: slots.QUOTE_EXCEL?.originalFileName ?? null,
       })
     ),
-    signedPdfForPreview: signedPdfForPreview({
-      isNewQuote,
-      slot: slots.SIGNED_QUOTE_PDF,
-      pendingFileName: pending.SIGNED_QUOTE_PDF?.name ?? null,
-    }),
+    // 🔴 올라가 있는 것만 넘긴다(2026-12-14) — 결재 PDF 칸은 고를 수 없게 됐으므로 들고
+    // 있는 파일(pending)이라는 재료 자체가 없어졌다(quote-attachment-files.ts 의
+    // QuotePrintSignedPdf 주석).
+    signedPdfForPreview: signedPdfForPreview(slots.SIGNED_QUOTE_PDF),
     pickFile,
     retry,
     clearPending,
