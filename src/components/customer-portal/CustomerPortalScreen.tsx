@@ -15,6 +15,7 @@ import {
   type CustomerPortalForm,
   type PortalSystemField,
 } from "@/lib/domain/customer-portal-forms";
+import { portalTargetDateNoteLine } from "@/lib/domain/customer-portal-target-date-note";
 import CustomerFormExportPanel from "./CustomerFormExportPanel";
 import PassSlipOcrPanel, {
   PassSlipRowNotice,
@@ -888,6 +889,52 @@ function systemValueOf(item: CustomerPortalItem, field: PortalSystemField): stri
 }
 
 /**
+ * 비고 칸 아래에 **함께 나갈 글자**를 미리 보이는 줄 (2026-12-14).
+ *
+ * 🔴 입력창이 아니다 — 사람이 칠 수 없고, 저장되지도 않는다. 여기 보이는 글자는
+ * 내보내기가 비고 칸에 **덧붙일** 줄 그대로다(domain/customer-portal-target-date-note.ts
+ * 의 같은 함수에서 나온다).
+ *
+ * ⚠️ **폭을 입력창(`w-48`)에 묶어 둔다.** 이 표의 칸에 무언가 더했더니 그 열이
+ * 넓어지고 밀린 폭을 마지막 열이 뒤집어써 글자가 세로로 쪼개진 적이 있다(사용자 지적
+ * 2026-10-01 — 위 Cell 주석). 아래로만 자라게 한다.
+ */
+function NoteTargetDateLine({ text }: { text: string }) {
+  return (
+    <p className="mt-1 w-48 text-xs leading-snug">
+      <span className="block text-[11px] text-zinc-400">엑셀 비고에 함께 나감</span>
+      <span className="block whitespace-pre-line text-zinc-600">{text}</span>
+    </p>
+  );
+}
+
+/**
+ * 미리 보이는 줄이 따라야 할 **현 진행 상황** — 지금 화면의 값이다.
+ *
+ * 🔴 **고르개를 바꾸면 바로 따라 바뀐다**(저장 전에도). 사람이 「수리 중」으로 바꾼
+ * 순간 「그러면 무엇이 고객에게 나가는가」가 보여야 하고, 아직 저장되지 않았다는
+ * 사실은 줄 색(노랑)과 저장 줄이 이미 말하고 있다.
+ *
+ * 🔴 **고른 것이 없을 때만** 서버에서 온 이름을 본다. 고객 안내 상태 목록은 화면에
+ * **켜진 것만** 내려오므로(page.tsx 의 listActiveStatusOptions), 누가 그 상태를
+ * 비활성으로 내려 두면 이 줄의 고르개는 「- 정하지 않음」이 되지만 **엑셀에는 여전히
+ * 그 상태 이름이 나간다**(내보내기는 DB 의 이름을 읽는다). 그때 미리보기만 사라지면
+ * 화면과 파일이 갈린다 — 이 파일이 지키는 규율이 바로 그 반대다.
+ *
+ * 🔴 다만 사람이 **일부러 「정하지 않음」으로 바꾼** 줄은 서버 이름을 보지 않는다
+ * (`baseline` 과 달라진 줄). 저장하면 상태가 없어질 줄이다.
+ */
+function previewStatusLabelOf(
+  view: PortalRowView,
+  statusOptions: { id: string; label: string }[]
+): string | null {
+  if (view.optionId !== "") {
+    return statusOptions.find((option) => option.id === view.optionId)?.label ?? null;
+  }
+  return view.optionId === view.baseline.optionId ? view.item.statusLabel : null;
+}
+
+/**
  * 표의 한 줄.
  *
  * 🔴 **자기 상태를 갖지 않는다.** 고친 값은 화면(CustomerPortalScreen)이 한곳에
@@ -968,26 +1015,48 @@ function FormItemRow({
                 )}
               </td>
             );
-          case "NOTE":
+          case "NOTE": {
+            /*
+             * 🔴 **비고 칸에 나가는 글자는 입력창의 글자만이 아니다**(2026-12-14).
+             * 현 진행 상황이 네 가지(수리 대기 · 수리 중 · 수리 완료 · 출하대기) 중
+             * 하나면 그 건의 **사내 목표 완료일**이 한 줄 더 붙어 고객사 엑셀로 나간다.
+             *
+             * 🔴 **입력창에는 넣지 않는다.** 넣으면 그대로 저장되어 사람이 친 비고
+             * (`repair_case_customer_status.note`)에 들어가 버리고, 날짜를 고치거나
+             * 상태가 바뀌어도 그 글자가 남는다. 그래서 **입력창 아래에 보여 주기만** 한다
+             * (domain/customer-portal-target-date-note.ts 머리말).
+             *
+             * 🔴 그러면서도 **화면과 고객사 엑셀은 같은 글자**여야 한다 — 이 파일과
+             * queries/customer-portal.ts 가 함께 지키는 규율이다. 담당자가 본 표와
+             * 저장된 파일이 갈리면 아무도 눈치채지 못한 채 굳는다.
+             */
+            const targetDateLine = portalTargetDateNoteLine({
+              statusLabel: previewStatusLabelOf(view, statusOptions),
+              internalTargetShipmentDate: item.internalTargetShipmentDate,
+            });
             return (
               <td key={column.key} className="px-3 py-2">
                 {pending ? (
                   <span className="text-zinc-400">-</span>
                 ) : (
-                  <input
-                    value={view.note}
-                    disabled={!canEdit}
-                    maxLength={1000}
-                    aria-label={column.label}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      onEdit(rowKey, (draft) => ({ ...draft, note: next }));
-                    }}
-                    className="h-9 w-48 rounded border border-zinc-300 px-2 text-sm disabled:bg-zinc-100"
-                  />
+                  <>
+                    <input
+                      value={view.note}
+                      disabled={!canEdit}
+                      maxLength={1000}
+                      aria-label={column.label}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        onEdit(rowKey, (draft) => ({ ...draft, note: next }));
+                      }}
+                      className="h-9 w-48 rounded border border-zinc-300 px-2 text-sm disabled:bg-zinc-100"
+                    />
+                    {targetDateLine ? <NoteTargetDateLine text={targetDateLine} /> : null}
+                  </>
                 )}
               </td>
             );
+          }
           case "MANUAL": {
             const value = values[column.key] ?? "";
             const slashWhenEmpty = column.emptyMark === "SLASH" && !value;

@@ -208,6 +208,10 @@ function item(overrides: Partial<PortalExportItem> = {}): PortalExportItem {
     customerRequestedDueDate: "2026-10-10",
     statusLabel: "수리 진행 중",
     statusNote: "비고",
+    // 🔴 이 묶음의 기본 줄에는 **목표 완료일이 붙지 않는다**(2026-12-14). 날짜를
+    //    비워 두어 아래 시험들이 전부 「비고 = 사람이 친 글 한 줄」을 보던 그대로
+    //    남는다. 붙는 자리는 맨 아래 묶음이 따로 만든다.
+    internalTargetShipmentDate: null,
     formValues: {},
     ...overrides,
   };
@@ -1198,5 +1202,80 @@ describe("🔴 견적서 번호 열은 **열 전체가** 가운데다 (2026-10-0
       assert.match(xfOfCell(bytes, sheetXml, `${quoteColumn}${row}`), /\shorizontal="center"/);
     }
     assert.equal(cellXfs(bytes).length, XFS_BEFORE.length + 1, "줄마다 사본이 생겼다");
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 비고 칸의 **둘째 줄** — 사내 목표 완료일이 엑셀에서 어떻게 보이는가 (2026-12-14)
+ * ============================================================================
+ * 쓰는 분 개선요청(2026-12-14)으로, 현 진행 상황이 네 가지 중 하나면 비고 칸에 사내
+ * 목표 완료일이 한 줄 더 붙는다. 값으로 도는 부분은 unit 목록의
+ * domain/customer-portal-target-date-note.test.ts 와 customer-portal-export.test.ts 가
+ * 다 재므로, 여기서 못 박는 것은 **엑셀 칸에서 두 줄로 보이는가** 하나다.
+ *
+ * 🔴 줄바꿈으로 잇기로 정한 근거가 바로 이 시험이다. 「자동 줄 바꿈」이 꺼진 칸에
+ * 줄바꿈을 넣으면 **값은 멀쩡한데 사람 눈에는 첫 줄만 보인다**(이 파일 머리말) —
+ * 그러면 담당자도 고객사도 날짜를 못 본 채 파일이 오간다. 그 서식 사본은 견적서 번호
+ * 열 전용이 아니라 **줄바꿈이 든 모든 칸**에 걸린다는 것까지 여기서 잰다.
+ * ============================================================================
+ */
+describe("🔴 비고 칸에 붙는 사내 목표 완료일 — 엑셀에서 두 줄로 보인다 (2026-12-14)", () => {
+  const noteIndex = ICD_FORM.columns.findIndex((column) => column.kind === "NOTE");
+  const noteColumn = columnAt(noteIndex);
+  const TWO_LINE_NOTE = "부품 입고 대기 중\n목표 완료일 : 2026-12-20";
+
+  /** ICD 표에 줄 하나. 자료 줄은 6행이다(머리글 5행). */
+  const icdWith = (overrides: Partial<PortalExportItem>): Buffer =>
+    buildCustomerPortalExportWorkbook({
+      previousBytes: icdWorkbook(),
+      form: ICD_FORM,
+      spec: ICD_SPEC,
+      rows: buildPortalExportRows(ICD_FORM, [item(overrides)]),
+      stamp: STAMP,
+      today: TODAY,
+    }).bytes;
+
+  const carrying = {
+    statusLabel: "수리 중",
+    statusNote: "부품 입고 대기 중",
+    internalTargetShipmentDate: "2026-12-20",
+  } as const;
+
+  test("🔵 먼저 — ICD 표에 비고 열이 있다(아래가 그 칸을 본다)", () => {
+    assert.notEqual(noteIndex, -1, "비고 열이 없어졌다 — 아래 단언이 전부 뜻을 잃는다");
+  });
+
+  test("한 칸에 **두 줄**로 들어간다 — 사람이 친 글이 첫 줄이다", () => {
+    const { grid } = gridOf(icdWith(carrying), ICD_SHEET_NAME);
+    const cell = grid.cells(6).get(noteColumn);
+    assert.equal(cell?.kind, "text", "글자 칸이 아니다 — 날짜나 숫자로 적혔다");
+    assert.equal(cell?.kind === "text" ? cell.text : null, TWO_LINE_NOTE);
+  });
+
+  test("🔴 그 칸의 서식에 「자동 줄 바꿈」이 켜져 있다 — 안 켜면 첫 줄만 보인다", () => {
+    const bytes = icdWith(carrying);
+    const { sheetXml } = gridOf(bytes, ICD_SHEET_NAME);
+    assert.match(xfOfCell(bytes, sheetXml, `${noteColumn}6`), /\swrapText="1"/);
+  });
+
+  test("안 붙는 줄은 한 줄이고 줄 바꿈도 안 켜진다 — 「언제나 켜져서」 통과한 것이 아니다", () => {
+    const bytes = icdWith({ statusLabel: "점검중", statusNote: "부품 입고 대기 중" });
+    const { sheetXml, grid } = gridOf(bytes, ICD_SHEET_NAME);
+    const cell = grid.cells(6).get(noteColumn);
+    assert.equal(cell?.kind === "text" ? cell.text : null, "부품 입고 대기 중");
+    assert.equal(
+      /\swrapText="1"/.test(xfOfCell(bytes, sheetXml, `${noteColumn}6`)),
+      false,
+      "붙지도 않았는데 줄 바꿈이 켜졌다"
+    );
+  });
+
+  test("🔴 서식 사본은 맨 뒤에 하나만 붙는다 — 양식이 쓰던 번호는 밀리지 않는다", () => {
+    const bytes = icdWith(carrying);
+    const after = cellXfs(bytes);
+    assert.deepEqual(after.slice(0, XFS_BEFORE.length), XFS_BEFORE, "있던 서식이 바뀌거나 밀렸다");
+    const stylesXml = ZipArchive.fromBuffer(bytes).readText(STYLES_PART_NAME);
+    assert.equal(Number(/<cellXfs\b[^>]*\scount="(\d+)"/.exec(stylesXml)?.[1]), after.length);
   });
 });

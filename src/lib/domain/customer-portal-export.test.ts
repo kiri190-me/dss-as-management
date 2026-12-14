@@ -16,7 +16,11 @@ import {
   type PortalExportCell,
   type PortalExportItem,
 } from "./customer-portal-export";
-import { CUSTOMER_PORTAL_FORMS, findPortalFormById } from "./customer-portal-forms";
+import {
+  CUSTOMER_PORTAL_FORMS,
+  findPortalFormById,
+  type CustomerPortalForm,
+} from "./customer-portal-forms";
 import { DUE_DATE_FROM_DOMESTIC_ORDER_SHORT_LABEL } from "./requested-due-date-link";
 
 /*
@@ -44,6 +48,14 @@ function item(overrides: Partial<PortalExportItem> = {}): PortalExportItem {
     customerRequestedDueDate: "2026-10-10",
     statusLabel: "수리 진행 중",
     statusNote: "비고 한 줄",
+    /*
+     * 🔴 **일부러 채워 둔다**(2026-12-14). 이 값이 비고로 나가는 것은 현 진행 상황이
+     * 네 가지(수리 대기 · 수리 중 · 수리 완료 · 출하대기) 중 하나일 때뿐인데, 이
+     * 기본 줄의 상태 「수리 진행 중」은 그 넷이 아니다 — 그래서 **채워 두어도 어느
+     * 칸에도 안 나가는 것**이 이 묶음 전체의 기본값이고, 그 사실을 아래 묶음이
+     * 따로 못 박는다. 비워 두면 「날짜가 없어서」 안 나간 것인지 가릴 수 없다.
+     */
+    internalTargetShipmentDate: "2026-10-31",
     formValues: {},
     ...overrides,
   };
@@ -391,5 +403,138 @@ describe("🔴 납품 요청일 — 고른 날짜가 그대로 엑셀 칸이 된
         `${formId} 줄이 납품 요청일 값에 따라 달라진다`
       );
     }
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 비고 칸 — 네 상태의 줄에는 **사내 목표 완료일**이 한 줄 더 붙는다 (2026-12-14)
+ * ============================================================================
+ * 쓰는 분 개선요청(2026-12-14). 판정과 문구 자체는
+ * domain/customer-portal-target-date-note.test.ts 가 값으로 다 재므로, 여기서 재는
+ * 것은 **그 글자가 엑셀 칸이 되기까지**다:
+ *
+ *  ① 🔴 **글자 칸이 된다** — 날짜 칸이 아니다. `textOrEmpty` 는 줄 전체가
+ *     `YYYY-MM-DD` 일 때만 날짜로 알리는데(ISO_DATE), 이 값에는 머리말과 줄바꿈이
+ *     섞여 있다. 날짜로 나가면 그 칸의 서식에 먹혀 1900년대 숫자로 보인다.
+ *  ② 🔴 **세 양식 **모두**에 나간다** — 비고 열은 ICD · INVENIA · JUSUNG 에 다 있다.
+ *     한 곳만 빠지면 그 고객사만 조용히 못 받는다.
+ *  ③ 🔴 **비고 열 말고는 한 칸도 안 바뀐다.**
+ *  ④ 🔴 날짜가 없거나 네 상태 밖이면 **있던 그대로**다.
+ * ============================================================================
+ */
+describe("🔴 비고 — 네 상태의 줄에 사내 목표 완료일이 붙는다 (2026-12-14)", () => {
+  const noteCellAt = (form: CustomerPortalForm, row: PortalExportCell[]) =>
+    row[form.columns.findIndex((column) => column.kind === "NOTE")];
+
+  test("🔵 먼저 — 세 양식 모두에 비고 열이 하나씩 있다(아래가 잴 것이 있다)", () => {
+    for (const form of CUSTOMER_PORTAL_FORMS) {
+      const noteColumns = form.columns.filter((column) => column.kind === "NOTE");
+      assert.equal(noteColumns.length, 1, `${form.id} 의 비고 열이 ${noteColumns.length}개다`);
+    }
+  });
+
+  test("🔴 ①② 세 양식 모두 — 사람이 친 글 **뒤에** 줄바꿈으로 붙고, 칸은 **글자**다", () => {
+    for (const form of CUSTOMER_PORTAL_FORMS) {
+      const row = buildPortalExportRow(
+        form,
+        item({
+          statusLabel: "수리 중",
+          statusNote: "부품 입고 대기 중",
+          internalTargetShipmentDate: "2026-12-20",
+        }),
+        1
+      );
+      assert.deepEqual(noteCellAt(form, row), {
+        kind: "text",
+        text: "부품 입고 대기 중\n목표 완료일 : 2026-12-20",
+      });
+    }
+  });
+
+  test("🔴 ① 비고가 비어 날짜 줄만 남아도 **날짜 칸이 아니라 글자 칸**이다", () => {
+    const form = findPortalFormById("ICD")!;
+    const row = buildPortalExportRow(
+      form,
+      item({ statusLabel: "수리 완료", statusNote: null, internalTargetShipmentDate: "2026-12-20" }),
+      1
+    );
+    assert.deepEqual(noteCellAt(form, row), { kind: "text", text: "목표 완료일 : 2026-12-20" });
+  });
+
+  test("🔴 운영 글자의 공백이 어떻든 붙는다 — 「수리 대기」도 「수리대기」도", () => {
+    const form = findPortalFormById("JUSUNG")!;
+    for (const statusLabel of ["수리 대기", "수리대기", "출하대기", "출하 대기"]) {
+      const cell = noteCellAt(
+        form,
+        buildPortalExportRow(
+          form,
+          item({ statusLabel, statusNote: null, internalTargetShipmentDate: "2026-12-20" }),
+          1
+        )
+      );
+      assert.deepEqual(cell, { kind: "text", text: "목표 완료일 : 2026-12-20" }, `${statusLabel} 에서 빠졌다`);
+    }
+  });
+
+  test("🔴 ④ 앞 셋(점검대기 · 점검중 · PO대기중)에는 안 붙는다 — 비고가 있던 그대로다", () => {
+    const form = findPortalFormById("INVENIA")!;
+    for (const statusLabel of ["점검대기", "점검중", "PO대기중"]) {
+      const row = buildPortalExportRow(
+        form,
+        item({ statusLabel, statusNote: "비고 한 줄", internalTargetShipmentDate: "2026-12-20" }),
+        1
+      );
+      assert.deepEqual(noteCellAt(form, row), { kind: "text", text: "비고 한 줄" }, `${statusLabel} 에 붙었다`);
+    }
+  });
+
+  test("🔴 ④ 네 상태인데 날짜가 없으면 꼬리표도 없다 — 비고가 비면 빈 칸이다", () => {
+    const form = findPortalFormById("ICD")!;
+    const withNote = buildPortalExportRow(
+      form,
+      item({ statusLabel: "수리 중", statusNote: "비고 한 줄", internalTargetShipmentDate: null }),
+      1
+    );
+    assert.deepEqual(noteCellAt(form, withNote), { kind: "text", text: "비고 한 줄" });
+    const withoutNote = buildPortalExportRow(
+      form,
+      item({ statusLabel: "수리 중", statusNote: null, internalTargetShipmentDate: null }),
+      1
+    );
+    assert.deepEqual(noteCellAt(form, withoutNote), { kind: "empty" });
+  });
+
+  test("🔴 ③ 비고 말고는 한 칸도 안 바뀐다 — 날짜가 있든 없든", () => {
+    for (const form of CUSTOMER_PORTAL_FORMS) {
+      const base = item({ statusLabel: "수리 중", statusNote: "비고 한 줄" });
+      const withDate = buildPortalExportRow(
+        form,
+        { ...base, internalTargetShipmentDate: "2026-12-20" },
+        1
+      );
+      const withoutDate = buildPortalExportRow(
+        form,
+        { ...base, internalTargetShipmentDate: null },
+        1
+      );
+      const noteIndex = form.columns.findIndex((column) => column.kind === "NOTE");
+      withDate.forEach((cell, index) => {
+        if (index === noteIndex) return;
+        assert.deepEqual(cell, withoutDate[index], `${form.id} 의 ${form.columns[index].key} 칸이 달라졌다`);
+      });
+      // 🔵 짝 — 비고 칸은 **달라야** 한다. 안 그러면 위 반복문이 공짜로 통과한 것이다.
+      assert.notDeepEqual(withDate[noteIndex], withoutDate[noteIndex], `${form.id} 의 비고가 안 바뀌었다`);
+    }
+  });
+
+  test("🔴 상태를 안 정한 줄에는 붙지 않는다 — 고객 화면에 `-` 로 보이는 줄이다", () => {
+    const form = findPortalFormById("ICD")!;
+    const row = buildPortalExportRow(
+      form,
+      item({ statusLabel: null, statusNote: "비고 한 줄", internalTargetShipmentDate: "2026-12-20" }),
+      1
+    );
+    assert.deepEqual(noteCellAt(form, row), { kind: "text", text: "비고 한 줄" });
   });
 });

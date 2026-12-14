@@ -722,6 +722,19 @@ src/components/product-models/product-model-fault-part-detail.test.tsx
 # 와 같은 방법으로 원본을 글자로 읽는다.
 src/components/customer-portal/customer-portal-form-view.test.ts
 
+# 그 비고 칸에 붙는 **사내 목표 완료일**의 배선(쓰는 분 개선요청 2026-12-14). 값 판정은
+# unit 목록의 셋이 본다(domain/customer-portal-target-date-note.test.ts ·
+# customer-portal-export.test.ts · xlsx/customer-portal-export-workbook.test.ts). 여기서
+# 못 박는 것은 **값으로는 영영 못 잡는 넷**이다: 🔴 네 상태의 글자가 도메인 파일 말고
+# 어디에도 적혀 있지 않은가(두 벌이 되면 한쪽만 고쳐져 「화면에는 보이는데 파일에는 안
+# 나가는」 줄이 생기는데, 둘 다 제대로 도는 터라 아무 시험도 안 깨진다) · 🔴 사람이 치는
+# 비고 입력칸에 그 글자를 넣지 않는가(넣으면 그대로 DB 에 저장된다 — 이 기능은 DB 에 한
+# 글자도 안 쓴다) · 🔴 저장 꾸러미에 섞이지 않는가 · 화면이 「함께 나갈 글자」를 입력칸
+# **아래**에 그리는가(안 보이면 무엇이 고객에게 나가는지 모른 채 저장한다). 클라이언트
+# 컴포넌트가 서버 액션을 직접 부르고 통로는 server-only 라 통째로 그릴 수 없다 — 이웃
+# customer-portal-form-view.test.ts 와 같은 방법으로 원본을 글자로 읽는다.
+src/components/customer-portal/customer-portal-target-date-note-wiring.test.ts
+
 # 고객사 현황표 엑셀 패널(사용자 요청 2026-09-30: ① 같은 제목이면 덮어쓴다 ② [폴더 열기]가
 # 있는 곳 어디서든 도우미를 설치한다). 값 판정은 unit 목록이 본다 — 덮어쓰기 자체는
 # lib/storage/customer-portal-archive.test.ts, 설치 권한은 lib/server/quote-folder-helper.test.ts

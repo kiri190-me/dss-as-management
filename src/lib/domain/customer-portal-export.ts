@@ -4,6 +4,7 @@ import {
   type CustomerPortalForm,
   type PortalSystemField,
 } from "./customer-portal-forms";
+import { portalNoteWithTargetDate } from "./customer-portal-target-date-note";
 
 /**
  * ============================================================================
@@ -301,6 +302,16 @@ export type PortalExportCell =
 export type PortalExportItem = { [Field in PortalSystemField]: string | null } & {
   statusLabel: string | null;
   statusNote: string | null;
+  /**
+   * 🔴 **열이 아니라 비고에 섞여 나가는 값이다**(2026-12-14). 양식에는 이 칸을
+   * 가리키는 열이 없고 앞으로도 두지 않는다 — 네 상태(수리 대기 · 수리 중 · 수리
+   * 완료 · 출하대기)의 줄에서만 비고 칸의 **둘째 줄**이 된다. 판정도 문구도
+   * domain/customer-portal-target-date-note.ts 한 곳이 갖는다.
+   *
+   * 🔴 **필수 칸으로 둔다**(`?` 가 아니다). 빠뜨린 자리를 tsc 가 막아 주지 않으면
+   * 「상태는 네 가지인데 날짜가 안 붙는」 줄이 조용히 생긴다.
+   */
+  internalTargetShipmentDate: string | null;
   formValues: Record<string, string>;
 };
 
@@ -324,7 +335,8 @@ function textOrEmpty(value: string | null | undefined): PortalExportCell {
  *   SYSTEM      `PortalSystemField` 와 `CustomerPortalItem` 의 칸 이름이 **같아서** 그대로 읽는다
  *   DERIVED     partsNameFromModelName — 모르는 모델명은 빈칸(짐작해 채우지 않는다)
  *   STATUS      고객 안내 상태의 이름
- *   NOTE        비고
+ *   NOTE        비고 — 🔴 사람이 친 글 **그대로**에, 네 상태의 줄이면 사내 목표
+ *               완료일 한 줄이 아래에 붙는다(아래 NOTE 갈래)
  *   MANUAL      손으로 적은 값(readManualValues 로 «지금 양식의 칸»만 읽는다)
  *
  * ⚠️ 화면에서 빗금(`emptyMark: "SLASH"`)으로 보이는 빈 칸은 엑셀에서도 **빈 칸**이다.
@@ -347,8 +359,22 @@ export function buildPortalExportRow(
         return textOrEmpty(partsNameFromModelName(item.modelName));
       case "STATUS":
         return textOrEmpty(item.statusLabel);
+      /*
+       * 🔴 **비고는 사람이 친 글만이 아니다**(2026-12-14). 현 진행 상황이 네 가지
+       * (수리 대기 · 수리 중 · 수리 완료 · 출하대기) 중 하나면 그 건의 **사내 목표
+       * 완료일**이 한 줄 더 붙는다 — 쓰는 분 개선요청이고, 판정 · 문구 · 잇는 방식은
+       * 전부 domain/customer-portal-target-date-note.ts 가 갖는다.
+       *
+       * 🔴 **DB 에 저장된 비고는 그대로다.** 합치는 일은 여기(내보낼 때)와 화면의
+       * 미리 보이는 줄에서만 일어나고, 사람이 친 비고 칸은 한 글자도 안 바뀐다.
+       *
+       * 🔵 날짜가 섞인 글자라 `textOrEmpty` 는 이것을 **글자**로 알린다(ISO_DATE 가
+       * 줄 전체를 견주는 정규식이다) — 날짜 칸 서식에 들어가 1900년대 숫자로 보이는
+       * 일이 없다. 줄바꿈이 든 칸은 통합문서 쪽이 「자동 줄 바꿈」을 켠다
+       * (위 PortalExportCell 주석 · xlsx/customer-portal-export-workbook.ts).
+       */
       case "NOTE":
-        return textOrEmpty(item.statusNote);
+        return textOrEmpty(portalNoteWithTargetDate(item));
       case "MANUAL":
         return textOrEmpty(manual[column.key]);
     }

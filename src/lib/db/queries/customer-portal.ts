@@ -152,17 +152,24 @@ export type CustomerPortalItem = {
    * 없다.
    *
    * ⚠️ 위 customerRequestedDueDate 주석은 **그리는 자리가 없는 값을 줄마다 들려 보내지
-   * 말라**고 적고 있다(`borrowed` 를 안 싣는 까닭). 알고 어기는 것이므로 울타리를
-   * 하나 세워 둔다 — 🔴 **이 값이 실제로 실리는지를 DB 시험이 못 박는다**
-   * (queries/customer-portal-internal-target-date.integration.test.ts). 안 그러면
-   * 매핑 한 줄이 빠져도 아무 오류가 나지 않고, 비고를 붙이는 다음 조각이 「값이
-   * 비었다」를 제 버그로 읽는다.
+   * 말라**고 적고 있다(`borrowed` 를 안 싣는 까닭). 2026-12-14 에 이 값을 처음 실을
+   * 때는 **그리는 자리가 아직 없었고**, 알고 어기는 것이라 울타리로 DB 시험을 하나
+   * 세워 두었다(queries/customer-portal-internal-target-date.integration.test.ts).
+   * 🔴 **이제는 그리는 자리가 있다**(같은 날 다음 조각) — 아래 두 문단이 그 자리다.
+   * 시험은 그대로 둔다: 매핑 한 줄이 빠지면 아무 오류 없이 **날짜만 조용히 사라지고**,
+   * 「안 적힌 건이 흔한」 칸이라 사람 눈에는 그냥 빈 건으로 보인다.
    *
-   * 🔴 **이 칸 자체는 고객사 엑셀의 열이 아니다.** 엑셀은 양식이 고른 열만 적는데
-   * (domain/customer-portal-forms.ts 의 PortalSystemField) 이 칸은 그 목록에 없다 —
-   * 열로 내보내려면 이 타입이 아니라 그 union 을 고쳐야 한다. 지금 상태는 위 DB 시험의
-   * ④ 가 세 양식 모두에서 못 박는다. 🔵 domain/customer-portal-export.test.ts 로는
-   * 못 잰다 — 거기는 가짜 아이템으로 재고 있어 **진짜 줄의 모양이 달라진 날**을 못 본다.
+   * 🔴 **이 칸은 고객사 엑셀의 「열」이 아니다. 「비고 칸의 둘째 줄」이다**(2026-12-14).
+   * 엑셀은 양식이 고른 열만 적는데(domain/customer-portal-forms.ts 의 PortalSystemField)
+   * 이 칸은 그 목록에 없고 앞으로도 두지 않는다. 대신 현 진행 상황이 네 가지(수리 대기 ·
+   * 수리 중 · 수리 완료 · 출하대기) 중 하나면 비고 칸에 `목표 완료일 : YYYY-MM-DD` 가
+   * 한 줄 더 붙는다 — 판정과 문구는 domain/customer-portal-target-date-note.ts 한 곳이
+   * 갖고, 🔴 **DB 의 비고(`repair_case_customer_status.note`)는 한 글자도 안 바뀐다**
+   * (내보낼 때 합친다). 위 DB 시험의 ④ · ⑤ 가 그 둘을 함께 못 박는다.
+   *
+   * 🔵 **화면에도 같은 글자가 보인다** — 「고객 안내 현황」의 비고 입력칸 아래에 붙을
+   * 줄이 그대로 뜬다(CustomerPortalScreen.tsx). 이 파일 머리말의 「화면 표와 고객사
+   * 엑셀이 같은 글자」가 그래서 그대로 지켜진다.
    *
    * 🔴 **이웃 셋과 헷갈리지 마라.** `internal_target_inspection_completion_date` 는
    * 사내 목표 **검수** 완료일이고, `customer_requested_due_date` 는 고객이 요청한
