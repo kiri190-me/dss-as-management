@@ -39,6 +39,7 @@ import {
 } from "@/lib/domain/domestic-order-sheet-heading";
 import type { RequestedDueDateLinkOutcome } from "@/lib/domain/requested-due-date-link";
 import type { DeliveredDateLinkOutcome } from "@/lib/domain/delivered-date-link";
+import type { ConfirmedDueDateTargetOutcome } from "@/lib/domain/confirmed-due-date-target-link";
 
 /**
  * ============================================================================
@@ -471,7 +472,19 @@ export async function setDomesticOrderDueDateRowCompletionAction(input: {
  * ============================================================================
  */
 export type DomesticOrderDueDateRowConfirmationActionResult =
-  | { ok: true; id: string; version: number }
+  | {
+      ok: true;
+      id: string;
+      version: number;
+      /**
+       * 🔴 이번 확정이 **수리 건의 사내 목표 완료일까지 맞췄는가**(2026-12-14).
+       * mutation 이 준 답을 **한 글자도 안 바꾸고** 나른다 — 액션이 다시 판정하면
+       * 같은 규칙이 두 벌이 된다(이 파일이 줄 저장에서 묶기 둘을 나르는 방식과 같다).
+       * 🔴 **조용히 버리지 마라**: `linked: false` 면 확정은 찍혔는데 수리 건의 그 칸이
+       * 옛 날짜 그대로라, 화면이 읽어야 닫히는 알림으로 띄워야 한다.
+       */
+      internalTargetLink?: ConfirmedDueDateTargetOutcome;
+    }
   | {
       ok: false;
       code: DomesticOrderActionResultCode;
@@ -535,7 +548,12 @@ export async function setDomesticOrderDueDateRowConfirmationAction(input: {
       actorUserId: auth.actingUser.id,
     });
     return result.ok
-      ? { ok: true, id: result.id, version: result.version }
+      ? {
+          ok: true,
+          id: result.id,
+          version: result.version,
+          ...(result.internalTargetLink ? { internalTargetLink: result.internalTargetLink } : {}),
+        }
       : { ok: false, code: result.code, message: result.message };
   } catch (err) {
     // 값 자체는 로그에 담지 않는다(이 파일의 다른 액션과 같은 이유).

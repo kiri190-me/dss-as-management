@@ -69,6 +69,14 @@ import type { ValidatedCreateRepairCaseInput } from "@/lib/validation/repair-cas
  * (queries/due-date-near-confirmation.integration.test.ts — 기타건은 회차마다 꺼지고,
  * 수리 건은 붙은 회차가 전부 확정일 때만 꺼지며, 배지와 「납기 지연」은 남는다).
  *
+ * ── 🔴 **사내 목표 완료일 묶기도 여기서 재지 않는다** (2026-12-14) ───────
+ * 그날부터 확정은 수리 건의 **사내 목표 완료일**도 그 날짜로 적는다(쓰는 분 요구).
+ * 그 묶기 — 덮어쓰기 · 확정이 여럿일 때 · 해제 · 인수일 잣대 — 는 이웃 한 파일이
+ * 통째로 잰다(mutations/confirmed-due-date-target-link.integration.test.ts).
+ * 🔴 **여기에도 자국이 하나 남았다**: 아래 ⑦ 의 「수리 건의 version」 단언이 그날
+ * 「안 오른다」에서 **「꼭 한 번 오르고 그 한 번이 목표 완료일이다」**로 바뀌었다 —
+ * 약해진 것이 아니라 가리키는 것이 또렷해졌다(그 자리의 주석에 전말이 있다).
+ *
  * ── 격리 규약 ────────────────────────────────────────────────────────────
  * 이 스위트만 쓰는 접수 월 "9511", 고객사 접두사 "AS-TEST-DO-DUE-CONFIRM-", 제품
  * 모델 접두사 "DO-DUE-CONFIRM-TEST-", 계정 이메일 접두사 "doduecfm-test-".
@@ -796,12 +804,32 @@ describe("⑦ 🔴 빌려 온 날짜에서 확정하면 그 날짜로 회차가 
     await confirmRow(order.id, order.version, 1);
 
     const [caseAfter] = await db
-      .select({ dueDate: repairCases.customerRequestedDueDate, version: repairCases.version })
+      .select({
+        dueDate: repairCases.customerRequestedDueDate,
+        // 🔴 **2026-12-14 에 더했다** — version 이 왜 오르는지를 값으로 설명하는 칸이다
+        //    (아래 단언).
+        internalTarget: repairCases.internalTargetShipmentDate,
+        version: repairCases.version,
+      })
       .from(repairCases)
       .where(eq(repairCases.id, created.id));
     assert.equal(caseAfter.dueDate, caseBefore.dueDate, "수리 건의 날짜가 바뀌었다");
-    // 🔴 묶기를 태우지 않았다는 사실 — 태웠으면 이 version 이 올랐을 수 있다.
-    assert.equal(caseAfter.version, caseBefore.version, "수리 건의 version 이 올랐다");
+    // ── 🔴 **2026-12-14 에 이 단언이 바뀌었다 — 약해진 것이 아니다** ───────────
+    // 그때까지 여기는 「수리 건의 version 이 **안 오른다**」였고, 그 근거는 「납기요청일
+    // 묶기를 태우지 않았다」였다. 🔴 그날 **확정이 사내 목표 완료일을 적기 시작**해서
+    // (domain/confirmed-due-date-target-link.ts) 이 길은 수리 건을 **한 번** 고친다.
+    // 🔵 그래서 「안 오른다」 대신 **「꼭 한 번만 오르고, 그 한 번이 무엇이었는지」**를
+    // 잰다 — 모르는 저장이 하나 더 끼면 이 수가 2 가 되어 그대로 걸린다.
+    assert.equal(
+      caseAfter.internalTarget,
+      DUE_1,
+      "🔴 확정이 사내 목표 완료일을 안 적었다 — 그 묶기가 이 갈래에서 빠졌다"
+    );
+    assert.equal(
+      caseAfter.version,
+      caseBefore.version + 1,
+      "수리 건을 고친 횟수가 하나가 아니다 — 납기요청일 묶기까지 탔을 수 있다"
+    );
     // 🔴 줄의 version 도 그대로다(확정은 줄을 안 건드린다) — 올리면 그 줄의 회차별
     //    승인이 전부 STALE 이 된다.
     const line = await readOrder(order.id);

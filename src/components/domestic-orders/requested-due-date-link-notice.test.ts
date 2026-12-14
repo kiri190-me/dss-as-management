@@ -105,16 +105,31 @@ test("🔴 `줄 수정` 폼도 같은 답을 읽는다 — 어느 길로 고쳤�
   );
 });
 
-test("🔴 모으는 함수가 **둘 다** 담는다 — 하나만 담으면 나머지가 조용히 사라진다", () => {
+test("🔴 모으는 함수가 **셋 다** 담는다 — 하나만 담으면 나머지가 조용히 사라진다", () => {
   // 글자로 세지 않고 **값으로** 잰다 — 이 파일의 다른 시험들과 달리 이 함수는
   // 서버 액션을 끌어오지 않아 그대로 부를 수 있다.
+  // 🔴 **셋째가 2026-12-14 에 생겼다**(사내 목표 완료일 — [납기일 확정]). 지금은 위
+  //    둘과 **같은 응답에 함께 실릴 일이 없지만**(저장이 아니라 단추 하나다), 모으는
+  //    자리는 하나여야 한다 — 따로 모으면 네 번째 통로에서 그 사고가 다시 열린다.
   const notices = domesticOrderLinkNotices({
     requestedDueDateLink: { linked: false, reason: "AMBIGUOUS", message: "납기요청일 쪽 글" },
     deliveredDateLink: { linked: false, reason: "NOT_SHIPPED", message: "납품일 쪽 글" },
+    internalTargetLink: { linked: false, reason: "AMBIGUOUS", message: "목표 완료일 쪽 글" },
   });
-  assert.deepEqual(notices, ["납기요청일 쪽 글", "납품일 쪽 글"]);
-  // 🔵 차례는 화면의 칸 차례와 같다(발주 묶음이 먼저, 납품 묶음이 나중).
-  assert.equal(domesticOrderLinkNoticeText(notices), "납기요청일 쪽 글\n\n납품일 쪽 글");
+  assert.deepEqual(notices, ["납기요청일 쪽 글", "납품일 쪽 글", "목표 완료일 쪽 글"]);
+  // 🔵 차례는 화면의 칸 차례와 같다(발주 묶음이 먼저, 납품 묶음이 나중, 확정 단추는
+  //    납기요청일 줄들 **아래**라 맨 뒤다).
+  assert.equal(
+    domesticOrderLinkNoticeText(notices),
+    "납기요청일 쪽 글\n\n납품일 쪽 글\n\n목표 완료일 쪽 글"
+  );
+  // 🔴 **셋째만 왔을 때도 담긴다** — 확정 단추가 보내는 응답이 실제로 그 모양이다.
+  assert.deepEqual(
+    domesticOrderLinkNotices({
+      internalTargetLink: { linked: false, reason: "BLOCKED_BY_RECEIVED_AT", message: "혼자 온 글" },
+    }),
+    ["혼자 온 글"]
+  );
   // 맞춰졌거나 할 일이 없었으면 담을 것이 없다 — 그때는 평소의 저장 팝업이다.
   assert.equal(domesticOrderLinkNoticeText(domesticOrderLinkNotices({})), null);
   assert.equal(
@@ -122,9 +137,29 @@ test("🔴 모으는 함수가 **둘 다** 담는다 — 하나만 담으면 나
       domesticOrderLinkNotices({
         requestedDueDateLink: { linked: true },
         deliveredDateLink: { linked: true },
+        internalTargetLink: { linked: true },
       })
     ),
     null
+  );
+});
+
+test("🔴 [납기일 확정] 단추도 같은 답을 읽는다 — 네 번째 통로에서만 알림이 사라지면 안 된다", () => {
+  // 🔴 2026-12-14 에 생긴 네 번째 통로다(DueDateRowConfirmToggles — 내자 정리 목록
+  //    화면 **안**에 사는 부품이라 파일이 따로 없다). 저장 통로 셋과 달리 **줄을
+  //    저장하지 않는데도** 수리 건의 칸 하나를 고치므로, 못 고쳤을 때 할 말이 생긴다.
+  assertReadsLinkOutcomeBeforePopup(listScreen, "[납기일 확정] 단추");
+  assertNoticeBeforeSavePopup(
+    listScreen,
+    'showSavePopup({ message: confirmed ? "이 회차의 납기일을 확정했습니다."',
+    "[납기일 확정] 단추"
+  );
+  // 🔴 **그 자리가 하나뿐**이어야 위 두 단언이 그 자리를 가리킨다 — 목록 화면에 같은
+  //    모양이 둘 생기면 어느 쪽을 쟀는지 말할 수 없다.
+  assert.equal(
+    flat(listScreen).split("domesticOrderLinkNoticeText(domesticOrderLinkNotices(result))").length - 1,
+    1,
+    "목록 화면에서 묶기 결과를 읽는 자리가 하나가 아니다"
   );
 });
 

@@ -1,5 +1,6 @@
 import type { RequestedDueDateLinkOutcome } from "@/lib/domain/requested-due-date-link";
 import type { DeliveredDateLinkOutcome } from "@/lib/domain/delivered-date-link";
+import type { ConfirmedDueDateTargetOutcome } from "@/lib/domain/confirmed-due-date-target-link";
 
 /**
  * ============================================================================
@@ -22,17 +23,28 @@ import type { DeliveredDateLinkOutcome } from "@/lib/domain/delivered-date-link"
  * 🔵 **차례는 납기요청일 → 납품일**이다. 화면의 칸 차례와 같다(발주 묶음이 먼저,
  * 납품 묶음이 나중) — 알림에 적힌 차례가 화면의 차례와 다르면 어느 칸 이야기인지
  * 한 번 더 찾아야 한다.
+ *
+ * ── 🔴 **셋째가 생겼다 — 다만 같은 저장에서 오지 않는다** (2026-12-14) ───
+ * [납기일 확정]을 누르면 수리 건의 **사내 목표 완료일**도 그 날짜가 된다
+ * (domain/confirmed-due-date-target-link.ts). 그쪽은 **줄을 저장하는 길이 아니라 단추
+ * 하나**라 위 둘과 한 응답에 함께 실릴 일이 없고, 그래서 지금은 언제나 홀로 온다.
+ * 🔴 **그래도 같은 함수가 모은다** — 따로 모으면 「어느 길로 고쳤느냐에 따라 알림이
+ * 뜨기도 안 뜨기도 한다」는 바로 그 사고가 네 번째 통로에서 다시 열린다.
+ * 🔵 차례를 맨 뒤에 둔 것도 화면 차례다 — 확정 단추는 납기요청일 줄들 **아래**에 선다.
  * ============================================================================
  */
 export function domesticOrderLinkNotices(result: {
   requestedDueDateLink?: RequestedDueDateLinkOutcome;
   deliveredDateLink?: DeliveredDateLinkOutcome;
+  internalTargetLink?: ConfirmedDueDateTargetOutcome;
 }): string[] {
   const notices: string[] = [];
   const due = result.requestedDueDateLink;
   if (due && !due.linked) notices.push(due.message);
   const delivered = result.deliveredDateLink;
   if (delivered && !delivered.linked) notices.push(delivered.message);
+  const target = result.internalTargetLink;
+  if (target && !target.linked) notices.push(target.message);
   return notices;
 }
 

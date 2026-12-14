@@ -35,6 +35,10 @@ import {
   resolveRepairCaseShipmentWriteThrough,
   type DeliveredDateLinkOutcome,
 } from "@/lib/domain/delivered-date-link";
+import {
+  resolveDueDateRowConfirmationTargetPlan,
+  type ConfirmedDueDateTargetOutcome,
+} from "@/lib/domain/confirmed-due-date-target-link";
 import { toKstDateOnly } from "@/lib/domain/date-only";
 import { foldBlankToNull } from "@/lib/domain/domestic-order-list";
 import { checkDomesticOrderDueDateRows } from "@/lib/domain/domestic-order-due-date-rows";
@@ -1567,6 +1571,123 @@ async function readBorrowedDueDate(tx: Tx, repairCaseId: string | null): Promise
 }
 
 /**
+ * ============================================================================
+ * 🔴 **회차를 확정하면 수리 건의 `사내 목표 완료일`도 그 날짜가 된다** (2026-12-14)
+ * ============================================================================
+ * 쓰는 분 요구 원문: 「내자정리에서 **납기일 확정**을 누르면 수리건 상세의 **[사내
+ * 목표 완료일]**도 그 확정된 날짜가 되도록 해 줘.」
+ *
+ * 위 묶기 둘(applyRepairCaseDueDateLink · applyRepairCaseShipmentLink)과 **같은 모양**
+ * 이고, 규칙은 역시 도메인 파일 하나가 가진다
+ * (domain/confirmed-due-date-target-link.ts 의 resolveDueDateRowConfirmationTargetPlan).
+ * 이 함수가 하는 일은 재료를 읽어 와 넘기고, WRITE 면 그 한 칸을 고치는 것뿐이다.
+ * 🔴 **이미 적힌 값을 덮는 까닭**(선례 둘과 일부러 다른 자리)은 전부 그 파일 머리말에
+ * 있다 — 운영 실측 18건이 근거이고, 여기에 베껴 적지 않는다.
+ *
+ * ── 🔴 잠그는 차례는 위 둘과 **똑같다** ─────────────────────────────────
+ * 부르는 쪽이 이 줄을 이미 `FOR UPDATE` 로 쥐고 있고, 그다음에 여기서 수리 건을
+ * 잠근다 — **내자 줄 먼저, 수리 건 나중.** 하나라도 거꾸로 적으면 두 사람이 같은
+ * 건을 동시에 고칠 때 교착이 난다.
+ *
+ * ── 🔴 **이 줄까지 함께 센다** — 위 둘과 갈리는 한 자리 ─────────────────
+ * 위 묶기 둘은 **고친 줄을 빼고**(`ne(id)`) 세어 놓고 「이번에 보내온 모양」을 따로
+ * 넘긴다. 그쪽은 판정이 **UPDATE 보다 앞**이라 DB 가 아직 옛 모양을 들고 있기
+ * 때문이다. 🔴 **이쪽은 반대다** — 부르는 쪽이 확정을 **이미 쓴 뒤**에 부르므로, 같은
+ * 트랜잭션에서 읽은 수가 곧 **「확정하고 난 뒤」의 수**다. 그래서 이 줄을 빼면 방금
+ * 찍은 확정이 안 세어져 **언제나 하나 모자라게** 센다(둘째 확정이 SINGLE 로 읽혀
+ * 덮어쓴다).
+ *
+ * 🔵 **같은 건의 다른 줄들은 잠그지 않는다** — 거기서 읽는 것은 「확정이 몇인가」
+ * 하나뿐이고, 그 줄들까지 잡으면 서로 다른 줄을 고치는 두 저장이 반대 차례로 잠그게
+ * 되어 교착이 생긴다(위 둘과 같다).
+ * ============================================================================
+ */
+async function applyRepairCaseInternalTargetLink(
+  tx: Tx,
+  params: {
+    /** 이 줄이 가리키는 수리 건. 연결이 없으면(기타건) 맞출 곳이 없다. */
+    repairCaseId: string | null;
+    /** 방금 확정한 그 회차의 납기일. 🔴 화면이 보낸 값이 아니라 **줄에서 읽은 값**이다. */
+    confirmedDueDate: string;
+  }
+): Promise<ConfirmedDueDateTargetOutcome | null> {
+  if (params.repairCaseId === null) return null;
+
+  // 🔴 수리 건을 잠근 채 읽는다 — 읽고 쓰는 사이에 남이 그 칸을 고치면 낡은 값으로
+  // 판정한 확정이 남의 날짜를 덮는다. 휴지통에 든 건은 건드리지 않는다(화면 어디에도
+  // 없는 건의 칸을 이 조작이 바꾸면 안 된다 — 위 묶기 둘과 같은 울타리다).
+  const [target] = await tx
+    .select({
+      id: repairCases.id,
+      internalTargetShipmentDate: repairCases.internalTargetShipmentDate,
+      receivedAt: repairCases.receivedAt,
+    })
+    .from(repairCases)
+    .where(and(eq(repairCases.id, params.repairCaseId), eq(repairCases.isDeleted, false)))
+    .for("update");
+  if (!target) return null;
+
+  // ── 그 건에 붙은 **살아 있는 줄 전부**와 줄마다 **확정된 회차의 수** ───────────
+  // 🔴 **위 묶기 둘이 쓰는 상관 서브질의를 베끼지 않았다 — 그 모양이 이 자리에서
+  //    조용히 0 을 센다.** drizzle 은 **표가 하나뿐인** 질의에서는 `sql` 템플릿 안의
+  //    칼럼을 **표 이름 없이** 굽는다(2026-12-14 `toSQL()` 실측):
+  //
+  //      select count(*) from "domestic_order_due_dates"
+  //       where "domestic_order_id" = "id" and "confirmed_at" is not null
+  //
+  //    저 `"id"` 는 바깥 `domestic_orders.id` 가 아니라 **서브질의 제 표의 id** 로
+  //    풀린다(그 표에도 `id` 가 있다). 그래서 언제나 거짓이고, **오류 없이 0 건**으로
+  //    끝난다. 그대로 두면 둘째 확정이 SINGLE 로 읽혀 **앞 확정의 날짜를 말없이
+  //    덮는다** — 이 조각이 막으려던 바로 그 일이다.
+  // 🔵 **조인하면 표가 둘이라 칼럼이 표 이름까지 붙어 구워진다.** 그래서 행을 그대로
+  //    받아 와 **세는 일을 코드에서** 한다 — 세는 규칙이 눈에 보이고, 위 함정에
+  //    다시 걸리지 않는다. 🔴 LEFT JOIN 이다: 회차가 하나도 없는 줄도 「확정 0인 줄」로
+  //    세어져야 한다(INNER 면 그 줄이 통째로 사라진다).
+  const joined = await tx
+    .select({
+      orderId: domesticOrders.id,
+      confirmedAt: domesticOrderDueDates.confirmedAt,
+    })
+    .from(domesticOrders)
+    .leftJoin(domesticOrderDueDates, eq(domesticOrderDueDates.domesticOrderId, domesticOrders.id))
+    .where(
+      and(
+        eq(domesticOrders.repairCaseId, params.repairCaseId),
+        eq(domesticOrders.isDeleted, false)
+      )
+    );
+
+  const confirmedByLine = new Map<string, number>();
+  for (const row of joined) {
+    const counted = confirmedByLine.get(row.orderId) ?? 0;
+    confirmedByLine.set(row.orderId, counted + (row.confirmedAt !== null ? 1 : 0));
+  }
+
+  const plan = resolveDueDateRowConfirmationTargetPlan({
+    confirmedDueDate: params.confirmedDueDate,
+    internalTargetShipmentDate: target.internalTargetShipmentDate,
+    receivedAt: target.receivedAt,
+    lines: [...confirmedByLine.values()].map((confirmedCount) => ({ confirmedCount })),
+  });
+
+  if (plan.kind === "NONE") return null;
+  if (plan.kind === "NOT_LINKED") return plan.outcome;
+
+  await tx
+    .update(repairCases)
+    .set({
+      internalTargetShipmentDate: plan.date,
+      // 🔴 version 을 올린다. 안 올리면 **열려 있던 수리 건 상세**가 낡은 version 으로
+      // 저장해도 통과하고, 그 저장이 방금 적은 날짜를 제 옛 값으로 되돌린다(위 묶기
+      // 둘이 같은 한 줄을 같은 까닭으로 들고 있다).
+      version: sql`${repairCases.version} + 1`,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(repairCases.id, params.repairCaseId));
+  return { linked: true };
+}
+
+/**
  * 회차별 [납기일 확정]의 결과. 🔴 **완료 쪽 타입을 쓰지 않는다** — 그쪽에는
  * `APPROVAL_REQUIRED` 가 들어 있는데, 확정은 **승인과 아무 상관이 없다**(승인은
  * 「내보내도 되는가」이고 확정은 「이 날짜가 더 이상 안 바뀐다」이다). 끼워 두면
@@ -1577,7 +1698,21 @@ async function readBorrowedDueDate(tx: Tx, repairCaseId: string | null): Promise
  * (아래 setDomesticOrderDueDateRowConfirmation 의 그 자리).
  */
 export type DomesticOrderDueDateRowConfirmationMutationResult =
-  | { ok: true; id: string; version: number }
+  | {
+      ok: true;
+      id: string;
+      version: number;
+      /**
+       * 🔴 이번 확정이 **수리 건의 사내 목표 완료일까지 맞췄는가**(2026-12-14).
+       * 없으면 맞출 일이 없었다는 뜻이다(기타건이라 맞출 건이 없거나, 그 칸이 이미
+       * 같은 날짜이거나, **확정 해제**라 애초에 묻지 않았다).
+       *
+       * `linked: false` 는 **확정은 찍혔는데 수리 건이 안 따라갔다**는 뜻이다.
+       * 화면은 그 까닭을 읽어야 닫히는 알림으로 띄운다
+       * (domain/confirmed-due-date-target-link.ts 머리말 ②③).
+       */
+      internalTargetLink?: ConfirmedDueDateTargetOutcome;
+    }
   | { ok: false; code: DomesticOrderUpdateMutationResultCode; message: string };
 
 /**
@@ -1735,13 +1870,28 @@ export async function setDomesticOrderDueDateRowConfirmation(params: {
           confirmedAt: createdAt,
           confirmedBy: params.actorUserId,
         });
+        // 🔴 **이 갈래에도 사내 목표 완료일 묶기가 선다**(2026-12-14). 빠뜨리면 「빌려
+        //    온 날짜에서 확정한 줄」에서만 목표 완료일이 안 바뀌고, 그 다름은 화면 어디에도
+        //    안 적혀 있어 사람이 영영 못 알아낸다. 🔴 **INSERT 보다 뒤**여야 한다 — 저
+        //    함수는 확정을 다 쓴 뒤의 DB 를 세어 「확정이 여럿인가」를 가린다(그 머리말).
+        // 🔵 여기서 넣는 날짜는 **수리 건이 들고 있던 고객 요청 납기일 그대로**라,
+        //    보통은 그 건의 사내 목표 완료일만 새로 차거나 덮인다.
+        const borrowedTargetLink = await applyRepairCaseInternalTargetLink(tx, {
+          repairCaseId: current.repairCaseId,
+          confirmedDueDate: borrowed,
+        });
         // 🔴 **줄(domestic_orders)은 여기서도 한 글자도 안 건드린다** — 아래 평범한
         //    확정과 같은 까닭이다(그 자리의 주석). 🔵 그래서 **열려 있던 내자 정리
         //    화면**은 낡은 version 으로도 저장할 수 있는데, 그 저장은 회차를 0개로
         //    되돌리려 하므로 **넷째 울타리가 거절한다**(확정된 회차가 있는데 줄이
         //    줄어드는 저장 — domain/domestic-order-due-date-rows.ts). 조용히 덮이지
         //    않는다.
-        return { ok: true, id: current.id, version: current.version };
+        return {
+          ok: true,
+          id: current.id,
+          version: current.version,
+          ...(borrowedTargetLink ? { internalTargetLink: borrowedTargetLink } : {}),
+        };
       }
       const index = params.dueDateRowOrder - 1;
       if (!Number.isInteger(params.dueDateRowOrder) || index < 0 || index >= rows.length) {
@@ -1772,12 +1922,38 @@ export async function setDomesticOrderDueDateRowConfirmation(params: {
           )
         );
 
+      // ── 🔴 **확정하면 수리 건의 사내 목표 완료일도 그 날짜가 된다** (2026-12-14) ──
+      // 쓰는 분 요구 원문: 「내자정리에서 **납기일 확정**을 누르면 수리건 상세의
+      // **[사내 목표 완료일]**도 그 확정된 날짜가 되도록 해 줘.」
+      //
+      // 🔴 **확정을 찍는 갈래에서만 부른다** — [확정 해제]는 사내 목표 완료일을
+      //    **지우지 않는다**(지우면 사람이 원래 쓰던 값까지 함께 사라진다. 그 까닭의
+      //    전문은 domain/confirmed-due-date-target-link.ts 머리말 ①). 삼항의 거짓 쪽이
+      //    `null` 인 것이 그 장치다 — 해제 쪽에서는 아예 묻지 않는다.
+      // 🔴 **UPDATE 보다 뒤**여야 한다. 저 함수는 확정을 다 쓴 DB 를 세어 「이 건에
+      //    확정이 여럿인가」를 가리므로, 앞에서 부르면 방금 찍은 확정이 안 세어진다.
+      // 🔴 **날짜는 잠근 줄에서 읽은 값**이다(`rows[index].dueDate`) — 화면이 보낸
+      //    날짜를 받지 않는 것은 회차를 만드는 위 갈래와 같은 규율이다.
+      const internalTargetLink = params.confirmed
+        ? await applyRepairCaseInternalTargetLink(tx, {
+            repairCaseId: current.repairCaseId,
+            confirmedDueDate: rows[index].dueDate,
+          })
+        : null;
+
       // 🔴 **줄(domestic_orders)은 한 글자도 안 건드린다.** 회차 완료는 「모든 회차가
       //    끝나면 줄도 완료」라는 결정이 있어 줄까지 고쳤지만(결정 8), 확정에는 그런
       //    짝이 없다 — 「모든 회차가 확정되면 줄이 무엇이 되는가」는 아무도 정한 적이
       //    없고, 지어내면 그 뜻을 아무도 설명할 수 없다. updated_at 도 올리지 않는다:
       //    이 조작은 줄의 값을 바꾸지 않았다.
-      return { ok: true, id: current.id, version: current.version };
+      // 🔵 **수리 건 쪽은 다르다** — 바로 위 묶기가 그 건의 version 을 올린다(열려
+      //    있던 수리 건 상세가 방금 적은 날짜를 되돌리지 못하게).
+      return {
+        ok: true,
+        id: current.id,
+        version: current.version,
+        ...(internalTargetLink ? { internalTargetLink } : {}),
+      };
     }
   );
 }

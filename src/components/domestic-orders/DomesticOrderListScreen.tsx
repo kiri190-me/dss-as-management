@@ -134,6 +134,12 @@ import DomesticOrderQuoteLinesCell from "@/components/domestic-orders/DomesticOr
 import DomesticOrderTextCell from "./DomesticOrderTextCell";
 import DomesticOrderDueDatesCell from "./DomesticOrderDueDatesCell";
 import DomesticOrderDeliveriesCell from "./DomesticOrderDeliveriesCell";
+// 🔴 「저장은 됐는데 수리 건이 못 따라갔다」를 모으는 그 한 곳(2026-12-14 부터 네
+// 번째 통로인 [납기일 확정]도 같은 함수를 부른다 — 그 파일 머리말).
+import {
+  domesticOrderLinkNoticeText,
+  domesticOrderLinkNotices,
+} from "./domestic-order-link-notices";
 // 🔴 납품 두 칸이 그리는 것 — 「기타건 현황」과 **같은 부품**이다(한쪽만 고쳐지면
 // 같은 줄이 메뉴에 따라 다른 글자로 보인다).
 import { DeliveredByCellContent, DeliveredDateCellContent } from "./delivered-cell-content";
@@ -2040,12 +2046,20 @@ function DueDateRowCompletionToggles({
  * ── 🔴 **이 조각은 종을 끄지 않는다** ───────────────────────────────────
  * 확정하면 두 칸이 찍히는 것이 전부다. 「납기 임박」 종이 그 값을 보고 빠지는 일은
  * **다음 조각**이 한다 — 그래서 지금은 확정해도 종이 울리는 것이 맞다.
+ *
+ * ── 🔴 **확정하면 수리 건의 사내 목표 완료일도 그 날짜가 된다** (2026-12-14) ──
+ * 쓰는 분 요구 원문: 「내자정리에서 **납기일 확정**을 누르면 수리건 상세의 **[사내
+ * 목표 완료일]**도 그 확정된 날짜가 되도록 해 줘.」 쓰는 일은 전부 서버가 하고(이 단추는
+ * 보내는 값이 한 글자도 안 늘었다), 화면이 더한 일은 하나뿐이다 — **못 맞췄을 때 그
+ * 사실을 읽고 닫아야 하는 알림으로 올려 보내는 것**(아래 `onLinkNotice`).
+ * 🔴 조용히 버리면 사람은 「확정했습니다」만 보고 두 화면이 같은 날짜인 줄 안다.
  * ============================================================================
  */
 function DueDateRowConfirmToggles({
   row,
   access,
   onError,
+  onLinkNotice,
 }: {
   row: DomesticOrderListItem;
   /**
@@ -2055,6 +2069,13 @@ function DueDateRowConfirmToggles({
    */
   access: DomesticOrderEditAccess;
   onError: (message: string | null) => void;
+  /**
+   * 🔴 **확정은 됐는데 수리 건의 사내 목표 완료일이 못 따라갔다**(2026-12-14). 위
+   * `onError` 와 **자리가 다르다**: 저쪽은 조작이 실패한 것이고, 이쪽은 **성공한
+   * 조작의 반쪽**이라 글이 「납기일은 확정했습니다」로 시작한다. 그래서 0.5초 저장
+   * 팝업이 아니라 읽어야 닫히는 알림으로 간다(common/NoticePopup.tsx 머리말).
+   */
+  onLinkNotice: (message: string) => void;
 }) {
   const router = useRouter();
   /** 🔴 **어느 회차를 보내는 중인가** — 하나로 두면 단추 셋이 함께 흐려진다. */
@@ -2101,6 +2122,16 @@ function DueDateRowConfirmToggles({
         return;
       }
       router.refresh();
+      // 🔴 「확정은 됐는데 수리 건의 사내 목표 완료일이 그대로」인 경우(2026-12-14).
+      //    모으는 일은 저장 통로 셋과 **같은 함수**가 한다 — 따로 적으면 네 번째
+      //    통로에서만 알림이 사라지는 날이 온다(domestic-order-link-notices.ts 머리말).
+      // 🔵 지금 실려 올 수 있는 글은 하나뿐이지만 **모으는 함수를 거친다**: 글이 둘이
+      //    되는 날 이 자리를 고칠 일이 없다.
+      const noticeText = domesticOrderLinkNoticeText(domesticOrderLinkNotices(result));
+      if (noticeText !== null) {
+        onLinkNotice(noticeText);
+        return;
+      }
       showSavePopup({
         message: confirmed ? "이 회차의 납기일을 확정했습니다." : "이 회차의 납기일 확정을 해제했습니다.",
         redirectTo: null,
@@ -3663,6 +3694,7 @@ export default function DomesticOrderListScreen({
                             row={row}
                             access={editAccess}
                             onError={setCompletionError}
+                            onLinkNotice={setRequestedDueDateNotLinked}
                           />
                         </td>
                         {/* 연결이 없는 줄은 시트에 적혀 있던 글자를 그대로 보여 준다
@@ -4021,6 +4053,7 @@ export default function DomesticOrderListScreen({
                                           row={row}
                                           access={editAccess}
                                           onError={setCompletionError}
+                                          onLinkNotice={setRequestedDueDateNotLinked}
                                         />
                                       )}
                                     </dd>
