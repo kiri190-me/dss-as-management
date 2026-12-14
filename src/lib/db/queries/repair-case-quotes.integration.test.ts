@@ -381,6 +381,36 @@ describe("접수 건의 견적서 ↔ PO/내자 견적서 목록", () => {
     assert.ok(ids.indexOf(newer.id) < ids.indexOf(older.id), "최근에 낸 장이 위에 와야 한다");
   });
 
+  /**
+   * 🔴 **수정시간이 실제로 실려 온다** (2026-12-14 개선요청 — 「수정시간(저장 기준)
+   * 으로도 관리가 되도록」).
+   *
+   * 화면 쪽 시험(components 목록의 quote-list-sort.test.tsx)은 **줄에 값이 있다고
+   * 치고** 세우고 그린다. 그 값이 DB 에서 정말 올라오는지는 여기서만 잴 수 있다 —
+   * 조회가 그 칸을 빠뜨리면 목록은 오류 없이 **수정시간 칸이 통째로 없는** 모양이
+   * 되고, 그때 화면은 「값을 안 싣는 사이트」로 알아보고 조용히 안 그린다.
+   */
+  test("🔴 줄마다 수정시간이 실려 온다 — DB 의 그 칸을 글자(ISO)로", async () => {
+    const created = await create({ repairCaseId: caseId, subject: "수정시간 싣기" });
+
+    const listed = (await listQuotes()).find((row) => row.id === created.id);
+    assert.ok(listed);
+    assert.match(listed.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/, "ISO 글자가 아니다");
+
+    // 🔴 지어낸 시각이 아니라 **그 줄의 updated_at** 인가 — 칸을 바꿔 집으면
+    //    (created_at 등) 그럴듯한 값이 나와 아무도 모른다.
+    const [stored] = await db
+      .select({ updatedAt: quotes.updatedAt })
+      .from(quotes)
+      .where(eq(quotes.id, created.id));
+    assert.ok(stored);
+    assert.equal(listed.updatedAt, stored.updatedAt.toISOString());
+
+    // 탭 쪽 목록도 같은 값이다(두 조회가 한 몸통이라는 ⑤ 와 같은 결).
+    const fromTab = (await listQuotesForRepairCase(caseId)).find((row) => row.id === created.id);
+    assert.equal(fromTab?.updatedAt, listed.updatedAt);
+  });
+
   test("UUID 가 아닌 id 는 빈 목록이다 — 조회가 22P02 로 죽지 않는다", async () => {
     assert.deepEqual(await listQuotesForRepairCase("local-demo-case"), []);
     assert.deepEqual(await listQuotesForRepairCase(""), []);

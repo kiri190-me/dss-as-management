@@ -116,6 +116,27 @@ export type QuoteListItem = {
    * 파일에 규칙을 베껴 적지 않는다.
    */
   isApprovedForCurrentContent: boolean;
+  /**
+   * 🔴 **마지막으로 저장된 때**(`quotes.updated_at`) — ISO 8601 글자다(2026-12-14
+   * 개선요청: 「수정시간(저장 기준)으로도 관리가 되도록」). 목록이 발행일자 아래에
+   * 그리고, 그 칸으로 줄을 세울 수 있다.
+   *
+   * 🔴 **글자로 내려보낸다 — Date 를 그대로 싣지 않는다.** 이 줄은 서버에서 만들어
+   * 클라이언트 화면(`"use client"`)으로 건너가고, 세우는 쪽도 글자를 그대로 비교한다
+   * (@dss/core/ui/quotes/quote-list-sort.ts). 바로 아래 휴지통 줄의 `deletedAt` 이
+   * 같은 자리에서 같은 방식(`toISOString()`)을 쓴다.
+   *
+   * 🔴 **공용 화면 쪽에서는 선택이다**(@dss/core/ui/quotes/quote-list-rows.ts 의 같은
+   * 이름 칸) — PO/내자의 조회는 아직 이 값을 싣지 않고, 싣기 전까지 그 목록은 지금
+   * 그대로여야 한다. **이름과 모양을 바꾸지 마라**: 저쪽이 채우는 날 같은 이름 같은
+   * 모양이어야 두 사이트가 같은 것을 가리킨다. `isApprovedForCurrentContent` 가 같은
+   * 결로 갈라져 있다(여기선 필수, 공용에선 선택).
+   *
+   * 🔵 **내용이 한 글자도 안 바뀐 저장은 이 값을 올리지 않는다** — mutations/quotes.ts
+   * 가 `UNCHANGED` 로 끝나면 UPDATE 자체를 하지 않기 때문이다. 쓰는 분이 말한
+   * 「저장 기준」과 맞는 동작이다.
+   */
+  updatedAt: string;
 };
 
 /**
@@ -223,6 +244,10 @@ async function selectQuoteList(narrow?: SQL): Promise<QuoteListItem[]> {
       linkedIntakeNumber: repairCases.intakeNumber,
       intakeNumberText: quotes.intakeNumberText,
       createdAt: quotes.createdAt,
+      // 목록이 발행일자 아래에 그리고, 그 칸으로 줄을 세운다(2026-12-14). 🔴 **정렬은
+      // 화면이 한다** — 아래 orderBy 는 한 글자도 바뀌지 않았다(처음 그리는 차례는
+      // 지금까지와 같은 발행일자 내림차순이어야 한다).
+      updatedAt: quotes.updatedAt,
     })
     .from(quotes)
     .leftJoin(repairCases, eq(repairCases.id, quotes.repairCaseId))
@@ -257,6 +282,9 @@ async function selectQuoteList(narrow?: SQL): Promise<QuoteListItem[]> {
       subject: row.subject,
       repairCaseId: row.repairCaseId,
       intakeNumber: row.linkedIntakeNumber ?? row.intakeNumberText,
+      // 🔴 글자로 내려보낸다(위 타입의 그 주석) — 휴지통 줄의 deletedAt 과 같은 방식이다.
+      //    `not null` 인 칸이라 null 갈래가 없다(schema/quotes.ts 의 updatedAt).
+      updatedAt: row.updatedAt.toISOString(),
       summaryLine: buildQuoteSummaryLine({
         quoteNumber: row.quoteNumber,
         customerName: row.customerNameText,
