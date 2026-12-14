@@ -22,6 +22,9 @@ import {
   type CustomerPortalForm,
 } from "./customer-portal-forms";
 import { DUE_DATE_FROM_DOMESTIC_ORDER_SHORT_LABEL } from "./requested-due-date-link";
+// 🔴 네 상태의 글자를 이 시험에 **베껴 적지 않는다** — 도메인에서 가져다 돈다.
+//    (그 글자가 도메인 말고 어디에도 없어야 한다는 울타리는 화면 쪽 배선 시험이 문다.)
+import { PORTAL_TARGET_DATE_NOTE_STATUS_LABELS } from "./customer-portal-target-date-note";
 
 /*
  * 🔴 실제 고객 자료를 쓰지 않는다. 파일 이름의 **모양**만 실측(2026-09-30, 공유폴더)에서
@@ -56,6 +59,14 @@ function item(overrides: Partial<PortalExportItem> = {}): PortalExportItem {
      * 따로 못 박는다. 비워 두면 「날짜가 없어서」 안 나간 것인지 가릴 수 없다.
      */
     internalTargetShipmentDate: "2026-10-31",
+    /*
+     * 🔴 **켜 둔다**(2026-12-14, 양식마다의 스위치). 행이 없는 양식은 켬이고
+     * (domain/customer-portal-form-settings.ts), 세 양식 모두 켜진 채로 이 기능이
+     * 들어갔다 — 이 묶음의 기본 줄이 그 상태를 그대로 흉내 낸다. 끈 줄은 아래
+     * 묶음이 **일부러 꺼서** 따로 잰다. 🔵 여기 `false` 를 기본으로 두면 위 ④
+     * 묶음 전체가 「꺼져 있어서」 통과해 버린다.
+     */
+    showsInternalTargetDate: true,
     formValues: {},
     ...overrides,
   };
@@ -421,6 +432,10 @@ describe("🔴 납품 요청일 — 고른 날짜가 그대로 엑셀 칸이 된
  *     한 곳만 빠지면 그 고객사만 조용히 못 받는다.
  *  ③ 🔴 **비고 열 말고는 한 칸도 안 바뀐다.**
  *  ④ 🔴 날짜가 없거나 네 상태 밖이면 **있던 그대로**다.
+ *  ⑤ 🔴 **그 양식을 꺼 두면 아무 줄에도 안 붙는다**(2026-12-14, 같은 날 다음 조각).
+ *     쓰는 분이 「양식별로 넣을지 뺄지 고르게 해 달라」고 해서 생긴 스위치다 —
+ *     켬/끔은 줄에 실려 온다(`showsInternalTargetDate`). 🔴 끈 줄의 엑셀 줄은
+ *     스위치가 생기기 전과 **한 칸도 다르지 않아야** 한다.
  * ============================================================================
  */
 describe("🔴 비고 — 네 상태의 줄에 사내 목표 완료일이 붙는다 (2026-12-14)", () => {
@@ -536,5 +551,74 @@ describe("🔴 비고 — 네 상태의 줄에 사내 목표 완료일이 붙는
       1
     );
     assert.deepEqual(noteCellAt(form, row), { kind: "text", text: "비고 한 줄" });
+  });
+
+  /*
+   * ⑤ 🔴 **양식을 꺼 둔 줄** — 쓰는 분이 「양식별로 선택」을 요청해 2026-12-14 에
+   *    달린 스위치다. 재는 자리가 여기인 까닭: 끄는 일이 실제로 뜻을 갖는 곳이
+   *    **고객사 엑셀 칸**이고, 그 칸이 되기까지의 길이 이 파일이다.
+   */
+  test("🔴 ⑤ 꺼 둔 양식 — 네 상태 + 날짜가 다 있어도 비고가 사람이 친 글 그대로다", () => {
+    for (const form of CUSTOMER_PORTAL_FORMS) {
+      const off = item({
+        statusLabel: "수리 중",
+        statusNote: "부품 입고 대기 중",
+        internalTargetShipmentDate: "2026-12-20",
+        showsInternalTargetDate: false,
+      });
+      assert.deepEqual(
+        noteCellAt(form, buildPortalExportRow(form, off, 1)),
+        { kind: "text", text: "부품 입고 대기 중" },
+        `${form.id} — 껐는데 날짜가 나갔다`
+      );
+      // 🔵 짝 — 같은 줄을 **켜면** 달라진다. 안 그러면 이 시험은 「붙을 조건이
+      //    애초에 아니어서」 통과한 것이다(상태·날짜가 맞는지까지 함께 잰다).
+      assert.deepEqual(
+        noteCellAt(form, buildPortalExportRow(form, { ...off, showsInternalTargetDate: true }, 1)),
+        { kind: "text", text: "부품 입고 대기 중\n목표 완료일 : 2026-12-20" },
+        `${form.id} — 켠 줄에 안 붙었다`
+      );
+    }
+  });
+
+  test("🔴 ⑤ 꺼 둔 줄은 **한 칸도** 안 바뀐다 — 비고 밖으로도 새지 않는다", () => {
+    for (const form of CUSTOMER_PORTAL_FORMS) {
+      const base = item({
+        statusLabel: "수리 중",
+        statusNote: "부품 입고 대기 중",
+        internalTargetShipmentDate: "2026-12-20",
+        showsInternalTargetDate: false,
+      });
+      // 🔴 「날짜가 아예 없는 줄」과 **통째로** 같아야 한다 — 끈다는 것은 그 값이
+      //    없던 때로 돌아간다는 뜻이다.
+      assert.deepEqual(
+        buildPortalExportRow(form, base, 1),
+        buildPortalExportRow(form, { ...base, internalTargetShipmentDate: null }, 1),
+        `${form.id} — 꺼 둔 줄이 날짜 값에 따라 달라진다`
+      );
+    }
+  });
+
+  test("🔴 ⑤ 꺼 두면 **어느 상태에서도** 안 붙는다 — 네 상태를 하나씩 다 본다", () => {
+    const form = findPortalFormById("JUSUNG")!;
+    for (const statusLabel of PORTAL_TARGET_DATE_NOTE_STATUS_LABELS) {
+      const off = item({
+        statusLabel,
+        statusNote: null,
+        internalTargetShipmentDate: "2026-12-20",
+        showsInternalTargetDate: false,
+      });
+      assert.deepEqual(
+        noteCellAt(form, buildPortalExportRow(form, off, 1)),
+        { kind: "empty" },
+        `꺼 뒀는데 「${statusLabel}」 줄에 날짜가 나갔다`
+      );
+      // 🔵 짝 — 켜면 그 상태에서 실제로 붙는다(넷을 하나씩 확인하는 셈이다).
+      assert.deepEqual(
+        noteCellAt(form, buildPortalExportRow(form, { ...off, showsInternalTargetDate: true }, 1)),
+        { kind: "text", text: "목표 완료일 : 2026-12-20" },
+        `켰는데 「${statusLabel}」 줄에 안 붙었다`
+      );
+    }
   });
 });

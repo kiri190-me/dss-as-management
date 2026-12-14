@@ -99,13 +99,22 @@ describe("🔴 1. 밖으로 내보내던 길이 통째로 없어졌다 (2026-10-
     }
   });
 
-  test("남은 액션은 상태 저장과 상태 목록 셋뿐이다", () => {
+  test("남은 액션은 상태 저장 · 양식 설정 · 상태 목록 넷뿐이다", () => {
     const exported = [...code(action).matchAll(/export async function (\w+)/g)].map((m) => m[1]);
     // 🔴 저장은 **하나**다. 2026-10-07 에 줄마다 부르던 setCustomerStatusAction 을
     // 줄 묶음을 받는 saveCustomerStatusesAction 으로 바꾸면서, 줄 하나짜리 통로는
     // 남기지 않았다 — 쓰는 데가 한 곳도 없는 쓰기 통로는 아무 시험도 지나지 않는다.
+    //
+    // 🔵 2026-12-14 에 **넷이 됐다** — 고객 안내 현황의 양식마다의 켬/끔
+    //    (setPortalFormTargetDateVisibilityAction)이 더해졌다. 쓰는 분이 「고객 안내
+    //    현황 창에서 양식별로 목표완료일을 넣을지 뺄지 선택」을 요청한 것이다.
+    //    🔴 **목록을 늘리기만 하고 단언을 풀지 않았다** — 이 시험이 재는 것은
+    //    「쓰기 통로가 몇 개인가」이고, 느슨하게 두면 아무도 안 쓰는 통로가 조용히
+    //    늘어난다(2026-10-04 에 넷을 걷어낸 그 자리다).
+    //    🔴 그 하나만 권한이 **관리**다 — 그 사실은 아래 「양식 id」 묶음이 문다.
     assert.deepEqual(exported, [
       "saveCustomerStatusesAction",
+      "setPortalFormTargetDateVisibilityAction",
       "createStatusOptionAction",
       "updateStatusOptionAction",
     ]);
@@ -306,8 +315,75 @@ describe("🔴 5. 저장할 때 양식은 서버가 고른다", () => {
     }
   });
 
-  test("양식 이름이나 id 를 입력으로 받지 않는다", () => {
-    assert.ok(!/formId|formKey|portalFormId/.test(code(action)));
+  /**
+   * 🔴 **줄을 저장하는 길은 양식 이름도 id 도 받지 않는다** — 받으면 「나는 JUSUNG
+   * 양식이다」 한 줄로 남의 양식 칸을 이 접수에 적을 수 있게 된다. 들어오는 것은
+   * 접수 id 하나뿐이고 나머지는 서버가 DB 에서 읽는다.
+   *
+   * ⚠️ 2026-12-14 까지 이 단언은 **액션 파일 전체**에 `formId` 가 한 글자도 없는지를
+   * 봤다. 같은 날 「양식별로 목표완료일을 넣을지 뺄지 선택」이 들어오면서 양식 하나의
+   * 켬/끔을 정하는 액션이 생겼는데, 그쪽은 **양식 id 를 받아야만 하는** 통로다 —
+   * 어느 양식의 설정인지가 곧 그 인자이기 때문이다. 그것은 접수에 값을 적는 일이
+   * 아니라 **양식 자신의 설정**이고, 권한도 쓰기가 아니라 관리이며, 들어온 글자는
+   * mutation 이 등록부(`findPortalFormById`)로 막는다.
+   *
+   * 🔴 그래서 단언을 **풀지 않고 좁혔다**: 액션을 하나씩 갈라, **그 하나를 뺀 나머지
+   * 전부**에 양식 글자가 없어야 한다. 새 액션이 양식 id 를 받기 시작하면 여전히
+   * 여기서 걸린다 — 「파일 어딘가에 있으니 괜찮다」로 넘어가지 않는다.
+   */
+  test("양식 이름이나 id 를 입력으로 받지 않는다 — 켬/끔 액션 하나만 빼고", () => {
+    const ALLOWED = "setPortalFormTargetDateVisibilityAction";
+    const body = code(action);
+    const starts = [...body.matchAll(/export async function (\w+)/g)];
+    assert.ok(starts.length >= 2, "액션을 못 갈랐다 — 아래 단언이 뜻을 잃는다");
+
+    const chunks = starts.map((match, index) => ({
+      name: match[1],
+      text: body.slice(match.index, starts[index + 1]?.index ?? body.length),
+    }));
+    assert.ok(
+      chunks.some((chunk) => chunk.name === ALLOWED),
+      `${ALLOWED} 이 없다 — 아래 예외가 죽은 글이 된다`
+    );
+    // 🔵 짝 — 허용한 그 하나는 **정말로** 양식 id 를 쓴다. 안 쓰면 이 예외가 무엇을
+    //    봐주고 있는지 알 수 없게 된다.
+    assert.match(
+      chunks.find((chunk) => chunk.name === ALLOWED)!.text,
+      /formId/,
+      `${ALLOWED} 이 양식 id 를 안 쓴다 — 예외를 둘 까닭이 없다`
+    );
+
+    for (const chunk of chunks) {
+      if (chunk.name === ALLOWED) continue;
+      assert.ok(
+        !/formId|formKey|portalFormId/.test(chunk.text),
+        `${chunk.name} 이 양식을 입력으로 받는다 — 남의 양식 칸을 적을 길이 열린다`
+      );
+    }
+  });
+
+  /**
+   * 🔴 양식 켬/끔은 **「관리」** 다 — 줄 하나가 아니라 그 고객사에 나가는 파일 전체의
+   * 모양을 바꾸기 때문이다. 쓰기로 열면 줄을 고칠 수 있는 사람이 그 양식의 날짜를
+   * 통째로 끌 수 있게 되고, 끈 것은 **어디에도 경고가 안 뜬다.**
+   */
+  test("🔴 양식 켬/끔만 권한이 **관리**다 — 줄 저장은 그대로 쓰기", () => {
+    const body = code(action);
+    const starts = [...body.matchAll(/export async function (\w+)/g)];
+    const chunkOf = (name: string) => {
+      const index = starts.findIndex((match) => match[1] === name);
+      assert.notEqual(index, -1, `${name} 을 못 찾았다`);
+      return body.slice(starts[index].index, starts[index + 1]?.index ?? body.length);
+    };
+    assert.match(
+      chunkOf("setPortalFormTargetDateVisibilityAction"),
+      /hasPermission\(gate\.actingUser, "customerPortal", "MANAGE"\)/
+    );
+    // 🔵 짝 — 줄 저장은 **쓰기 그대로**다. 둘이 같아지면 이 단언이 뜻을 잃는다.
+    assert.match(
+      chunkOf("saveCustomerStatusesAction"),
+      /hasPermission\(gate\.actingUser, "customerPortal", "WRITE"\)/
+    );
   });
 
   test("조회가 고객사를 접수에서 찾는다(화면 입력이 아니다)", () => {

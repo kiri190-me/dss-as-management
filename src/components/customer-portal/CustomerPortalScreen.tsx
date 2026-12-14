@@ -15,7 +15,11 @@ import {
   type CustomerPortalForm,
   type PortalSystemField,
 } from "@/lib/domain/customer-portal-forms";
-import { portalTargetDateNoteLine } from "@/lib/domain/customer-portal-target-date-note";
+import {
+  PORTAL_TARGET_DATE_NOTE_LABEL,
+  portalTargetDateNoteLine,
+} from "@/lib/domain/customer-portal-target-date-note";
+import type { PortalFormSettings } from "@/lib/domain/customer-portal-form-settings";
 import CustomerFormExportPanel from "./CustomerFormExportPanel";
 import PassSlipOcrPanel, {
   PassSlipRowNotice,
@@ -34,6 +38,7 @@ import {
 import { WEEKLY_REPORT_KINDS } from "@/lib/domain/weekly-report";
 import {
   saveCustomerStatusesAction,
+  setPortalFormTargetDateVisibilityAction,
   type CustomerStatusInputRow,
   type SaveCustomerStatusesResult,
 } from "@/lib/server/actions/customer-portal";
@@ -121,18 +126,39 @@ import {
  * 🔴 **고친 줄은 지금 안 보이더라도 저장한다.** 고르개는 보기일 뿐이고, 고친
  * 값을 보기에서 뺐다는 이유로 버리면 그 사람은 적은 것을 잃는다. 다만 자기가 보지
  * 않는 줄이 함께 저장되는 것을 모르면 안 되므로, **저장 줄이 그 수를 적는다.**
+ *
+ * ■ 🔴 양식마다의 스위치는 **[저장]에 묶지 않았다** (2026-12-14)
+ *
+ * 「사내 목표 완료일을 비고에 함께 내보내는가」를 양식별로 켜고 끄는 스위치가 표
+ * 위에 하나 선다(TargetDateFormSwitch). 그것만 **누르는 즉시 저장**이고 [저장]과
+ * 무관하다 — 까닭 셋은 그 조각 주석에 적어 두었다.
  */
 export default function CustomerPortalScreen({
   formIds,
   itemsByForm,
   statusOptions,
+  formSettings,
   canEdit,
+  canManageForms,
 }: {
   /** 건이 들어갈 수 있는 양식들. 차례는 CUSTOMER_PORTAL_FORMS 그대로다. */
   formIds: string[];
   itemsByForm: Record<string, CustomerPortalItem[]>;
   statusOptions: { id: string; label: string }[];
+  /**
+   * 🔴 **양식 전부**의 켬/끔 — 줄이 하나도 없는 양식도 들어 있다(page.tsx).
+   * 스위치 자신의 모양을 그리는 데만 쓴다. 🔴 미리 보이는 줄은 이 값이 아니라
+   * **줄에 실려 온 값**(`item.showsInternalTargetDate`)을 본다 — 고객사 엑셀이
+   * 읽는 바로 그 값이다.
+   */
+  formSettings: Record<string, PortalFormSettings>;
   canEdit: boolean;
+  /**
+   * 🔴 양식마다의 켬/끔을 바꿀 수 있는가 — **「관리」 권한**이다(`canEdit` 과
+   * 다르다). 줄 하나가 아니라 그 고객사에 나가는 파일 전체의 모양을 바꾸기
+   * 때문이다(actions/customer-portal.ts). 거짓이면 스위치는 **보이되 안 눌린다.**
+   */
+  canManageForms: boolean;
 }) {
   /** 처음 고르는 것은 첫 양식. 양식이 하나도 없으면 null 이고 아무것도 안 그린다. */
   const [selectedFormId, setSelectedFormId] = useState<string | null>(
@@ -312,6 +338,24 @@ export default function CustomerPortalScreen({
             지금 <strong className="text-zinc-900">{form.label}</strong>으로 보고
             있습니다.
           </p>
+
+          {/* ───── 🔴 이 양식의 켬/끔 ─────
+              표 위, 「지금 무슨 양식으로 보고 있는지」 바로 아래가 자리다 — 이
+              스위치는 **지금 고른 양식 하나**에만 걸리므로, 그 말 옆에 붙어 있어야
+              「어느 양식을 끄는 것인지」를 따로 묻지 않는다.
+
+              🔴 아래 내보내기 상자(CustomerFormExportPanel)보다 **위**다. 끄고 켜는
+              일이 저장되는 파일의 내용을 바꾸므로, [공유폴더에 저장]을 누르기 전에
+              눈에 들어와야 한다. */}
+          <TargetDateFormSwitch
+            formId={form.id}
+            formLabel={form.label}
+            // 🔵 page.tsx 가 양식 전부를 채워 보낸다 — 키가 빠질 일은 없지만,
+            //    빠졌을 때 **켬으로 보이는** 쪽이 맞다(「없으면 켬」, domain).
+            enabled={formSettings[form.id]?.showsInternalTargetDate ?? true}
+            canManage={canManageForms}
+            onFailure={setFailure}
+          />
 
           {/* ───── 종류 고르개 ─────
               양식 고르개 바로 아래에 둔다 — 두 고르개가 붙어 있어야 「이 표를
@@ -614,6 +658,120 @@ function PortalSaveBar({
         {saving ? "저장 중…" : "저장"}
       </button>
     </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * 🔴 양식마다의 스위치 — 「사내 목표 완료일을 비고에 함께 내보내는가」
+ * ══════════════════════════════════════════════════════════════════════════
+ * 쓰는 분 요청(2026-12-14): 「고객 안내 현황 창에서 **양식별로** 목표완료일을 넣을지
+ * 뺄지 **선택**할 수 있었으면 좋겠어」. 설정 화면이 아니라 **이 창에서** 고른다.
+ *
+ * ── 🔴 누르는 즉시 저장된다 — [저장]에 묶지 않았다 ────────────────────────
+ * 이 화면의 상태 · 비고 · 손입력 칸은 아래 [저장] 하나로 한꺼번에 들어간다. 그런데
+ * 이 스위치만 그 길에 넣지 않았다. 까닭 셋:
+ *
+ *  1. 🔴 **[저장]은 「고친 줄」을 세어 움직인다.** 줄을 하나도 안 고치고 스위치만
+ *     움직이면 「고친 줄 0개」가 되어 **저장 단추가 꺼진 채**로 남는다 — 바꿔 놓고
+ *     저장할 길이 없는 화면이 된다. 세는 규칙을 고쳐 끼워 넣을 수도 있지만, 그러면
+ *     줄마다의 낙관적 잠금(`expectedVersion`)에 줄이 아닌 것이 섞인다.
+ *  2. 🔴 **엑셀은 화면 상태를 안 본다.** [공유폴더에 저장]은 서버가 같은 조회를
+ *     다시 돌아 만든다(services/customer-portal-export.ts). 스위치를 눌러 두고
+ *     저장하지 않은 채 엑셀을 뽑으면 **화면과 파일이 갈린다** — 이 화면이 가장
+ *     피하는 모양이다. 즉시 저장이면 둘이 언제나 같다.
+ *  3. 권한이 다르다 — 줄은 「쓰기」, 이 스위치는 「관리」다(actions 쪽 주석).
+ *     한 단추에 두 권한을 묶으면 쓰기만 가진 사람의 [저장]이 통째로 막힌다.
+ *
+ * ── 🔴 미리 보이는 줄을 **먼저 바꾸지 않는다** ────────────────────────────
+ * 누른 값을 화면에 먼저 반영(낙관적 갱신)하지 않는다. 서버가 받아들이고
+ * `router.refresh()` 가 줄을 다시 실어 온 **뒤에야** 미리보기가 바뀐다. 느려 보이는
+ * 쪽을 고른 까닭: 미리보기는 「지금 저장하면 고객에게 나갈 글자」가 아니라
+ * **「지금 엑셀을 뽑으면 나갈 글자」**다. 먼저 바꿔 두면 저장이 실패한 순간 화면만
+ * 바뀐 채로 남고, 그 상태에서 엑셀을 뽑으면 화면과 파일이 다르다.
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * 이 양식의 켬/끔 하나.
+ *
+ * 🔴 **문구를 여기서 짓지 않는다** — 비고에 붙는 말(`목표 완료일`)은 도메인 상수
+ * 하나다(PORTAL_TARGET_DATE_NOTE_LABEL). 여기 글자로 적으면 그 말을 고친 날 화면만
+ * 옛말로 남는다.
+ *
+ * 🔴 **네 상태의 이름은 적지 않는다.** 어느 상태에서 붙는지는 도메인이 아는 일이고,
+ * 화면이 그 넷을 제 글자로 적으면 판정이 두 벌이 된다
+ * (customer-portal-target-date-note-wiring.test.ts 의 1번이 그것을 문다). 그래서
+ * 안내 문장도 「해당하는 상태의 줄」이라고만 적는다.
+ */
+function TargetDateFormSwitch({
+  formId,
+  formLabel,
+  enabled,
+  canManage,
+  onFailure,
+}: {
+  formId: string;
+  formLabel: string;
+  /** 🔴 **서버에 저장된 값**이다. 누르는 동안에도 바뀌지 않는다(위 머리말). */
+  enabled: boolean;
+  canManage: boolean;
+  onFailure: (failure: { title: string; lines: string[] }) => void;
+}) {
+  const [saving, startTransition] = useTransition();
+  const router = useRouter();
+
+  function toggle(next: boolean) {
+    if (!canManage || saving) return;
+    startTransition(async () => {
+      const result = await setPortalFormTargetDateVisibilityAction({
+        formId,
+        showsInternalTargetDate: next,
+      });
+      if (!result.ok) {
+        // 🔴 저절로 닫히는 SavePopup 이 아니다 — 왜 막혔는지 읽어야 한다.
+        onFailure({ title: "설정을 바꾸지 못했습니다", lines: [result.message] });
+        return;
+      }
+      /*
+       * 🔴 **먼저 다시 읽고 그다음에 알린다.** router.refresh() 가 줄과 스위치를
+       *    함께 새로 실어 오므로, 그 뒤에야 화면과 (엑셀이 볼) 서버 값이 같아진다.
+       */
+      router.refresh();
+      showSavePopup({ message: result.message, redirectTo: null });
+    });
+  }
+
+  return (
+    <section className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3">
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={!canManage || saving}
+          onChange={(e) => toggle(e.target.checked)}
+          className="h-4 w-4 rounded border-zinc-400 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <span className="font-semibold text-zinc-900">
+          {formLabel}의 비고에 사내 {PORTAL_TARGET_DATE_NOTE_LABEL}을 함께 내보냅니다
+        </span>
+        {saving ? <span className="text-xs text-zinc-500">저장 중…</span> : null}
+      </label>
+      <p className="mt-2 text-xs leading-relaxed text-zinc-600">
+        켜 두면 해당하는 상태의 줄에서 그 건의 사내 {PORTAL_TARGET_DATE_NOTE_LABEL}이
+        비고 칸에 한 줄 더 적혀 나갑니다 — <strong className="text-zinc-900">아래 표의
+        미리보기와 고객사 엑셀이 함께</strong> 움직입니다. 끄면 양쪽에서 함께
+        사라지고, 담당자가 적어 둔 비고는 그대로입니다.{" "}
+        {canManage ? (
+          <strong className="text-zinc-900">
+            이 상자는 누르는 즉시 저장됩니다 — 아래 [저장]과는 따로입니다.
+          </strong>
+        ) : (
+          <strong className="text-zinc-900">
+            바꾸는 것은 관리자 이상만 할 수 있습니다.
+          </strong>
+        )}{" "}
+        이 설정은 <strong className="text-zinc-900">{formLabel}</strong>에만 걸립니다.
+      </p>
+    </section>
   );
 }
 
@@ -1029,10 +1187,17 @@ function FormItemRow({
              * 🔴 그러면서도 **화면과 고객사 엑셀은 같은 글자**여야 한다 — 이 파일과
              * queries/customer-portal.ts 가 함께 지키는 규율이다. 담당자가 본 표와
              * 저장된 파일이 갈리면 아무도 눈치채지 못한 채 굳는다.
+             *
+             * 🔴 **양식마다 끌 수 있다**(2026-12-14, 표 위 스위치). 그 켬/끔을 화면이
+             * 제 상태에서 읽지 않고 **줄에 실려 온 값**(`item.showsInternalTargetDate`)
+             * 에서 읽는다 — 고객사 엑셀이 보는 바로 그 값이다(같은 조회 하나에서 나온다).
+             * 스위치의 지금 모양에서 읽으면, 저장되기 전의 값으로 미리보기가 먼저
+             * 바뀌어 **화면과 파일이 갈리는** 순간이 생긴다.
              */
             const targetDateLine = portalTargetDateNoteLine({
               statusLabel: previewStatusLabelOf(view, statusOptions),
               internalTargetShipmentDate: item.internalTargetShipmentDate,
+              showsInternalTargetDate: item.showsInternalTargetDate,
             });
             return (
               <td key={column.key} className="px-3 py-2">

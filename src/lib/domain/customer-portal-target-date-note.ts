@@ -41,12 +41,26 @@
  *      (customer-portal-target-date-note.test.ts). 운영 DB 의 값까지 볼 수는 없지만
  *      **그 값의 출처**는 저장소 안에 있으므로, 거기서 글자가 바뀌면 먼저 걸린다.
  *
- * ── 🔵 다음 조각이 여기에 스위치를 단다 (2026-12-14) ───────────────────────
- * 쓰는 분이 같은 날 「비고에 붙일지 안 붙일지 **고를 수 있게** 해 달라」고 했다.
- * 고르는 단위(건마다인지 · 고객사마다인지 · 상태마다인지)는 아직 정하는 중이라 이
- * 조각에서는 만들지 않았다. 🔴 **「이 줄에 붙이나」를 답하는 자리는 아래
- * portalTargetDateNoteLine 하나뿐**이므로, 그 스위치는 그 함수 한 곳에 들어오면
- * 된다 — 부르는 쪽(엑셀 · 화면)은 한 줄도 안 고치고.
+ * ── 🔴 스위치가 달렸다 — **양식마다** 켜고 끈다 (2026-12-14, 같은 날 다음 조각) ─
+ * 쓰는 분이 「고객 안내 현황 창에서 **양식별로** 목표완료일을 넣을지 뺄지 선택할 수
+ * 있었으면 좋겠어」라고 해서, 고르는 단위가 **고객사 양식**(ICD · INVENIA · JUSUNG)
+ * 으로 정해졌다. 켬/끔은 DB 에 있고(schema 의 `customer_portal_form_settings`),
+ * 🔴 **행이 없으면 「켬」**이다(domain/customer-portal-form-settings.ts).
+ *
+ * 🔴 **스위치는 아래 portalTargetDateNoteLine 한 곳에서만 본다** — 「이 줄에
+ * 붙이나」를 답하는 자리가 거기뿐이기 때문이다. 엑셀도 화면도 제 판단을 더하지
+ * 않는다. 🔴 그래서 끄면 **화면 미리보기와 고객사 엑셀이 함께** 사라진다 — 둘이
+ * 따로 움직이면 담당자가 본 표와 보낸 파일이 갈린다(2026-11-26 규율).
+ *
+ * 🔴 **켬/끔은 줄 자료(`source`)에 실려 온다.** 인자를 따로 받지 않고 줄에 실은
+ * 까닭 둘:
+ *   · 엑셀이 읽는 `PortalExportItem` · 화면이 읽는 `CustomerPortalItem` 이 **같은
+ *     조회 하나**(queries/customer-portal.ts)에서 나온다. 거기에 실으면 둘이
+ *     구조적으로 어긋날 수가 없다.
+ *   · 인자로 받으면 `buildPortalExportRow(form, item, rowNumber)` 의 서명이 바뀌고,
+ *     그 호출 모양을 글자 그대로 못 박아 둔 시험이 여럿이다.
+ * 🔴 **옵션(`?`)이 아니다** — 빠뜨린 자리를 tsc 가 막아 주지 않으면 「켜 뒀는데 안
+ * 나가는」 줄이 조용히 생긴다(아래 PortalTargetDateNoteSource).
  *
  * ── 쓰는 분이 확정한 나머지 (2026-12-14) ───────────────────────────────────
  *   · 목표 완료일이 **비어 있으면 아무것도 안 붙인다.** 「-」 도 「미정」도 고객에게
@@ -54,9 +68,10 @@
  *     빈 꼬리표가 고객사 파일을 뒤덮는다.
  *   · 네 상태 **밖이면 안 붙는다.** 앞 셋(점검대기 · 점검중 · PO대기중)이 그렇다.
  *
- * ── 세 고객사 파일에 **모두** 나간다 ───────────────────────────────────────
- * 비고 열은 ICD · INVENIA · JUSUNG 세 양식에 다 있다(domain/customer-portal-forms.ts).
- * 한 곳만 켜는 길은 없다 — 켠다면 양식 쪽을 고쳐야 한다.
+ * ── 비고 열은 세 양식에 **다 있다** ────────────────────────────────────────
+ * ICD · INVENIA · JUSUNG 모두 비고 열을 갖는다(domain/customer-portal-forms.ts).
+ * ⚠️ 2026-12-14 전에는 여기에 「한 곳만 켜는 길은 없다」고 적혀 있었다 — 위 스위치
+ * 절이 그 말을 **대체한다.** 이제 양식마다 따로 켜고 끈다.
  * ============================================================================
  */
 
@@ -116,14 +131,29 @@ export function portalStatusCarriesTargetDate(statusLabel: string | null | undef
 export type PortalTargetDateNoteSource = {
   statusLabel: string | null;
   internalTargetShipmentDate: string | null;
+  /**
+   * 🔴 **이 줄이 속한 양식이 목표 완료일을 함께 내보내는가**(2026-12-14 스위치).
+   * 값은 `customer_portal_form_settings` 에서 오고, 행이 없으면 **켬**이다
+   * (domain/customer-portal-form-settings.ts 가 그 규칙을 혼자 갖는다).
+   *
+   * 🔴 **옵션으로 두지 않는다.** 없어도 되게 하면 줄을 만드는 자리가 이 칸을 안
+   * 실어도 tsc 가 조용하고, 그때 기본값이 무엇이든 **쓰는 분이 화면에서 고른 것과
+   * 무관한 값**으로 돌기 시작한다 — 끈 사람에게는 「껐는데 왜 나가지」, 켠 사람에게는
+   * 「켰는데 왜 안 나오지」가 된다. 필수로 두면 안 싣는 길이 컴파일에서 막힌다
+   * (이 저장소의 PortalFormCustomer · internalTargetShipmentDate 가 같은 판단이다).
+   */
+  showsInternalTargetDate: boolean;
 };
 
 /**
  * 비고에 **덧붙는 줄**. 안 붙으면 `null` 이다 — 네 상태 밖이거나 날짜가 비었을 때다.
  *
  * 🔴 **「이 줄에 붙이나」를 답하는 자리는 여기 하나다.** 엑셀도 화면도 이것만 부르고
- * 제 판단을 더하지 않는다 — 쓰는 분이 요청한 「붙일지 말지 고르는」 기능도 이 함수
- * 한 곳에 들어오면 된다(파일 머리말).
+ * 제 판단을 더하지 않는다 — 쓰는 분이 요청한 「양식마다 붙일지 말지 고르는」 스위치도
+ * 이 함수 한 곳에 들어와 있다(파일 머리말).
+ *
+ * 🔴 **스위치를 맨 앞에서 본다.** 끈 양식이면 상태도 날짜도 보지 않고 바로 `null`
+ * 이다 — 「껐는데 어떤 상태에서는 나가더라」가 생길 자리를 아예 없앤다.
  *
  * 🔵 날짜의 모양은 보지 않고 **비었는지만** 본다. 들어오는 값은 drizzle `date()` 가
  * 주는 `"YYYY-MM-DD"` 그대로이고(queries/customer-portal.ts), 모양을 여기서 한 번 더
@@ -132,6 +162,7 @@ export type PortalTargetDateNoteSource = {
 export function portalTargetDateNoteLine(
   source: PortalTargetDateNoteSource
 ): string | null {
+  if (!source.showsInternalTargetDate) return null;
   if (!portalStatusCarriesTargetDate(source.statusLabel)) return null;
   const date =
     typeof source.internalTargetShipmentDate === "string"
@@ -144,6 +175,10 @@ export function portalTargetDateNoteLine(
 /**
  * **고객에게 나가는 비고 전문** — 사람이 친 글 뒤에 목표 완료일 줄이 붙는다.
  * 붙을 것이 없으면 사람이 친 글 그대로이고, 사람이 친 글이 없으면 그 줄만이다.
+ *
+ * 🔴 **그 양식을 꺼 두면 붙을 것이 없다** — 「붙는가」는 위 portalTargetDateNoteLine
+ * 하나가 답하고, 여기는 그 답을 사람이 친 글과 잇기만 한다. 끈 양식의 비고는
+ * 스위치가 생기기 전과 **한 글자도 다르지 않다.**
  *
  * 🔴 **앞에 붙이지 않는다**(쓰는 분 결정 2026-12-14) — 앞에 붙이면 담당자가 쓴 말이
  * 아래로 밀려, 칸이 좁은 고객사 표에서 **사람 말이 안 보인다.**

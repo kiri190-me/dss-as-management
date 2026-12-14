@@ -32,6 +32,9 @@ import {
  *  ④ 🔴 **사람이 친 비고가 밀리거나 사라지지 않는다** — 우리 줄은 언제나 **뒤**에
  *     붙고, 첫 줄은 사람이 친 글 그대로다.
  *  ⑤ 문구는 「목표 **완료**일」이다(2026-12-14 결정). 「목표 출하일」이 아니다.
+ *  ⑥ 🔴 **그 양식을 꺼 두면 아무것도 안 붙는다**(같은 날 다음 조각 — 쓰는 분이
+ *     「양식별로 넣을지 뺄지 선택」을 요청했다). 스위치는 상태 · 날짜보다 **먼저**
+ *     본다: 「껐는데 어떤 상태에서는 나가더라」가 생길 자리를 아예 없앤다.
  *
  * 🔴 unit 에 적은 이유: 순수 함수라 DB 도 환경변수도 필요 없다. 격리 이름 없음(DB 안 씀).
  * ============================================================================
@@ -41,6 +44,13 @@ import {
 const STATUSES_WITHOUT_TARGET_DATE = ["점검대기", "점검중", "PO대기중"] as const;
 
 const TARGET_DATE = "2026-12-20";
+
+/**
+ * 🔴 **켠 양식**(2026-12-14 스위치). 아래 ①~⑤ 는 전부 「켜져 있을 때」의 이야기라
+ * 이 값을 쓴다 — 🔵 기본을 끔으로 두면 그 단언들이 **꺼져 있어서** 통과한다.
+ * 끄는 쪽은 ⑥ 묶음이 따로 잰다.
+ */
+const ON = { showsInternalTargetDate: true } as const;
 
 describe("🔵 먼저 — 잴 것이 있는가", () => {
   test("목표 완료일이 함께 나가는 상태가 **넷**이고 운영 글자 그대로다", () => {
@@ -134,6 +144,7 @@ describe("🔴 ③ 붙는 줄 — 문구와 날짜", () => {
   test("네 상태 + 날짜 → 「목표 완료일 : 2026-12-20」", () => {
     assert.equal(
       portalTargetDateNoteLine({
+        ...ON,
         statusLabel: "수리 중",
         internalTargetShipmentDate: TARGET_DATE,
       }),
@@ -145,6 +156,7 @@ describe("🔴 ③ 붙는 줄 — 문구와 날짜", () => {
     for (const date of [null, undefined, "", "   "]) {
       assert.equal(
         portalTargetDateNoteLine({
+          ...ON,
           statusLabel: "수리 완료",
           internalTargetShipmentDate: date as string | null,
         }),
@@ -155,6 +167,7 @@ describe("🔴 ③ 붙는 줄 — 문구와 날짜", () => {
     // 🔵 짝 — 「언제나 null」이라서 통과한 것이 아니다.
     assert.notEqual(
       portalTargetDateNoteLine({
+        ...ON,
         statusLabel: "수리 완료",
         internalTargetShipmentDate: TARGET_DATE,
       }),
@@ -165,20 +178,108 @@ describe("🔴 ③ 붙는 줄 — 문구와 날짜", () => {
   test("🔴 네 상태 밖이면 날짜가 있어도 null 이다", () => {
     for (const label of STATUSES_WITHOUT_TARGET_DATE) {
       assert.equal(
-        portalTargetDateNoteLine({ statusLabel: label, internalTargetShipmentDate: TARGET_DATE }),
+        portalTargetDateNoteLine({
+          ...ON,
+          statusLabel: label,
+          internalTargetShipmentDate: TARGET_DATE,
+        }),
         null,
         `${label} 에 줄이 생겼다`
       );
     }
     assert.equal(
-      portalTargetDateNoteLine({ statusLabel: null, internalTargetShipmentDate: TARGET_DATE }),
+      portalTargetDateNoteLine({
+        ...ON,
+        statusLabel: null,
+        internalTargetShipmentDate: TARGET_DATE,
+      }),
       null
+    );
+  });
+});
+
+/*
+ * ⑥ 🔴 **양식마다의 스위치** (2026-12-14, 같은 날 다음 조각)
+ *
+ * 쓰는 분: 「고객 안내 현황 창에서 **양식별로** 목표완료일을 넣을지 뺄지 **선택**할
+ * 수 있었으면 좋겠어」. 켬/끔은 DB 에 있고(`customer_portal_form_settings`), 줄에
+ * 실려 이 함수까지 온다. 🔴 **행이 없으면 켬**이라는 규칙은 이 함수가 아니라
+ * domain/customer-portal-form-settings.ts 가 갖는다 — 그쪽 시험이 따로 문다.
+ *
+ * 🔴 여기서 재는 것은 「끄면 **아무것도** 안 붙는가」 하나다. 끄는 것이 뜻을 갖는
+ * 자리가 **붙을 조건이 다 맞은 줄**이라, 상태 넷 × 비고 있음/없음을 다 돌린다.
+ */
+describe("🔴 ⑥ 꺼 둔 양식 — 붙을 조건이 다 맞아도 안 붙는다", () => {
+  test("🔵 먼저 — 같은 줄을 켜면 붙는다(아래가 「조건이 안 맞아서」 통과하는 것이 아니다)", () => {
+    for (const label of PORTAL_TARGET_DATE_NOTE_STATUS_LABELS) {
+      assert.equal(
+        portalTargetDateNoteLine({
+          showsInternalTargetDate: true,
+          statusLabel: label,
+          internalTargetShipmentDate: TARGET_DATE,
+        }),
+        `목표 완료일 : ${TARGET_DATE}`,
+        `켠 양식의 「${label}」 줄에 안 붙는다`
+      );
+    }
+  });
+
+  test("🔴 끄면 네 상태 **전부**에서 null 이다", () => {
+    for (const label of PORTAL_TARGET_DATE_NOTE_STATUS_LABELS) {
+      assert.equal(
+        portalTargetDateNoteLine({
+          showsInternalTargetDate: false,
+          statusLabel: label,
+          internalTargetShipmentDate: TARGET_DATE,
+        }),
+        null,
+        `껐는데 「${label}」 줄에 붙었다`
+      );
+    }
+  });
+
+  test("🔴 끄면 비고가 **사람이 친 글 그대로**다 — 있든 없든", () => {
+    assert.equal(
+      portalNoteWithTargetDate({
+        showsInternalTargetDate: false,
+        statusLabel: "수리 중",
+        statusNote: "부품 입고 대기 중",
+        internalTargetShipmentDate: TARGET_DATE,
+      }),
+      "부품 입고 대기 중"
+    );
+    assert.equal(
+      portalNoteWithTargetDate({
+        showsInternalTargetDate: false,
+        statusLabel: "수리 중",
+        statusNote: null,
+        internalTargetShipmentDate: TARGET_DATE,
+      }),
+      ""
+    );
+  });
+
+  test("🔴 `portalStatusCarriesTargetDate` 는 스위치를 **안 본다** — 상태만 보는 판정이다", () => {
+    // 🔵 이 함수는 인자가 상태 글자 하나뿐이라 끌 길이 없다. 설정 화면 쪽에서
+    //    「이 상태는 함께 나가는 쪽인가」를 묻는 데 쓰므로 그것이 맞다 — 켬/끔까지
+    //    섞으면 「어느 양식 기준인가」를 되물어야 한다. 붙는가의 최종 답은 언제나
+    //    portalTargetDateNoteLine 이다.
+    assert.equal(portalStatusCarriesTargetDate("수리 중"), true);
+    assert.equal(
+      portalTargetDateNoteLine({
+        showsInternalTargetDate: false,
+        statusLabel: "수리 중",
+        internalTargetShipmentDate: TARGET_DATE,
+      }),
+      null,
+      "최종 판정이 스위치를 안 본다"
     );
   });
 });
 
 describe("🔴 ④ 사람이 친 비고와 합치기", () => {
   const source = (overrides: Partial<Parameters<typeof portalNoteWithTargetDate>[0]> = {}) => ({
+    ...ON,
     statusLabel: "수리 중",
     statusNote: "부품 입고 대기 중",
     internalTargetShipmentDate: TARGET_DATE,

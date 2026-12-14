@@ -29,6 +29,7 @@ import {
   repairCaseQuoteNumbers,
 } from "./repair-case-quote-numbers";
 import { listRepairCasesByCustomerId } from "./repair-cases";
+import { portalFormSettingsForCustomer } from "./customer-portal-form-settings";
 
 /**
  * ============================================================================
@@ -71,6 +72,12 @@ import { listRepairCasesByCustomerId } from "./repair-cases";
  * 🔴 **어디서 온 날짜인지는 어디에도 안 적는다**(같은 날 결정 — 「(내자) 표시는
  * 없어도 돼」). 화면에 꼬리표를 붙였다가 보고 빼신 것이라, 되살리기 전에 물을 것.
  * 그래서 **화면 표와 고객사 엑셀이 같은 글자**다.
+ *
+ * ── 양식마다의 켬/끔도 **줄에 실어 보낸다** (2026-12-14) ─────────────────
+ * 쓰는 분 요청으로 「사내 목표 완료일을 비고에 함께 내보내는가」를 **양식별로** 켜고
+ * 끌 수 있게 됐다. 🔴 그 값을 화면과 엑셀이 **각자 읽지 않고** 이 조회가 줄마다
+ * 실어 보낸다(`showsInternalTargetDate`) — 바로 위 문단의 「화면 표와 고객사 엑셀이
+ * 같은 글자」를 켬/끔까지 그대로 잇기 위해서다. 각자 읽으면 언젠가 한쪽만 고쳐진다.
  * ============================================================================
  */
 
@@ -185,6 +192,26 @@ export type CustomerPortalItem = {
    * 다른 날짜 칸들과 같다(변환하지 않는다).
    */
   internalTargetShipmentDate: string | null;
+  /**
+   * 🔴 **이 줄이 속한 양식이 사내 목표 완료일을 비고에 함께 내보내는가**(2026-12-14).
+   *
+   * 쓰는 분이 「고객 안내 현황 창에서 **양식별로** 넣을지 뺄지 고르게 해 달라」고 해서
+   * 생긴 스위치다. 값은 `customer_portal_form_settings` 에서 오고, 🔴 **행이 없으면
+   * 켬**이다 — 그 규칙은 domain 한 곳이 갖는다
+   * (domain/customer-portal-form-settings.ts 의 resolvePortalFormSettings).
+   *
+   * 🔴 **줄마다 같은 값이 실린다 — 일부러다.** 이 칸은 줄의 성질이 아니라 양식의
+   * 설정이지만, 여기 실어야 **화면 표와 고객사 엑셀이 구조적으로 같은 값을 본다.**
+   * 둘은 이 조회 하나를 함께 쓰는데(파일 머리말), 켬/끔만 각자 따로 읽게 두면 언젠가
+   * 한쪽만 고쳐지고 그날 「화면에는 없는데 파일에는 나가는」 줄이 생긴다 —
+   * 이 화면이 가장 피하려는 모양이다.
+   *
+   * 🔴 **보는 자리는 한 곳뿐이다**(domain/customer-portal-target-date-note.ts 의
+   * portalTargetDateNoteLine). 화면도 엑셀도 이 칸을 제 손으로 가리지 않는다.
+   *
+   * 🔵 `knownQCodes` 와 같은 꼴이다 — 줄마다 같은 값이 실리는 칸이 이미 있다.
+   */
+  showsInternalTargetDate: boolean;
 
   // ───── 아래 여섯은 「고객사 양식」 표만 쓴다. ─────
 
@@ -465,6 +492,23 @@ export async function listPortalItemsForCustomer(
   const customerCaseIds = new Set(allCases.map((row) => row.id));
   const knownQCodes = collectKnownQCodes(statusRows, customerCaseIds);
 
+  /**
+   * 🔴 **이 고객사가 속한 양식의 켬/끔**(2026-12-14 스위치). 줄마다 같은 값이
+   * 실린다 — 그 까닭은 `CustomerPortalItem.showsInternalTargetDate` 주석에 있다.
+   *
+   * 🔴 **여기서 양식을 가리지 않는다.** 어느 양식인지도, 행이 없으면 켬인지도 전부
+   * 저쪽 한 곳이 답한다(queries/customer-portal-form-settings.ts →
+   * domain 의 resolvePortalFormForCustomer · resolvePortalFormSettings).
+   *
+   * 🔵 **양식 단위로 한 번 읽지 않고 고객사 단위로 읽는다.** 이 함수가 양식을 모르고
+   * (한 양식에 고객사가 여럿이라 묶는 일은 listPortalItemsForForm 이 한다), 켬/끔을
+   * 인자로 받게 하면 이 함수의 서명이 바뀐다 — 그 호출 모양을 **글자 그대로** 못
+   * 박아 둔 시험이 있고(components/customer-portal/customer-portal-form-view.test.ts),
+   * 이웃 조각도 같은 까닭으로 인자 넘기기를 피했다(repair-case-quote-numbers.ts).
+   * 질의 둘이 더 도는 값이지만 둘 다 한 줄짜리다.
+   */
+  const formSettings = await portalFormSettingsForCustomer(customerId);
+
   const caseItems: CustomerPortalItem[] = cases.map((row) => {
     const status = statusByCase.get(row.id);
     const quote = quoteInfo.get(row.id);
@@ -507,6 +551,9 @@ export async function listPortalItemsForCustomer(
       // 🔴 **null 을 그대로 통과시킨다**(그 칸 주석) — 안 적힌 건이 흔하고, 빈 글자로
       //    바꾸면 받는 쪽이 「없음」과 「빈 글자」를 가를 수 없다.
       internalTargetShipmentDate: row.internalTargetShipmentDate,
+      // 🔴 줄마다 같은 값이다(위 formSettings) — 양식의 설정이지 줄의 성질이 아니다.
+      //    여기 실어야 화면 표와 고객사 엑셀이 **같은 값 하나**를 본다(그 칸 주석).
+      showsInternalTargetDate: formSettings.showsInternalTargetDate,
       endUserName: row.endUserName,
       orderIssuedDate: quote?.orderIssuedDate ?? null,
       // 🔴 고른 **날짜만** 싣는다 — `requestedDueDate.borrowed` 는 그리는 자리가

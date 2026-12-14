@@ -18,6 +18,7 @@ import {
   createStatusOption,
   updateStatusOption,
 } from "@/lib/db/mutations/customer-status-options";
+import { setPortalFormTargetDateVisibility } from "@/lib/db/mutations/customer-portal-form-settings";
 
 /**
  * ============================================================================
@@ -37,6 +38,9 @@ import {
  * revokeCustomerLinkAction · syncNowAction)을 걷어냈다. 그 기능은 운영에서 한
  * 번도 돌지 않았고 화면 쪽은 앞 조각에서 이미 없어졌다. 남은 것은 화면의
  * [저장] 하나가 쓰는 saveCustomerStatusesAction 과 설정 화면의 상태 목록 둘이다.
+ * ⚠️ 2026-12-14 에 **넷이 됐다** — 고객 안내 현황의 양식마다의 켬/끔
+ * (setPortalFormTargetDateVisibilityAction)이 더해졌다. 🔴 그것만 권한이 **관리**
+ * 이고 나머지 저장은 쓰기다 — 까닭은 그 함수 주석에 있다.
  *
  * ── 🔴 저장은 **여러 줄을 한 번에**다 (사용자 지시 2026-10-07) ──────────────
  * 표의 줄마다 있던 [저장]이 화면에 하나가 되면서, 줄 하나를 받던
@@ -230,6 +234,70 @@ export async function saveCustomerStatusesAction(input: {
   return {
     ok: true,
     message: result.saved === 1 ? "저장했습니다." : `${result.saved}건을 저장했습니다.`,
+  };
+}
+
+// ───── 설정: 고객사 양식마다의 켬/끔 ─────
+
+/**
+ * 그 양식이 **사내 목표 완료일을 비고에 함께 내보내는가**를 정한다
+ * (쓰는 분 요청 2026-12-14 — 「고객 안내 현황 창에서 양식별로 선택」).
+ *
+ * ■ 🔴 권한은 **관리(MANAGE)** 다 — 이 화면을 여는 권한도, 고치는 권한도 아니다
+ *
+ * 운영 실측(permission-settings-truth.test.ts): `customerPortal` 은
+ * 최고관리자 · 관리자가 MANAGE, A/S 엔지니어 · 영업이 WRITE 다. 이 스위치를 WRITE 로
+ * 열지 않은 까닭:
+ *   · 🔴 **줄 하나가 아니라 그 양식의 모든 줄**을 한 번에 바꾼다. 비고(WRITE)는 그
+ *     건 하나의 글이지만, 이것은 **그 고객사에 나가는 파일 전체의 모양**이다.
+ *   · 이 영역의 「관리」가 이미 그 뜻이다 — 고를 수 있는 상태 말 자체를 늘리고
+ *     줄이는 일(canManageCustomerStatusOptions). 그 말도 이것도 **담당자 한 사람의
+ *     판단이 아니라 회사가 고객사와 맞춘 약속**이다.
+ *   · 되돌리기가 사람 눈에 안 보인다 — 누가 끄면 그 양식의 모든 줄에서 날짜가
+ *     조용히 사라질 뿐, 어디에도 경고가 뜨지 않는다.
+ * 🔴 그래서 화면은 WRITE 인 사람에게도 **스위치를 보여 주되 못 누르게** 한다 —
+ * 감추면 미리보기 줄이 왜 없는지 알 길이 없다(CustomerPortalScreen).
+ *
+ * ■ 🔴 양식 식별자는 **mutation 이 등록부로 막는다**
+ *
+ * 여기서 한 벌 더 가리지 않는다 — 판정은 domain 의 `findPortalFormById` 하나이고,
+ * 그것을 부르는 자리가 mutation 이다. 두 곳에서 가리면 언젠가 한쪽만 고쳐진다.
+ */
+export async function setPortalFormTargetDateVisibilityAction(input: {
+  formId: string;
+  showsInternalTargetDate: boolean;
+}): Promise<ActionResult> {
+  const gate = await requireActor();
+  if (!gate.ok) return gate;
+  if (!(await hasPermission(gate.actingUser, "customerPortal", "MANAGE"))) {
+    return {
+      ok: false,
+      message: "관리자 이상만 양식별 설정을 바꿀 수 있습니다.",
+    };
+  }
+
+  if (typeof input?.formId !== "string" || input.formId === "") {
+    return { ok: false, message: "고객사 양식을 확인할 수 없습니다." };
+  }
+  // 🔴 참/거짓만 받는다. `undefined` 를 「끔」으로 읽으면 화면의 작은 실수 하나가
+  //    그 양식의 날짜를 통째로 끈다.
+  if (typeof input?.showsInternalTargetDate !== "boolean") {
+    return { ok: false, message: "켬/끔 값을 확인할 수 없습니다." };
+  }
+
+  const result = await setPortalFormTargetDateVisibility({
+    formId: input.formId,
+    showsInternalTargetDate: input.showsInternalTargetDate,
+    actorUserId: gate.actingUser.id,
+  });
+  if (!result.ok) return { ok: false, message: result.message };
+
+  revalidatePath(PORTAL_PATH);
+  return {
+    ok: true,
+    message: result.showsInternalTargetDate
+      ? "이 양식의 비고에 사내 목표 완료일을 함께 내보냅니다."
+      : "이 양식의 비고에서 사내 목표 완료일을 뺐습니다.",
   };
 }
 

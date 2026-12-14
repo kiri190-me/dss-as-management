@@ -13,6 +13,7 @@ import {
   listPortalItemsForForm,
   type CustomerPortalItem,
 } from "@/lib/db/queries/customer-portal";
+import { listPortalFormSettings } from "@/lib/db/queries/customer-portal-form-settings";
 
 export const metadata: Metadata = {
   title: "고객 안내 현황 | DSS A/S 관리 시스템",
@@ -57,9 +58,20 @@ export default async function CustomerPortalPage() {
     );
   }
 
-  const [formGroups, statusOptions] = await Promise.all([
+  /*
+   * 🔴 `formSettings` 는 **양식 전부**를 담는다 — 줄이 하나도 없는 양식도 포함이다
+   * (queries/customer-portal-form-settings.ts). 화면의 스위치가 이 값을 읽는데,
+   * 줄에서 긁어 모으면 빈 양식의 스위치가 사라져 **다시 켤 손잡이를 잃는다.**
+   *
+   * 🔵 줄 자료에도 같은 켬/끔이 실려 온다(`CustomerPortalItem.showsInternalTargetDate`).
+   * 둘이 따로 읽는 것처럼 보이지만 같은 표 한 곳에서 같은 요청 안에 나오고,
+   * 🔴 **미리보기 줄은 줄 쪽 값을 본다** — 고객사 엑셀이 보는 바로 그 값이다.
+   * 이쪽은 스위치 자신의 켜짐/꺼짐 모양을 그리는 데만 쓴다.
+   */
+  const [formGroups, statusOptions, formSettings] = await Promise.all([
     listPortalFormGroups(),
     listActiveStatusOptions(),
+    listPortalFormSettings(),
   ]);
 
   // 양식마다 목록을 미리 읽어 둔다. 화면에서 양식을 바꿀 때마다 서버를 다시
@@ -75,7 +87,13 @@ export default async function CustomerPortalPage() {
       formIds={formGroups.map((group) => group.formId)}
       itemsByForm={itemsByForm}
       statusOptions={statusOptions}
+      formSettings={formSettings}
       canEdit={await hasPermission(actingUser, "customerPortal", "WRITE")}
+      // 🔴 **양식마다의 켬/끔은 「관리」다** — 줄 하나가 아니라 그 고객사에 나가는
+      //    파일 전체의 모양을 바꾸기 때문이다(actions/customer-portal.ts 의
+      //    setPortalFormTargetDateVisibilityAction 주석). 쓰기만 가진 사람에게도
+      //    스위치는 **보이되 안 눌린다**.
+      canManageForms={await hasPermission(actingUser, "customerPortal", "MANAGE")}
     />
   );
 }

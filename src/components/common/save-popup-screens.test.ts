@@ -361,7 +361,19 @@ test("고객 안내 현황은 목록 화면이라 팝업만 띄우고 머문다"
   // 「고객이 보낸 수리 의뢰」 화면은 2026-10-04 에 전용 주소 기능과 함께
   // 걷혔다(고객이 의뢰를 넣을 길이 없어졌다) — 그 화면의 단언도 함께 사라졌다.
   const portal = readFileSync("src/components/customer-portal/CustomerPortalScreen.tsx", "utf8");
-  assert.deepEqual(popupCalls("src/components/customer-portal/CustomerPortalScreen.tsx"), [["result.message", "null"]]);
+  /*
+   * 🔵 2026-12-14: 팝업이 **둘**이 됐다. 양식마다 「사내 목표 완료일을 비고에 함께
+   *    내보내는가」를 켜고 끄는 스위치가 표 위에 생겼는데(쓰는 분 요청 — 「양식별로
+   *    선택」), 그것만 **누르는 즉시 저장**이라 제 성공 팝업을 띄운다.
+   *    🔴 **둘 다 `redirectTo: null` 이다** — 어느 쪽도 화면을 떠나지 않는다. 고친
+   *    줄이 더 남아 있을 수 있고, 스위치는 아래 표를 보면서 켜고 끄는 것이다.
+   *    🔴 수를 세는 단언을 **느슨하게 풀지 않았다**(둘로 고쳤다) — 이 화면에
+   *    0.5초 뒤 사라지는 팝업이 몇 개인지가 이 시험이 재는 바로 그것이다.
+   */
+  assert.deepEqual(popupCalls("src/components/customer-portal/CustomerPortalScreen.tsx"), [
+    ["result.message", "null"],
+    ["result.message", "null"],
+  ]);
   // 🔴 거절은 **사람이 닫는 팝업**으로 간다(2026-10-07, 한 번에 저장으로 바뀌면서).
   // 저장이 여러 줄을 한꺼번에 다루게 되어 거절 글이 「어느 줄이 왜 막혔는가」로
   // 길어졌다 — 0.5초 뒤 사라지는 저장 팝업으로는 읽을 수 없다(NoticePopup.tsx 머리말).

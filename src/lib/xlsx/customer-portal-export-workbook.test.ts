@@ -212,6 +212,11 @@ function item(overrides: Partial<PortalExportItem> = {}): PortalExportItem {
     //    비워 두어 아래 시험들이 전부 「비고 = 사람이 친 글 한 줄」을 보던 그대로
     //    남는다. 붙는 자리는 맨 아래 묶음이 따로 만든다.
     internalTargetShipmentDate: null,
+    // 🔴 **켜 둔다**(2026-12-14, 양식마다의 스위치). 행이 없는 양식이 켬이고
+    //    세 양식 모두 켜진 채로 들어갔으므로, 이 묶음의 기본 줄도 켬이다 — 바로
+    //    위의 「날짜가 비어서 안 붙는다」가 **꺼져 있어서** 통과한 것으로 바뀌면
+    //    안 된다. 끄는 쪽은 domain/customer-portal-export.test.ts 가 잰다.
+    showsInternalTargetDate: true,
     formValues: {},
     ...overrides,
   };

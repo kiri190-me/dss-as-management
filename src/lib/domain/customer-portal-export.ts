@@ -312,6 +312,19 @@ export type PortalExportItem = { [Field in PortalSystemField]: string | null } &
    * 「상태는 네 가지인데 날짜가 안 붙는」 줄이 조용히 생긴다.
    */
   internalTargetShipmentDate: string | null;
+  /**
+   * 🔴 **이 줄이 속한 양식이 목표 완료일을 함께 내보내는가**(2026-12-14 스위치).
+   * 쓰는 분이 「양식별로 넣을지 뺄지 고르게 해 달라」고 해서 생겼고, 값은
+   * `customer_portal_form_settings` 에서 **줄 자료를 만드는 조회**가 싣는다
+   * (queries/customer-portal.ts — 화면 표와 엑셀이 쓰는 그 조회 하나다).
+   *
+   * 🔴 **여기서 이 칸을 보지 않는다.** 보는 자리는 비고 칸이 부르는
+   * domain/customer-portal-target-date-note.ts 하나뿐이다 — 이 파일이 한 번 더
+   * 가리면 판정이 두 벌이 되고, 그날 「화면에는 없는데 파일에는 나가는」 줄이 생긴다.
+   *
+   * 🔴 **필수 칸으로 둔다**(`?` 가 아니다) — 그 칸 주석과 같은 까닭이다.
+   */
+  showsInternalTargetDate: boolean;
   formValues: Record<string, string>;
 };
 
@@ -364,6 +377,10 @@ export function buildPortalExportRow(
        * (수리 대기 · 수리 중 · 수리 완료 · 출하대기) 중 하나면 그 건의 **사내 목표
        * 완료일**이 한 줄 더 붙는다 — 쓰는 분 개선요청이고, 판정 · 문구 · 잇는 방식은
        * 전부 domain/customer-portal-target-date-note.ts 가 갖는다.
+       *
+       * 🔴 **양식마다 켜고 끌 수 있다**(같은 날 다음 조각). 그 판정도 저쪽 함수
+       * 안이다 — 줄이 켬/끔을 싣고 오므로(`showsInternalTargetDate`) 이 자리는 한
+       * 글자도 달라지지 않았다. 끈 양식에서는 저 함수가 사람이 친 글을 그대로 돌려준다.
        *
        * 🔴 **DB 에 저장된 비고는 그대로다.** 합치는 일은 여기(내보낼 때)와 화면의
        * 미리 보이는 줄에서만 일어나고, 사람이 친 비고 칸은 한 글자도 안 바뀐다.
