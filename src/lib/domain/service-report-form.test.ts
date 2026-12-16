@@ -1671,9 +1671,16 @@ const PRIOR = {
   actions: "수리로써 이하의 작업을 실시합니다.\n- 바리콘 교환: 1개",
 } as const;
 
+/**
+ * 🔴 **칸이 둘로 나뉘어 있다**(2026-12-16). 적용 범위가 갈리기 때문이다 —
+ * `matcherRepair.summary` 는 **매쳐 전용**(문구가 「정합 동작」을 말한다)이고,
+ * `priorInspection` 은 **장비를 안 가린다.** 한 칸에 묶어 두면 한쪽을 넓힐 때
+ * 다른 쪽이 딸려 간다.
+ */
 const REPAIR_SEED = {
   ...SEED,
-  matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY, priorInspection: PRIOR },
+  matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY },
+  priorInspection: PRIOR,
 } as const;
 
 test("🔴 매쳐 + 수리보고서 + 검사보고서가 있으면 베껴 오되 **시제를 과거로 옮긴다**", () => {
@@ -1708,10 +1715,8 @@ test("🔴 **확인내용도** 변환을 지난다 — 조치에만 붙이면 �
     ...SEED,
     kind: "REPAIR",
     repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
-    matcherRepair: {
-      summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY,
-      priorInspection: { findings: "출력 전압을 확인합니다.", actions: "조치 없음" },
-    },
+    matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY },
+    priorInspection: { findings: "출력 전압을 확인합니다.", actions: "조치 없음" },
   });
 
   assert.equal(values.findings, "출력 전압을 확인하였습니다.");
@@ -1722,7 +1727,8 @@ test("🔴 매쳐 + 수리보고서인데 **검사보고서가 없으면** — �
     ...SEED,
     kind: "REPAIR",
     repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
-    matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY, priorInspection: null },
+    matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY },
+    priorInspection: null,
   });
 
   // 🔵 베낄 것이 없으니 이 둘은 지금까지와 같다.
@@ -1732,16 +1738,66 @@ test("🔴 매쳐 + 수리보고서인데 **검사보고서가 없으면** — �
   assert.equal(values.summary, SERVICE_REPORT_MATCHER_REPAIR_SUMMARY);
 });
 
-test("🔴 매쳐가 아니면 수리보고서도 지금 그대로다 (정리는 한 줄)", () => {
+test("🔴 **제너레이터·T/C 도 베껴 온다** — 정리 멘트만 매쳐 전용으로 갈린다", () => {
+  /*
+    🔴 **2026-12-16 에 이 시험이 뒤집혔다.** 그 전 이름은 「매쳐가 아니면 수리
+    보고서도 지금 그대로다」였고, 확인내용이 빈 칸인 것을 못 박고 있었다
+    (2026-12-03 에는 매쳐에만 열었다).
+    🔵 이제 **베껴 오기는 장비를 안 가린다**(사용자 결정 — 「제너레이터, T/C의
+    경우도 같은 기능을 지원해줘」). 갈리는 것은 **정리 멘트 하나**다.
+  */
+  for (const category of [
+    productCategoryLabels.PAID_GENERATOR,
+    productCategoryLabels.PAID_TOTAL_CONTROLLER,
+    productCategoryLabels.WARRANTY_GENERATOR,
+    productCategoryLabels.PENDING_TOTAL_CONTROLLER,
+  ]) {
+    const values = createServiceReportFormValues({
+      ...REPAIR_SEED,
+      kind: "REPAIR",
+      repairCase: caseOf(category),
+    });
+
+    // 🔵 매쳐와 **똑같이** 베껴 오고, 시제도 똑같이 과거로 옮긴다.
+    assert.equal(values.findings, PRIOR.findings, category);
+    assert.equal(values.actions, "수리로써 이하의 작업을 실시하였습니다.\n- 바리콘 교환: 1개", category);
+
+    /*
+      🔴 **정리 멘트는 매쳐 전용이다.** 그 문구는 「자동 및 수동모드에서 정상적으로
+      **정합** 동작하는 것을 …」인데, 정합은 매쳐(Matching Box)가 하는 일이다.
+      제너레이터·T/C 에 넣으면 **하지도 않은 검사를 했다고 적는 문서**가 나간다.
+      🔵 이 한 줄이 「베껴 오기를 넓힐 때 정리 멘트가 딸려 가는 것」을 막는다.
+    */
+    assert.equal(values.summary, SERVICE_REPORT_SUMMARY_INTRO, category);
+    assert.ok(
+      !values.summary.includes("정합"),
+      `${category} 수리보고서에 매쳐 전용 문구가 들어갔다`
+    );
+  }
+});
+
+test("🔴 접수 건을 모를 때도 베껴 온다 — 장비를 안 가리기 때문이다", () => {
+  // 🔵 매쳐 판정은 접수 건이 있어야 할 수 있지만, 베껴 오기는 그 판정을 안 쓴다.
+  //    여기가 매쳐 전용이던 시절과 **갈라지는** 자리다(그때는 못 베꼈다).
+  const values = createServiceReportFormValues({ ...REPAIR_SEED, kind: "REPAIR", repairCase: null });
+
+  assert.equal(values.findings, PRIOR.findings);
+  assert.equal(values.actions, "수리로써 이하의 작업을 실시하였습니다.\n- 바리콘 교환: 1개");
+  // 정리 멘트는 매쳐인지 알 수 없으므로 안 들어간다.
+  assert.equal(values.summary, SERVICE_REPORT_SUMMARY_INTRO);
+});
+
+test("🔴 **검사**보고서에는 베껴 오지 않는다 — 종류가 가르는 유일한 조건이다", () => {
+  // 장비 조건을 뺐으므로, 남은 울타리는 종류뿐이다. 이게 무너지면 검사보고서가
+  // 자기 자신(이전 검사보고서)을 베껴 쓰기 시작한다.
   const values = createServiceReportFormValues({
     ...REPAIR_SEED,
-    kind: "REPAIR",
+    kind: "INSPECTION",
     repairCase: caseOf(productCategoryLabels.PAID_GENERATOR),
   });
 
   assert.equal(values.findings, "");
-  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.REPAIR);
-  assert.equal(values.summary, SERVICE_REPORT_SUMMARY_INTRO);
+  assert.equal(values.actions, SERVICE_REPORT_ACTIONS_INTRO.INSPECTION);
 });
 
 test("🔴 종류가 반대면 서로 안 쓴다 — 검사에 matcherRepair, 수리에 matcherInspection", () => {

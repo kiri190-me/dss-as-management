@@ -23,8 +23,6 @@ import {
   SERVICE_REPORT_DEFAULT_KIND,
 } from "@/lib/domain/service-report-form";
 import { serviceReportKindFromParam } from "@/lib/domain/service-report-kind-param";
-// 🔴 매쳐인지 가르는 라벨 — **글자로 박지 않는다**(라벨이 바뀌면 함께 따라간다).
-import { productCategoryLabels } from "@/lib/domain/types";
 import { resolveRepairCaseForServer } from "@/lib/server/repair-case-resolver";
 import { readServiceReportTemplateForCase } from "@/lib/storage/service-report-template";
 import {
@@ -217,18 +215,21 @@ export default async function ServiceReportPage({
     saved?.values.kind ?? serviceReportKindFromParam(kindParam) ?? SERVICE_REPORT_DEFAULT_KIND;
 
   /**
-   * 🔴 **매쳐 수리보고서를 새로 만들 때, 같은 접수 건의 검사보고서를 베껴 온다**
-   * (2026-12-03 사용자 결정).
+   * 🔴 **수리보고서를 새로 만들 때, 같은 접수 건의 검사보고서를 베껴 온다**
+   * (2026-12-03 사용자 결정 · 2026-12-16 에 장비 셋 다로 넓혔다).
    *
    * ── 🔴 언제 안 읽는가 ──────────────────────────────────────────────────
-   * 조건 셋이 **다 맞을 때만** DB 를 친다. 하나라도 어긋나면 **조회를 아예 안
-   * 한다** — 보고서를 여는 흔한 길(저장된 장 열기 · 검사보고서 만들기 ·
-   * 제너레이터)에 쿼리를 두 번 더 얹지 않는다.
+   * 조건 둘이 **다 맞을 때만** DB 를 친다. 하나라도 어긋나면 **조회를 아예 안
+   * 한다** — 보고서를 여는 흔한 길(저장된 장 열기 · 검사보고서 만들기)에 쿼리를
+   * 두 번 더 얹지 않는다.
    *
    *   · `saved === null`      — **새로 만드는 중**이어야 한다. 저장된 장을 열 때는
    *                             저장된 값이 이기고, 베낀 글이 그것을 덮으면 안 된다.
    *   · `templateKind` 가 REPAIR
-   *   · 접수 건이 **매쳐**
+   *
+   * 🔴 **장비 종류는 더 이상 안 본다**(2026-12-16 사용자 결정 — 「제너레이터, T/C의
+   * 경우도 같은 기능을 지원해줘」). 그래서 제너레이터·T/C 수리보고서를 새로 열 때도
+   * 질의 둘이 늘었다 — 위 「안 읽는가」 목록에서 제너레이터가 빠진 까닭이다.
    *
    * ── 🔴 왜 기존 함수 둘을 잇는가 ────────────────────────────────────────
    * 본문은 `service_report_lines` 에 **줄 단위로** 저장돼 있고, 그것을 폼 값으로
@@ -240,16 +241,15 @@ export default async function ServiceReportPage({
    *    최근이다. 검사보고서가 여러 장이면 **마지막에 낸 것**을 베낀다.
    */
   const priorInspection =
-    saved === null &&
-    templateKind === "REPAIR" &&
-    resolved.productCategory === productCategoryLabels.PAID_MATCHER
+    saved === null && templateKind === "REPAIR"
       ? await (async () => {
           const reports = await listServiceReportsForRepairCase(resolved.id);
           const latest = reports.find((report) => report.kind === "INSPECTION");
           if (!latest) return null;
           const detail = await getServiceReportForEdit(latest.id);
           if (!detail) return null;
-          // 🔴 **그대로** 베낀다 — 시제도 안 고친다(사용자 결정). 사람이 고치는 자리다.
+          // 🔴 여기서는 **읽어 넘기기만** 한다 — 시제를 과거로 옮기는 일은 씨앗이
+          //    한다(`createServiceReportFormValues`). 여기서 옮기면 시험이 안 닿는다.
           return { findings: detail.values.findings, actions: detail.values.actions };
         })()
       : null;
@@ -331,14 +331,15 @@ export default async function ServiceReportPage({
           findings: SERVICE_REPORT_MATCHER_INSPECTION_FINDINGS,
           actions: SERVICE_REPORT_MATCHER_INSPECTION_ACTIONS,
         },
-        // 🔴 **매쳐 수리보고서**(2026-12-03). 고정 멘트와 **베껴 온 글**을 함께
-        //    넘긴다 — 쓸지 말지는 여기서 안 정한다(씨앗이 종류·장비로 가른다).
-        //    🔵 `priorInspection` 은 위에서 **매쳐 수리일 때만** 읽었다. 그 밖에는
-        //       null 이고, 그러면 확인내용·조치가 지금까지와 똑같다.
-        matcherRepair: {
-          summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY,
-          priorInspection,
-        },
+        // 🔴 **매쳐 수리보고서의 「정리」 고정 멘트**(2026-12-03). 쓸지 말지는 여기서
+        //    안 정한다 — 씨앗이 종류·장비로 가른다.
+        //    🔴 **매쳐 전용이다.** 그 문구가 「정합 동작」을 말하기 때문이다(씨앗의
+        //       `matcherRepair` 주석). 아래 `priorInspection` 과 **칸이 나뉜** 까닭이다.
+        matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY },
+        // 🔴 **베껴 온 글**(2026-12-16 에 매쳐·제너레이터·T/C 셋 다로 넓혔다).
+        //    🔵 위에서 **수리보고서를 새로 열 때만** 읽었다. 그 밖에는 null 이고,
+        //       그러면 확인내용·조치가 지금까지와 똑같다.
+        priorInspection,
         // 🔴 형식에서 뽑은 품명은 **이 목록 안에 있을 때만** 골라진다. 양식을 못
         //    읽었으면 빈 목록이 가고, 그러면 아무것도 안 고른다(사람이 고른다).
         productNames: choices?.productNames ?? [],
