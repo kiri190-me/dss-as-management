@@ -44,6 +44,7 @@ import { foldBlankToNull } from "@/lib/domain/domestic-order-list";
 import { checkDomesticOrderDueDateRows } from "@/lib/domain/domestic-order-due-date-rows";
 import { getCurrentShipmentApprovalRouteChain } from "../queries/shipment-approval-routes";
 import { applyPoIssuedRepairWaitingInTx } from "./po-issued-repair-waiting";
+import { followRepairCaseVersionForOpenApprovals } from "./approval-version-follow";
 import type { DomesticOrderFields } from "@/lib/validation/domestic-order-input";
 
 /**
@@ -835,6 +836,9 @@ async function applyRepairCaseDueDateLink(
       updatedAt: sql`now()`,
     })
     .where(eq(repairCases.id, params.repairCaseId));
+  // 🔴 **안 쓴 승인을 따라 올린다**(2026-12-16) — 날짜가 내자에서 따라 들어온 것은
+  // 사람이 이 건의 내용을 고친 것이 아니다(approval-version-follow.ts 머리말).
+  await followRepairCaseVersionForOpenApprovals(tx, params.repairCaseId);
   return { linked: true };
 }
 
@@ -958,6 +962,8 @@ async function applyRepairCaseShipmentLink(
       updatedAt: sql`now()`,
     })
     .where(eq(repairCases.id, params.repairCaseId));
+  // 🔴 바로 위 applyRepairCaseDueDateLink 와 같은 까닭으로 **안 쓴 승인을 따라 올린다**.
+  await followRepairCaseVersionForOpenApprovals(tx, params.repairCaseId);
   return { linked: true };
 }
 
@@ -1736,6 +1742,10 @@ async function applyRepairCaseInternalTargetLink(
       updatedAt: sql`now()`,
     })
     .where(eq(repairCases.id, params.repairCaseId));
+  // 🔴 위 묶기 둘과 같은 까닭으로 **안 쓴 승인을 따라 올린다**(2026-12-16).
+  // 🔵 이 자리가 특히 아팠다 — [납기일 확정]은 2026-12-15 에 올라간 단추인데,
+  //    누를 때마다 그 건의 승인이 말없이 무효가 되고 있었다.
+  await followRepairCaseVersionForOpenApprovals(tx, params.repairCaseId);
   return { linked: true };
 }
 

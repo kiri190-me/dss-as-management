@@ -52,7 +52,18 @@ export type ShipmentApprovalChecklistItem = {
   blockedByPrevious: boolean;
 };
 
-export type ApprovalRecordForState = { status: string; repairCaseVersionAtRequest: number } | null;
+export type ApprovalRecordForState = {
+  status: string;
+  repairCaseVersionAtRequest: number;
+  /**
+   * 이 승인이 **실제로 쓰인 순간**(2026-12-16). 안 쓴 승인은 null 이다.
+   *
+   * 🔴 **선택 칸인 것이 일부러다.** 이 판정은 수리 건 결재와 **기타건(내자 줄)
+   * 결재**가 함께 쓰는데, 기타건 쪽은 소비를 찍지 않는다(그쪽 전이에 그 개념이
+   * 없다). 선택으로 두면 그 네 호출부가 **한 글자도 안 바뀌고** 동작도 그대로다.
+   */
+  consumedAt?: Date | string | null;
+} | null;
 
 type ApprovalInput = {
   approvalType: string;
@@ -80,6 +91,18 @@ export function resolveApprovalState(latest: ApprovalRecordForState, currentVers
   if (!latest) return "NOT_REQUESTED";
   if (latest.status === "REQUESTED") return "PENDING";
   if (latest.status === "REJECTED") return "REJECTED";
+  /**
+   * 🔴 **쓴 승인은 유효하다**(2026-12-16). 이 결재가 실제로 쓰여 단계가 넘어간
+   * 건이라는 뜻이고, 「이 건이 그 결재를 통과했다」는 사실은 그 뒤로 version 이
+   * 어떻게 되든 참이다.
+   *
+   * 🔴 **안 그러면 화면과 서버가 다른 말을 한다.** 쓴 승인은 따라 올리기에서
+   * 빠지므로(재사용을 막아야 하니까) version 이 뒤처지는데, 서버는 그것을
+   * 통과로 본다(repair-case-approvals.ts 의 출하 승인 사전 조건). 화면만
+   * STALE 로 그리면 **「서버는 된다는데 화면은 다시 받으라고 하는」** 상태가
+   * 되고, 그것이 이 함수가 생긴 바로 그 사고다(위 머리말).
+   */
+  if (latest.consumedAt != null) return "APPROVED";
   // 서버의 두 판정(전이 게이트, 요청 사전 조건)이 모두 version 일치를 요구한다.
   return latest.repairCaseVersionAtRequest === currentVersion ? "APPROVED" : "STALE";
 }

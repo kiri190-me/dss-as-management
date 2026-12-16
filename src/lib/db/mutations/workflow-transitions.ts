@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../client";
 import { repairCaseApprovals, repairCases, statusChangeHistories, users, workflowSteps, workflowTemplates, workflowVersions } from "../schema";
 import {
@@ -22,6 +22,7 @@ import {
   writeDomesticOrderDeliveredLink,
   type DomesticOrderDeliveredLinkWork,
 } from "./domestic-order-delivered-link";
+import { followRepairCaseVersionForOpenApprovals } from "./approval-version-follow";
 import type { DeliveredDateLinkOutcome } from "@/lib/domain/delivered-date-link";
 import { toKstDateOnly } from "@/lib/domain/date-only";
 import type { HoldState } from "@/lib/domain/local/workflow/workflow-types";
@@ -214,6 +215,15 @@ export async function transitionWorkflow(
        * 일어나고 **같은 트랜잭션 안**이라 반쪽만 남는 일도 없다.
        */
       let deliveredDateLink: DomesticOrderDeliveredLinkWork | null = null;
+      /**
+       * 🔴 이 전이가 **실제로 쓴** 승인 행(2026-12-16). 승인이 필요 없는 전이에서는
+       * 끝까지 null 이다.
+       *
+       * 🔴 **여기서 정하고 쓰는 것은 아래 UPDATE 가 1행을 돌려준 뒤**다 —
+       * 내자 납품일 묶기(`deliveredDateLink`)와 똑같은 차례다. version 이 어긋나
+       * 예외로 끝나는 길에서는 승인에도 한 글자가 안 찍힌다.
+       */
+      let consumedApprovalId: string | null = null;
       const setValues: Record<string, unknown> = {
         version: sql`${repairCases.version} + 1`,
         updatedAt: sql`now()`,
@@ -271,17 +281,26 @@ export async function transitionWorkflow(
         }
 
         // Approval-gated transitions: the most recent
-        // repair_case_approvals row for this (case, type) must be APPROVED
-        // and still bound to the case's current version. A transition
-        // never mutates repair_case_approvals itself — "consuming" an
-        // approval happens implicitly, because this same transaction always
-        // bumps repair_cases.version below, so a second attempt to reuse
-        // the same approval immediately reads as APPROVAL_STALE.
+        // repair_case_approvals row for this (case, type) must be APPROVED,
+        // still bound to the case's current version, and **not yet consumed**.
+        //
+        // 🔴 **「두 번 쓰지 못하게」는 2026-12-16 부터 `consumed_at` 이 맡는다.**
+        // 그 전에는 이 전이가 늘 `repair_cases.version` 을 올리는 **곁다리 효과**로
+        // 재사용이 막혔다 — 같은 승인이 다음 순간 STALE 로 읽혔기 때문이다.
+        // 🔴 그 곁다리 때문에 **작업 단계가 움직였다는 이유만으로도** 승인이
+        // 무효가 됐고, 승인을 기다리는 사이 단계가 진행되면 결재자가 승인한
+        // 바로 그 순간 이미 무효였다(사용자 지적).
+        // 🔵 이제 둘이 갈렸다: 재사용은 `consumed_at` 이, 「승인 뒤 내용이
+        // 바뀌었는가」는 version 이 본다. 단계가 움직이거나 내자에서 날짜가
+        // 따라 들어올 때는 **안 쓰인 승인의 version 도 함께 올려** 살려 둔다
+        // (mutations/approval-version-follow.ts).
         if (transition.requiredApprovalType) {
           const [latestApproval] = await tx
             .select({
+              id: repairCaseApprovals.id,
               status: repairCaseApprovals.status,
               versionAtRequest: repairCaseApprovals.repairCaseVersionAtRequest,
+              consumedAt: repairCaseApprovals.consumedAt,
             })
             .from(repairCaseApprovals)
             .where(
@@ -303,6 +322,18 @@ export async function transitionWorkflow(
                   : "최종 출하 승인이 완료되어야 진행할 수 있습니다.",
             };
           }
+          // 🔴 **이미 쓴 승인이다.** 정상 흐름에서는 그 전이가 전이표
+          // (findTransitionInRules)에서 먼저 막히므로 거의 닿지 않는 자리이고,
+          // 여기는 「단계를 되돌려 같은 전이를 다시 밟는」 길을 위한 방어선이다.
+          // 🔵 code 는 STALE 과 같이 두되 **말은 가른다** — 「내용이 바뀌었다」와
+          // 「이미 썼다」는 사람이 할 일이 다르다(앞은 확인, 뒤는 재요청).
+          if (latestApproval.consumedAt !== null) {
+            return {
+              ok: false,
+              code: "APPROVAL_STALE",
+              message: "이 승인은 이미 사용되었습니다 — 승인을 다시 요청해 주세요.",
+            };
+          }
           if (latestApproval.versionAtRequest !== current.version) {
             return {
               ok: false,
@@ -310,6 +341,7 @@ export async function transitionWorkflow(
               message: "접수 건 정보가 승인 이후 변경되어 기존 승인을 다시 받아야 합니다.",
             };
           }
+          consumedApprovalId = latestApproval.id;
         }
 
         // 규칙과 함께 이미 읽어 둔 단계 목록에서 꺼낸다 — 같은 버전의 단계를
@@ -488,6 +520,39 @@ export async function transitionWorkflow(
       await writeDomesticOrderDeliveredLink(tx, deliveredDateLink, actorUserId);
       const deliveredOutcome = deliveredLinkOutcomeOf(deliveredDateLink);
 
+      /**
+       * 🔴 **이 전이가 쓴 승인을 「썼다」로 찍는다**(2026-12-16) — 같은 승인으로
+       * 두 번 전이하는 것을 막는 **하나뿐인 자리**다.
+       *
+       * 🔴 **조건에 `consumed_at IS NULL` 을 다시 건다.** 위에서 이미 봤지만 그것은
+       * 읽기였고, 여기까지 오는 사이 같은 승인을 쓰는 전이가 또 들어올 수 있다.
+       * 행이 0 돌아오는 것은 그 경합뿐이고 — 그때는 **먼저 들어온 쪽이 이미 썼다**는
+       * 뜻이라 여기서 따로 할 일이 없다(이 전이의 단계 이동은 version 대조가 이미
+       * 지켰다).
+       */
+      if (consumedApprovalId !== null) {
+        await tx
+          .update(repairCaseApprovals)
+          .set({ consumedAt: sql`now()`, updatedAt: sql`now()` })
+          .where(
+            and(
+              eq(repairCaseApprovals.id, consumedApprovalId),
+              isNull(repairCaseApprovals.consumedAt)
+            )
+          );
+      }
+
+      /**
+       * 🔴 **아직 안 쓴 승인을 따라 올린다**(2026-12-16) — 위 UPDATE 가 version 을
+       * 올렸으므로, 안 하면 **단계를 진행했다는 이유만으로** 남은 승인이 무효가 된다.
+       * 검수 승인을 받고 다음 단계로 간 건에서 **최종 출하 승인 요청이 막히던** 것이
+       * 그 증상이다.
+       *
+       * 🔴 **바로 위 소비 표시보다 뒤다.** 차례가 뒤집히면 방금 쓴 승인까지 따라
+       * 올라가 같은 승인으로 두 번 전이할 수 있게 된다.
+       */
+      await followRepairCaseVersionForOpenApprovals(tx, repairCaseId);
+
       return {
         ok: true,
         id: updated.id,
@@ -562,11 +627,16 @@ export async function transitionWorkflow(
  * `reason` 은 부르는 쪽이 준 문장이 그대로 들어간다.
  *
  * ── 승인은 **자동으로 다시 받아야 한다** ────────────────────────────────
- * 🔴 되돌리면 version 이 오른다. 최종 출하 승인은 `repair_case_version_at_request`
- * 로 그 건의 version 에 묶여 있으므로(위 transitionWorkflow 의 승인 검사),
- * 되돌린 뒤 다시 출하 완료를 하려면 **수리 검수 승인부터 다시** 받아야 한다.
- * 이 함수가 승인 행을 건드려 그 일을 대신하지는 않는다 — 승인이 version 에
- * 묶여 있다는 기존 규칙이 그대로 작용할 뿐이다.
+ * 🔴 되돌린 뒤 다시 출하 완료를 하려면 **수리 검수 승인부터 다시** 받아야 한다.
+ * **결론은 2026-10-18 과 같고, 까닭이 2026-12-16 에 바뀌었다.**
+ *
+ * 🔵 전에는 「되돌리면 version 이 올라 승인이 STALE 이 된다」였다. 지금은 version 이
+ * 올라도 **안 쓴 승인은 따라 올라가므로**(아래 본문의 그 줄) 그것으로는 안 깨진다.
+ * 대신 여기까지 온 건의 검수·출하 승인은 **그 전이들이 이미 「썼다」로 찍었고**
+ * (`consumed_at`), 쓴 승인은 따라 올리기에서 빠진다. 그래서 둘 다 다시 받게 된다.
+ *
+ * 🔴 **까닭이 바뀐 것이 중요하다** — 전에는 되돌리기와 상관없는 변경(단계 진행 ·
+ * 내자 날짜)도 똑같이 승인을 깼다. 이제는 **쓴 승인만** 다시 받는다.
  * ============================================================================
  */
 export type RevertShipmentCompletionResultCode =
@@ -758,6 +828,18 @@ export async function revertShipmentCompletion(
       reason,
       metadata: SHIPMENT_COMPLETION_REVERT_METADATA,
     });
+
+    /**
+     * 🔴 **아직 안 쓴 승인만 따라 올린다**(2026-12-16).
+     *
+     * 🔵 **되돌리기의 뜻은 한 글자도 안 바뀐다** — 출하 완료를 시킨 그 최종 출하
+     * 승인은 그 전이가 **이미 「썼다」로 찍었고**, 이 함수는 안 쓴 것만 올린다.
+     * 그래서 「되돌렸으면 출하 승인을 다시 받는다」는 전과 같이 선다(머리말 참조).
+     *
+     * 🔵 보호되는 것은 **그 건에 따로 열려 있는 승인**이다 — 예를 들어 되돌린 뒤
+     * 다시 올려 둔 요청이, 뒤따르는 다른 변경 때문에 무효가 되는 일이 없다.
+     */
+    await followRepairCaseVersionForOpenApprovals(tx, repairCaseId);
 
     return {
       ok: true,

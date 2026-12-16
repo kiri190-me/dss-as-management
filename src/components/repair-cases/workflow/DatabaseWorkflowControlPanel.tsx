@@ -131,6 +131,18 @@ export default function DatabaseWorkflowControlPanel({
     if (!transition?.requiredApprovalType) return "SATISFIED";
     const approval = currentApprovals.find((a) => a.approvalType === transition.requiredApprovalType)?.latest ?? null;
     if (!approval || approval.status !== "APPROVED") return "NOT_APPROVED";
+    /**
+     * 🔴 **이미 쓴 승인은 이 전이에 못 쓴다**(2026-12-16). 서버의 전이 게이트가
+     * `consumed_at` 을 보고 거절하므로(workflow-transitions.ts), 여기서 안 보면
+     * **화면은 「진행 가능」인데 눌러 보면 거절당하는** 상태가 된다.
+     *
+     * 🔴 **이 판정은 `resolveApprovalState` 와 뜻이 다르다 — 그래서 안 합쳤다.**
+     *  · 저쪽: 「이 결재가 유효한가」 → 쓴 승인도 **유효**(검수를 통과한 건이다)
+     *  · 여기: 「지금 이 전이에 쓸 수 있는가」 → 쓴 승인은 **못 쓴다**
+     * 두 물음의 답이 쓴 승인에서 갈린다. 한 함수로 묶으면 둘 중 하나가 반드시
+     * 틀린 말을 한다.
+     */
+    if (approval.consumedAt != null) return "STALE";
     if (approval.repairCaseVersionAtRequest !== resolved.version) return "STALE";
     return "SATISFIED";
   }

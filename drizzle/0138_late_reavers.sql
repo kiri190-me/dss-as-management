@@ -1,0 +1,2 @@
+ALTER TABLE "repair_case_approvals" ADD COLUMN "consumed_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "repair_case_approvals" ADD CONSTRAINT "repair_case_approvals_consumed_only_when_approved" CHECK (consumed_at IS NULL OR status = 'APPROVED');

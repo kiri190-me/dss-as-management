@@ -110,6 +110,8 @@ function approvalRecord(overrides: Partial<ApprovalRecordRow> = {}): ApprovalRec
     delegatedFromUserId: null,
     delegatedFromName: null,
     repairCaseVersionAtRequest: 3,
+    // 아직 안 쓴 승인(NULL)이 기본값이다 — 쓰는 것은 전이뿐이다(2026-12-16).
+    consumedAt: null,
     ...overrides,
   };
 }

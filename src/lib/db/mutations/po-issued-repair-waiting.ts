@@ -3,6 +3,7 @@ import "server-only";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { db } from "../client";
 import { repairCases, statusChangeHistories, workflowSteps } from "../schema";
+import { followRepairCaseVersionForOpenApprovals } from "./approval-version-follow";
 import { loadWorkflowRules } from "../queries/workflow-rules";
 import {
   checkPoIssuedDateRecorded,
@@ -175,6 +176,15 @@ export async function applyPoIssuedRepairWaitingInTx(
     )
     .returning({ id: repairCases.id });
   if (updated.length === 0) return { move: false, reason: "ALREADY_PAST" };
+
+  /**
+   * 🔴 **아직 안 쓴 승인을 따라 올린다**(2026-12-16). 바로 위에서 version 을
+   * 올렸으므로, 안 하면 **PO 가 발행돼 단계가 수리 대기로 옮겨갔다는 이유만으로**
+   * 그 건의 승인이 무효가 된다 — 사람이 손도 안 댄 자동 이동이다.
+   *
+   * 🔵 까닭과 범위는 approval-version-follow.ts 머리말에 있다.
+   */
+  await followRepairCaseVersionForOpenApprovals(tx, input.repairCaseId);
 
   await tx.insert(statusChangeHistories).values({
     repairCaseId: input.repairCaseId,

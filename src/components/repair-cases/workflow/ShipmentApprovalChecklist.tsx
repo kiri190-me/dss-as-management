@@ -48,7 +48,17 @@ export default function ShipmentApprovalChecklist({
   currentVersion,
 }: {
   repairCaseId: string;
-  approvals: { approvalType: string; latest: { status: string; repairCaseVersionAtRequest: number } | null }[];
+  // 🔴 `consumedAt` 을 함께 받는다(2026-12-16) — 안 받으면 **쓴 승인이 STALE 로
+  //    그려져** 「검수 승인을 받고 다음 단계로 간」 건에서 출하 승인이 막힌 것처럼
+  //    보인다. 서버는 그때 요청을 받아 준다(repair-case-approvals.ts 의 사전 조건).
+  approvals: {
+    approvalType: string;
+    latest: {
+      status: string;
+      repairCaseVersionAtRequest: number;
+      consumedAt?: Date | string | null;
+    } | null;
+  }[];
   currentVersion: number;
 }) {
   const items = buildShipmentApprovalChecklist({ approvals, currentVersion });

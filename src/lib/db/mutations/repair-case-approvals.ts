@@ -255,7 +255,11 @@ export async function requestRepairCaseApproval(
 
       if (approvalType === "FINAL_SHIPMENT") {
         const [latestInspection] = await tx
-          .select({ status: repairCaseApprovals.status, versionAtRequest: repairCaseApprovals.repairCaseVersionAtRequest })
+          .select({
+            status: repairCaseApprovals.status,
+            versionAtRequest: repairCaseApprovals.repairCaseVersionAtRequest,
+            consumedAt: repairCaseApprovals.consumedAt,
+          })
           .from(repairCaseApprovals)
           .where(
             and(
@@ -265,8 +269,24 @@ export async function requestRepairCaseApproval(
           )
           .orderBy(desc(repairCaseApprovals.requestedAt))
           .limit(1);
+        /**
+         * 🔴 **이 조건의 뜻은 「이 건이 검수를 통과했는가」다** — 「검수 승인을
+         * 지금 당장 쓸 수 있는가」가 아니다. 2026-12-16 에 그 둘이 갈렸다.
+         *
+         * 🔴 **`consumed_at` 이 찬 것도 통과로 본다.** 검수 승인을 **써서** 다음
+         * 단계로 넘어간 건은 검수를 통과한 건이다. 쓴 승인은 따라 올리기에서
+         * 빠지므로(재사용을 막아야 하니까) version 비교만으로는 **검수를 통과한
+         * 바로 그 건에서 출하 승인 요청이 막힌다** — 2026-12-16 에 시험 22 가
+         * 그것을 잡았다.
+         *
+         * 🔵 「검수 뒤에 건이 바뀌었는데 그냥 내보내는」 길이 열리지는 않는다 —
+         * 출하 완료 전이가 **최종 출하 승인**의 version 을 따로 본다
+         * (workflow-transitions.ts 의 게이트).
+         */
         const inspectionValid =
-          latestInspection?.status === "APPROVED" && latestInspection.versionAtRequest === current.version;
+          latestInspection?.status === "APPROVED" &&
+          (latestInspection.consumedAt !== null ||
+            latestInspection.versionAtRequest === current.version);
         if (!inspectionValid) {
           fail("FORBIDDEN", "수리 검수 승인이 완료된 후 최종 출하 승인을 요청할 수 있습니다.");
         }

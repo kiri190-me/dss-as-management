@@ -11,6 +11,7 @@ import {
   workflowVersions,
 } from "../schema";
 import { insertAuditLog } from "./audit-logs";
+import { followRepairCaseVersionForOpenApprovals } from "./approval-version-follow";
 import { actorMay } from "@/lib/auth/developer-promotion";
 import type { RepairStatus } from "@/lib/domain/types";
 import type { StepCategory } from "@/lib/domain/local/workflow/step-category";
@@ -397,6 +398,15 @@ export async function addCaseWorkflowStep(params: {
         message: "다른 사용자가 이 접수 건을 먼저 변경했습니다. 새로고침 후 다시 시도해 주세요.",
       };
     }
+
+    /**
+     * 🔴 **아직 안 쓴 승인을 따라 올린다**(2026-12-16). 바로 위에서 version 을
+     * 올렸으므로, 안 하면 **작업 단계를 하나 끼워 넣었다는 이유만으로** 그 건의
+     * 승인이 전부 무효가 된다 — 사람이 이 건의 내용을 한 글자도 안 고쳤는데도.
+     *
+     * 🔵 까닭과 범위는 approval-version-follow.ts 머리말에 한 곳으로 모아 두었다.
+     */
+    await followRepairCaseVersionForOpenApprovals(tx, current.id);
 
     await insertAuditLog(tx, {
       actorUserId: actor.id,

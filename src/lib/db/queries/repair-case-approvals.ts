@@ -53,6 +53,13 @@ export type ApprovalRecordRow = {
   delegatedFromUserId: string | null;
   delegatedFromName: string | null;
   repairCaseVersionAtRequest: number;
+  /**
+   * 이 승인이 **실제로 쓰인 순간**(2026-12-16). 안 쓴 승인은 `null` 이다.
+   *
+   * 🔵 `decidedAt` 과 같이 **ISO 글자**로 넘긴다 — 이 모양 그대로 클라이언트
+   * 컴포넌트로 건너가므로 이 파일은 날짜를 전부 글자로 통일하고 있다.
+   */
+  consumedAt: string | null;
 };
 
 const SELECT_COLUMNS = {
@@ -74,6 +81,11 @@ const SELECT_COLUMNS = {
   delegatedFromUserId: repairCaseApprovals.delegatedFromUserId,
   delegatedFromName: delegator.name,
   repairCaseVersionAtRequest: repairCaseApprovals.repairCaseVersionAtRequest,
+  // 🔴 이 승인이 **실제로 쓰인 순간**(2026-12-16). 화면 판정 **둘**이 쓴다 —
+  //    「이 결재가 유효한가」(resolveApprovalState)와 「지금 이 전이에 쓸 수
+  //    있는가」(DatabaseWorkflowControlPanel 의 approvalGateStatusFor)는
+  //    **쓴 승인에서 답이 갈린다**: 앞은 그렇다, 뒤는 아니다.
+  consumedAt: repairCaseApprovals.consumedAt,
 };
 
 function baseQuery() {
@@ -106,6 +118,7 @@ function toRepairCaseRows(rows: Awaited<ReturnType<typeof baseQuery>>): Approval
       approvalType: row.approvalType,
       requestedAt: row.requestedAt.toISOString(),
       decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
+      consumedAt: row.consumedAt ? row.consumedAt.toISOString() : null,
     });
   }
   return result;
@@ -205,6 +218,11 @@ export async function loadRepairCaseFinalShipmentApprovalStates(
       repairCaseId: repairCaseApprovals.repairCaseId,
       status: repairCaseApprovals.status,
       versionAtRequest: repairCaseApprovals.repairCaseVersionAtRequest,
+      // 🔴 **「최종 출하 승인 완료」 배지가 출하 완료 뒤에도 남으려면 이 칸이
+      //    필요하다**(2026-12-16). 출하 완료 전이는 그 승인을 쓰고 version 을
+      //    올리는데, 쓴 승인은 따라 올리기에서 빠지므로 version 만 보면 STALE 이
+      //    되어 **배지가 사라진다** — 현황판과 머리 카드 양쪽에서.
+      consumedAt: repairCaseApprovals.consumedAt,
       currentVersion: repairCases.version,
     })
     .from(repairCaseApprovals)
@@ -229,7 +247,11 @@ export async function loadRepairCaseFinalShipmentApprovalStates(
       row.repairCaseId,
       // 🔴 판정은 여기 새로 적지 않는다 — 승인 카드·전이 관문이 쓰는 그 함수 하나다.
       resolveApprovalState(
-        { status: row.status, repairCaseVersionAtRequest: row.versionAtRequest },
+        {
+          status: row.status,
+          repairCaseVersionAtRequest: row.versionAtRequest,
+          consumedAt: row.consumedAt,
+        },
         row.currentVersion
       )
     );

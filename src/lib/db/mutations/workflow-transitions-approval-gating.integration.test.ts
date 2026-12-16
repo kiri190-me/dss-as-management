@@ -265,4 +265,179 @@ describe("transitionWorkflow: approval-gated transitions", () => {
     assert.equal(blocked.ok, false);
     if (!blocked.ok) assert.equal(blocked.code, "CASE_LOCKED");
   });
+
+  /**
+   * ──────────────────────────────────────────────────────────────────────
+   * 🔴 승인의 **「썼다」 표시**(`consumed_at`) — 2026-12-16
+   * ──────────────────────────────────────────────────────────────────────
+   * 그 전에는 「같은 승인을 두 번 쓰지 못하게」를 **곁다리로** 지켰다: 전이가 늘
+   * `repair_cases.version` 을 올리므로 같은 승인이 다음 순간 STALE 로 읽혔다.
+   *
+   * 🔴 그 곁다리 때문에 **작업 단계가 움직였다는 이유만으로도** 승인이 무효가
+   * 됐고, 그것이 사용자가 고쳐 달라고 한 바로 그 증상이다. 재사용 방지를
+   * `consumed_at` 으로 **떼어 내야** version 쪽을 풀 수 있다.
+   *
+   * 🔵 그래서 아래 셋은 **version 이 따라 오르기 시작한 뒤에도** 재사용이 막혀
+   * 있는지를 미리 박아 두는 자리다.
+   */
+  test("19. 승인을 쓴 전이는 그 승인 행에 「썼다」를 찍는다", async () => {
+    const caseId = await createTestCase();
+    await placeCaseAtStep(caseId, "power_on_test");
+    await requestRepairCaseApproval(caseId, "REPAIR_INSPECTION", engineerId, null);
+    const decision = await decideRepairCaseApproval(caseId, "REPAIR_INSPECTION", "APPROVED", adminId, null);
+    assert.equal(decision.ok, true);
+
+    const [beforeRow] = await db
+      .select({ consumedAt: repairCaseApprovals.consumedAt })
+      .from(repairCaseApprovals)
+      .where(eq(repairCaseApprovals.repairCaseId, caseId));
+    assert.equal(beforeRow?.consumedAt, null, "승인이 나기만 해서는 아직 쓰인 것이 아니다");
+
+    const result = await transitionWorkflow(caseId, 1, "STEP_ADVANCED", engineerId, null);
+    assert.equal(result.ok, true, `advance failed: ${JSON.stringify(result)}`);
+
+    const [afterRow] = await db
+      .select({ consumedAt: repairCaseApprovals.consumedAt, status: repairCaseApprovals.status })
+      .from(repairCaseApprovals)
+      .where(eq(repairCaseApprovals.repairCaseId, caseId));
+    assert.ok(afterRow?.consumedAt instanceof Date, "전이가 성공하면 「썼다」가 찍혀야 한다");
+    assert.equal(afterRow?.status, "APPROVED", "「썼다」는 결재 상태를 바꾸지 않는다");
+  });
+
+  test("20. 승인이 필요 없는 전이는 어느 승인에도 「썼다」를 안 찍는다", async () => {
+    const caseId = await createTestCase();
+    await placeCaseAtStep(caseId, "power_on_test");
+    await requestRepairCaseApproval(caseId, "REPAIR_INSPECTION", engineerId, null);
+    const decision = await decideRepairCaseApproval(caseId, "REPAIR_INSPECTION", "APPROVED", adminId, null);
+    assert.equal(decision.ok, true);
+
+    // 🔵 되돌리기(STEP_RETURNED)는 전이표에 승인이 안 걸려 있다. 승인을 받아 둔
+    //    건에서 그 전이를 밟아도 승인은 **쓰이지 않은 채로** 남아야 한다 —
+    //    안 그러면 되돌리기 한 번에 승인이 사라진다.
+    const result = await transitionWorkflow(caseId, 1, "STEP_RETURNED", engineerId, "되돌리기 사유");
+    assert.equal(result.ok, true, `return failed: ${JSON.stringify(result)}`);
+
+    const [row] = await db
+      .select({ consumedAt: repairCaseApprovals.consumedAt })
+      .from(repairCaseApprovals)
+      .where(eq(repairCaseApprovals.repairCaseId, caseId));
+    assert.equal(row?.consumedAt, null, "승인을 안 쓴 전이는 「썼다」를 찍지 않는다");
+  });
+
+  test("21. 🔴 이미 쓴 승인은 version 을 맞춰 놓아도 다시 쓸 수 없다", async () => {
+    const caseId = await createTestCase();
+    await placeCaseAtStep(caseId, "power_on_test");
+    await requestRepairCaseApproval(caseId, "REPAIR_INSPECTION", engineerId, null);
+    const decision = await decideRepairCaseApproval(caseId, "REPAIR_INSPECTION", "APPROVED", adminId, null);
+    assert.equal(decision.ok, true);
+
+    const first = await transitionWorkflow(caseId, 1, "STEP_ADVANCED", engineerId, null);
+    assert.equal(first.ok, true, `first advance failed: ${JSON.stringify(first)}`);
+
+    // Arrange-only: 단계를 원래 자리로 되돌리고 승인의 version 을 **지금 값으로
+    // 맞춘다** — 조각 2(version 따라 올리기)가 들어온 뒤의 세상을 미리 만든 것이다.
+    // 🔴 그 세상에서도 재사용이 막혀야 한다. 막는 것은 오직 `consumed_at` 이다.
+    await placeCaseAtStep(caseId, "power_on_test");
+    const [caseRow] = await db
+      .select({ version: repairCases.version })
+      .from(repairCases)
+      .where(eq(repairCases.id, caseId));
+    assert.ok(caseRow);
+    await db
+      .update(repairCaseApprovals)
+      .set({ repairCaseVersionAtRequest: caseRow!.version })
+      .where(eq(repairCaseApprovals.repairCaseId, caseId));
+
+    const second = await transitionWorkflow(caseId, caseRow!.version, "STEP_ADVANCED", engineerId, null);
+    assert.equal(second.ok, false, "이미 쓴 승인으로 또 전이되면 안 된다");
+    if (!second.ok) {
+      assert.equal(second.code, "APPROVAL_STALE");
+      assert.match(
+        second.message,
+        /이미 사용/,
+        "「내용이 바뀌었다」가 아니라 「이미 썼다」로 말해야 한다 — 사람이 할 일이 다르다"
+      );
+    }
+  });
+
+  /**
+   * ──────────────────────────────────────────────────────────────────────
+   * 🔴 **사용자가 겪은 증상 그대로** — 2026-12-16
+   * ──────────────────────────────────────────────────────────────────────
+   * 「승인 중에 작업 단계가 바뀌어도 승인을 다시 받거나, 이미 승인 받은 것을
+   * 다시 승인받아야 하지 않도록 해줘.」
+   *
+   * 🔴 아래 둘이 그 문장의 **두 쪽**이다. 22 는 「이미 받은 것」, 23 은
+   * 「승인 중」이다. 둘 다 고치기 전에는 실패했다.
+   */
+  test("22. 🔴 검수 승인을 받고 단계를 진행해도 출하 승인 요청이 막히지 않는다", async () => {
+    const caseId = await createTestCase();
+    await placeCaseAtStep(caseId, "power_on_test");
+    await requestRepairCaseApproval(caseId, "REPAIR_INSPECTION", engineerId, null);
+    const decision = await decideRepairCaseApproval(caseId, "REPAIR_INSPECTION", "APPROVED", adminId, null);
+    assert.equal(decision.ok, true);
+
+    // 🔴 **여기가 전에 깨지던 자리다.** 이 전이가 version 을 올려, 방금 받은
+    //    검수 승인이 곧바로 STALE 이 됐다.
+    const advanced = await transitionWorkflow(caseId, 1, "STEP_ADVANCED", engineerId, null);
+    assert.equal(advanced.ok, true, `advance failed: ${JSON.stringify(advanced)}`);
+
+    // 출하 승인 요청의 사전 조건은 「검수 승인이 났고 그 뒤로 건이 안 바뀌었는가」다
+    // (repair-case-approvals.ts). 단계를 진행한 것은 「건이 바뀐 것」이 아니다.
+    await placeCaseAtStep(caseId, "waiting_shipment");
+    const shipmentRequest = await requestRepairCaseApproval(caseId, "FINAL_SHIPMENT", engineerId, null);
+    assert.equal(
+      shipmentRequest.ok,
+      true,
+      `단계를 진행했다는 이유로 출하 승인 요청이 막히면 안 된다: ${JSON.stringify(shipmentRequest)}`
+    );
+  });
+
+  test("23. 🔴 승인을 기다리는 사이 단계가 바뀌어도, 난 승인을 바로 쓸 수 있다", async () => {
+    const caseId = await createTestCase();
+    await placeCaseAtStep(caseId, "power_on_test");
+    const request = await requestRepairCaseApproval(caseId, "REPAIR_INSPECTION", engineerId, null);
+    assert.equal(request.ok, true);
+
+    // 🔴 **승인이 아직 안 난 사이에** 단계가 움직인다. 전에는 이 한 번으로
+    //    요청 당시 version 이 뒤처져, 결재자가 승인한 **바로 그 순간 이미 무효**였다.
+    //    🔵 여기서는 승인이 필요 없는 되돌리기로 단계를 움직인다 — 승인 게이트를
+    //       지나지 않고 version 만 오르는, 가장 순수한 모양이다.
+    const moved = await transitionWorkflow(caseId, 1, "STEP_RETURNED", engineerId, "되돌리기 사유");
+    assert.equal(moved.ok, true, `return failed: ${JSON.stringify(moved)}`);
+
+    const [afterMove] = await db
+      .select({
+        versionAtRequest: repairCaseApprovals.repairCaseVersionAtRequest,
+        status: repairCaseApprovals.status,
+      })
+      .from(repairCaseApprovals)
+      .where(eq(repairCaseApprovals.repairCaseId, caseId));
+    const [caseRow] = await db
+      .select({ version: repairCases.version })
+      .from(repairCases)
+      .where(eq(repairCases.id, caseId));
+    assert.equal(afterMove?.status, "REQUESTED", "아직 대기 중이다");
+    assert.equal(
+      afterMove?.versionAtRequest,
+      caseRow?.version,
+      "대기 중인 요청의 version 이 따라 올라가야 한다 — 안 그러면 승인되자마자 무효다"
+    );
+
+    // 이제 결재한다. 그리고 **곧바로** 쓸 수 있어야 한다.
+    await placeCaseAtStep(caseId, "power_on_test");
+    const decision = await decideRepairCaseApproval(caseId, "REPAIR_INSPECTION", "APPROVED", adminId, null);
+    assert.equal(decision.ok, true);
+
+    const [current] = await db
+      .select({ version: repairCases.version })
+      .from(repairCases)
+      .where(eq(repairCases.id, caseId));
+    const advanced = await transitionWorkflow(caseId, current!.version, "STEP_ADVANCED", engineerId, null);
+    assert.equal(
+      advanced.ok,
+      true,
+      `기다리는 사이 단계가 바뀌었다는 이유로 승인이 무효가 되면 안 된다: ${JSON.stringify(advanced)}`
+    );
+  });
 });
