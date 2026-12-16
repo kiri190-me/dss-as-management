@@ -2492,3 +2492,4 @@ src/lib/auth/proxy-rules.test.ts
 src/lib/auth/return-to.test.ts
 src/lib/domain/scroll-reset-on-navigation.test.ts
 src/lib/domain/quote-default-terms.test.ts
+src/lib/xlsx/stamp-anchor.test.ts

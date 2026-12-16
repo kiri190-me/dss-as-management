@@ -778,6 +778,11 @@ test("직인·로고·서식은 원본과 바이트 동일하다", { skip }, () 
   /**
    * 우리가 손대는 파트만 뺀다. calcChain 을 들어내면 그 참조를 담은 두 파트도
    * 함께 바뀐다 — 안 바꾸면 Excel 이 "복구할 수 없는 내용" 대화상자를 띄운다.
+   *
+   * 🔴 **2026-12-16 부터 그림 파트도 우리가 손댄다** — 직인 고정자를 정사각
+   * `oneCellAnchor` 로 바꾼다(xlsx/stamp-anchor.ts). 🔵 **이미지 파일
+   * (`xl/media/…`)은 여전히 바이트 동일**이고, 이 시험이 그것을 지킨다 —
+   * 직인 그림 자체를 다시 그리거나 다시 압축하는 일은 없어야 한다.
    */
   const ours = new Set([
     sheetPart,
@@ -785,7 +790,10 @@ test("직인·로고·서식은 원본과 바이트 동일하다", { skip }, () 
     "[Content_Types].xml",
     "xl/_rels/workbook.xml.rels",
   ]);
-  const untouched = filled.archive.list().filter((name) => !ours.has(name));
+  const untouched = filled.archive
+    .list()
+    .filter((name) => !ours.has(name))
+    .filter((name) => !(name.startsWith("xl/drawings/drawing") && name.endsWith(".xml")));
 
   for (const name of untouched) {
     assert.deepEqual(

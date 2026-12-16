@@ -907,9 +907,29 @@ for (const item of WRITE_OFF_CASES) {
       "헤더 입력칸 검증 서식이 밀렸다"
     );
     assert.deepEqual(dataValidationSqrefs(filled.sheetXml), ["K11"], "드롭다운 범위가 밀렸다");
+    /**
+     * 🔴 **커서 자리를 글자로 박지 않는다**(2026-12-16에 고쳤다).
+     *
+     * 전에는 `G24` 를 박아 두었는데, 그 값은 **사람이 양식을 저장할 때 선택하고
+     * 있던 칸**이다. 양식을 한 번 열어 고치기만 해도 바뀌고, 그러면 이 시험이
+     * **우리 코드와 상관없이** 빨개진다 — 2026-12-15 에 직인 자리를 옮기며
+     * 저장하자 넷 다 다른 칸(H14 · L12 · L9 · H11)이 되어 실제로 그 일이 났다.
+     *
+     * 🔵 재야 하는 것은 「우리가 **밀었는가**」다. 그러니 **원본 양식에서 읽어**
+     * 맞댄다 — 사람이 어느 칸에 두었든 따라가고, 코드가 밀면 잡힌다.
+     */
+    const sourceSelection = /<selection[^>]*\ssqref="([^"]+)"/.exec(
+      ZipArchive.fromBuffer(readFileSync(templatePath as string)).readText(
+        resolveSheetPart(
+          ZipArchive.fromBuffer(readFileSync(templatePath as string)),
+          OH_QUOTE_SHEET_NAME
+        )
+      )
+    )?.[1];
+    assert.ok(sourceSelection, "원본 양식에서 커서 자리를 못 읽었다 — 이 시험의 잣대가 죽었다");
     assert.ok(
-      /<selection[^>]*\ssqref="G24"/.test(filled.sheetXml),
-      "시트를 열었을 때의 커서 자리가 밀렸다"
+      new RegExp(`<selection[^>]*\\ssqref="${sourceSelection}"`).test(filled.sheetXml),
+      `시트를 열었을 때의 커서 자리가 밀렸다 (원본 ${sourceSelection})`
     );
   });
 }

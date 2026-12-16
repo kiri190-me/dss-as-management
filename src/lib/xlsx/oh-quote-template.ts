@@ -1,3 +1,4 @@
+import { squareStampAnchors } from "./stamp-anchor";
 import { resolveQuoteDeliveryTerm } from "@/lib/domain/quote-default-terms";
 import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
@@ -118,6 +119,16 @@ import {
  * ============================================================================
  */
 
+/**
+ * 그림 파트(직인·로고가 들어 있다). 양식에 따라 둘 이상일 수 있다.
+ *
+ * 🔵 정규식 대신 앞뒤 글자로 본다 — 이 판정은 세 양식 모듈에 같은 꼴로 들어가는데,
+ * 경로 구분자가 든 정규식은 옮겨 적다 조용히 깨지기 쉽다.
+ */
+function isDrawingPart(name: string): boolean {
+  return name.startsWith("xl/drawings/drawing") && name.endsWith(".xml");
+}
+
 export const OH_QUOTE_SHEET_NAME = "OH견적서";
 
 export const OH_QUOTE_CELLS = {
@@ -220,6 +231,11 @@ export function fillOhQuoteWorkbook(templateXlsx: Buffer, input: OhQuoteInput): 
       entries.push({ name, data: toUtf8(cleanContentTypes(bytes.toString("utf8"), hasCalcChain)) });
     } else if (name === WORKBOOK_RELS_PART) {
       entries.push({ name, data: toUtf8(cleanWorkbookRels(bytes.toString("utf8"), hasCalcChain)) });
+    } else if (isDrawingPart(name)) {
+      // 🔴 **직인을 정사각으로 박는다**(2026-12-16) — 양식의 고정자가 두 칸을
+      //    채우는 꼴이라 행 높이가 바뀌면 그림이 늘어나고 눌렸다. 자리는 그대로
+      //    두고 크기만 고정한다(xlsx/stamp-anchor.ts 에 까닭).
+      entries.push({ name, data: toUtf8(squareStampAnchors(archive, name)) });
     } else {
       entries.push({ name, data: bytes });
     }
