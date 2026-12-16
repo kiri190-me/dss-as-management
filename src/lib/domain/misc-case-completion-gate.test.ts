@@ -27,9 +27,10 @@ import type { ShipmentApprovalState } from "./local/workflow/shipment-approval-c
  */
 
 /**
- * 🔴 이 다섯이 `ShipmentApprovalState` 의 전부다. 상태가 하나 늘면 이 배열에
+ * 🔴 이 **여섯**이 `ShipmentApprovalState` 의 전부다. 상태가 하나 늘면 이 배열에
  * 손대지 않아도 **타입이** 먼저 깨지도록 Record 로 적는다(배열 리터럴은 빠뜨려도
- * 조용하다).
+ * 조용하다). 🔵 2026-12-16 에 `CONSUMED` 가 늘어 다섯 → 여섯이 됐고, 그때 실제로
+ * 이 줄이 먼저 걸렸다.
  */
 const ALL_STATES: Record<ShipmentApprovalState, true> = {
   NOT_REQUESTED: true,
@@ -37,8 +38,19 @@ const ALL_STATES: Record<ShipmentApprovalState, true> = {
   APPROVED: true,
   REJECTED: true,
   STALE: true,
+  CONSUMED: true,
 };
-const STATES = Object.keys(ALL_STATES) as ShipmentApprovalState[];
+/**
+ * 🔴 **기타건에 실제로 오는 다섯.** `CONSUMED` 는 빠진다 — 결재를 「썼다」로 찍는
+ * 자리가 수리 건 쪽 전이 하나뿐이라, 기타건 결재의 `consumed_at` 은 언제나 NULL 이다
+ * (domain/domestic-order-approval-rules.ts 의 그 주석).
+ *
+ * 🔵 위 `ALL_STATES` 는 **여섯을 다 든다** — 상태가 늘면 거기서 타입이 먼저 깨지고,
+ * 그때 「이 새 상태가 기타건에도 오는가」를 사람이 정하게 된다.
+ */
+const STATES = (Object.keys(ALL_STATES) as ShipmentApprovalState[]).filter(
+  (state) => state !== "CONSUMED"
+);
 
 describe("기타건 [완료] 관문 — 무엇이 통과하는가", () => {
   test("🔵 재는 표본이 비어 있지 않다 — 다섯 상태를 전부 돈다", () => {

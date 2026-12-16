@@ -282,8 +282,14 @@ export type MiscCaseCompletionGate =
 const COMPLETION_BLOCKED_PREFIX = `${DOMESTIC_ORDER_APPROVAL_LABEL}이 완료되어야 [완료] 처리를 할 수 있습니다.`;
 
 /** 🔴 화면 시험과 서버가 같은 글자를 보도록 내보낸다. 글자를 베껴 적지 말 것. */
+/**
+ * 🔵 **`CONSUMED` 도 뺀다**(2026-12-16). 그 상태는 전이가 결재를 **써서** 단계를
+ * 넘겼다는 뜻인데, 기타건에는 그 전이가 없다 — 소비를 찍는 자리가 수리 건 쪽
+ * `transitionWorkflow` 하나뿐이라 기타건 결재의 `consumed_at` 은 언제나 NULL 이다.
+ * 🔴 그래서 글자를 지어내지 않고 **타입에서 뺀다** — 오는 날이 오면 tsc 가 먼저 막는다.
+ */
 export const MISC_CASE_COMPLETION_BLOCKED_MESSAGES: Record<
-  Exclude<ShipmentApprovalState, "APPROVED"> | "ROUTE_MISSING",
+  Exclude<ShipmentApprovalState, "APPROVED" | "CONSUMED"> | "ROUTE_MISSING",
   string
 > = {
   // 판이 없을 때는 「승인을 올려라」가 거짓말이다 — 올릴 수가 없다. 그래서 요청 경로가
@@ -322,10 +328,16 @@ export function resolveMiscCaseCompletionGate(params: {
   dueDateRowLabel?: string | null;
 }): MiscCaseCompletionGate {
   if (params.approvalState === "APPROVED") return { allowed: true };
+  /**
+   * 🔵 **`CONSUMED` 는 기타건에 오지 않는다**(위 글자표 주석) — 결재를 「썼다」로
+   * 찍는 자리가 수리 건 쪽 전이 하나뿐이다. 🔴 그래도 한 줄로 받아 둔다: 타입이
+   * 넓어지는 날 **빈 글자로 막히는** 것보다 STALE 과 같은 말이라도 하는 편이 낫다.
+   */
+  const state = params.approvalState === "CONSUMED" ? "STALE" : params.approvalState;
   const base =
-    params.approvalState === "NOT_REQUESTED" && !params.routeInForce
+    state === "NOT_REQUESTED" && !params.routeInForce
       ? MISC_CASE_COMPLETION_BLOCKED_MESSAGES.ROUTE_MISSING
-      : MISC_CASE_COMPLETION_BLOCKED_MESSAGES[params.approvalState];
+      : MISC_CASE_COMPLETION_BLOCKED_MESSAGES[state];
   const label = (params.dueDateRowLabel ?? "").trim();
   return { allowed: false, message: label === "" ? base : `「${label}」 — ${base}` };
 }

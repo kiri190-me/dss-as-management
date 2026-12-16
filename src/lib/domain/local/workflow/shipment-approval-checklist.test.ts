@@ -4,6 +4,7 @@ import {
   buildShipmentApprovalChecklist,
   isShipmentApprovalChecklistComplete,
 } from "./shipment-approval-checklist";
+import { isFinalShipmentApproved } from "@/lib/domain/final-shipment-approval-badge";
 
 function approval(type: string, status: string, versionAtRequest: number) {
   return { approvalType: type, latest: { status, repairCaseVersionAtRequest: versionAtRequest } };
@@ -55,7 +56,7 @@ test("검수 승인 후 **건 내용이 바뀌면** 그 승인이 무효가 되�
   assert.equal(items[1].blockedByPrevious, true);
 });
 
-test("🔴 쓴 승인은 version 이 뒤처져도 유효하다 — 그 건은 검수를 통과했다", () => {
+test("🔴 쓴 승인은 **CONSUMED** 다 — 「살아 있는가」와 「통과했는가」는 다른 물음이다", () => {
   // 🔴 쓴 승인은 **따라 올리기에서 빠진다**(재사용을 막아야 하므로). 그래서
   // version 이 반드시 뒤처지는데, 서버는 그것을 「검수를 통과한 건」으로 본다
   // (repair-case-approvals.ts 의 출하 승인 사전 조건).
@@ -66,7 +67,14 @@ test("🔴 쓴 승인은 version 이 뒤처져도 유효하다 — 그 건은 �
     currentVersion: 5,
   });
 
-  assert.equal(items[0].state, "APPROVED", "쓴 승인은 유효하다");
+  /*
+    🔴 **2026-12-16 에 APPROVED 로 합쳤다가 같은 날 되돌렸다.** 합치자 출하 완료를
+    되돌린 건에서 배지가 「승인 완료」로 남고 승인 카드의 재요청 단추가 사라져,
+    화면에서 빠져나갈 길이 없어졌다(사용자 신고 + 화면 사진).
+    🔵 「살아 있는가」(여기)와 「통과했는가」(아래 blockedByPrevious)는 **다른 물음**
+    이고, 쓴 승인에서 답이 갈린다.
+  */
+  assert.equal(items[0].state, "CONSUMED", "쓴 승인을 APPROVED 로 합치면 안 된다");
   assert.equal(items[1].blockedByPrevious, false, "앞 결재를 통과했으므로 출하 승인을 요청할 수 있다");
 });
 
@@ -111,4 +119,48 @@ test("출하 승인을 이미 받아 뒀으면 앞 결재가 무효여도 '앞 �
   assert.equal(items[0].state, "STALE");
   assert.equal(items[1].state, "APPROVED");
   assert.equal(items[1].blockedByPrevious, false);
+});
+
+/**
+ * 🔴 **배지와 카드가 쓰는 「살아 있는가」** — 2026-12-16 사고의 울타리.
+ *
+ * 쓴 승인을 APPROVED 로 합치면 ① 출하 완료를 되돌린 건에 [최종 출하 승인 완료]
+ * 배지가 남고 ② 승인 카드가 「이미 승인 완료되어 추가 처리를 할 수 없습니다」만
+ * 띄워 재요청 단추가 사라진다. 둘 다 화면에서 빠져나갈 길이 없어지는 사고다.
+ */
+test("🔴 쓴 승인은 배지를 켜지 않는다 — 되돌린 건에 「승인 완료」가 남으면 안 된다", () => {
+  const consumed = buildShipmentApprovalChecklist({
+    approvals: [
+      {
+        approvalType: "FINAL_SHIPMENT",
+        latest: { status: "APPROVED", repairCaseVersionAtRequest: 2, consumedAt: "2026-12-16T01:00:00.000Z" },
+      },
+    ],
+    currentVersion: 2,
+  });
+  assert.equal(consumed[1].state, "CONSUMED");
+  assert.equal(isFinalShipmentApproved(consumed[1].state), false, "쓴 승인이 배지를 켰다");
+
+  // 🔵 **아직 안 쓴 승인은 켠다** — 이 줄이 없으면 위가 「언제나 false」로도 통과한다.
+  const live = buildShipmentApprovalChecklist({
+    approvals: [
+      { approvalType: "FINAL_SHIPMENT", latest: { status: "APPROVED", repairCaseVersionAtRequest: 2, consumedAt: null } },
+    ],
+    currentVersion: 2,
+  });
+  assert.equal(live[1].state, "APPROVED");
+  assert.equal(isFinalShipmentApproved(live[1].state), true);
+});
+
+test("🔴 출하 완료 체크리스트는 **쓴 승인으로 끝났다고 보지 않는다**", () => {
+  // 쓴 승인으로 또 넘길 수는 없다. 「전부 끝났다」가 참이면 화면이 [출하 완료]를
+  // 열어 주고, 눌러 보면 서버가 거절한다.
+  const items = buildShipmentApprovalChecklist({
+    approvals: [
+      { approvalType: "REPAIR_INSPECTION", latest: { status: "APPROVED", repairCaseVersionAtRequest: 2, consumedAt: "2026-12-16T01:00:00.000Z" } },
+      { approvalType: "FINAL_SHIPMENT", latest: { status: "APPROVED", repairCaseVersionAtRequest: 2, consumedAt: "2026-12-16T01:00:00.000Z" } },
+    ],
+    currentVersion: 2,
+  });
+  assert.equal(isShipmentApprovalChecklistComplete(items), false);
 });

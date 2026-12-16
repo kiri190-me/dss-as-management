@@ -187,7 +187,15 @@ export default function DatabaseFinalShipmentCard({
 
   // STALE도 다시 요청해야 하는 상태다 — 서버는 이미 재요청을 받아 준다
   // (대기 중인 요청이 있을 때만 막는다). 막고 있던 것은 화면뿐이었다.
-  if (displayStatus === "NOT_REQUESTED" || displayStatus === "REJECTED" || displayStatus === "STALE") {
+  // 🔵 **CONSUMED 도 다시 열어야 한다**(2026-12-16) — 그 결재로 단계를 넘겼고,
+  //    되돌리면 다시 받아야 한다. 안 열면 「이미 승인 완료되어 추가 처리를 할 수
+  //    없습니다」만 뜨고 화면에서 빠져나갈 길이 없다(실제로 그렇게 막혔다).
+  if (
+    displayStatus === "NOT_REQUESTED" ||
+    displayStatus === "REJECTED" ||
+    displayStatus === "STALE" ||
+    displayStatus === "CONSUMED"
+  ) {
     if (!inspectionApproved) {
       blockedNotice =
         displayStatus === "STALE"
@@ -199,7 +207,11 @@ export default function DatabaseFinalShipmentCard({
         label: displayStatus === "NOT_REQUESTED" ? "출하 승인 요청" : "출하 재요청",
         onClick: () => setDialogState("REQUEST"),
       });
-      if (displayStatus === "STALE") {
+      if (displayStatus === "CONSUMED") {
+        // 🔵 STALE 과 자리는 같고 **까닭이 다르다** — 건이 바뀐 것이 아니라
+        //    그 결재로 단계를 이미 넘긴 것이다.
+        blockedNotice = "이 승인은 단계를 넘기는 데 이미 사용되었습니다. 다시 진행하려면 승인을 새로 요청해 주세요.";
+      } else if (displayStatus === "STALE") {
         blockedNotice = "승인 이후 접수 건이 변경되어(단계 진행 포함) 이 승인은 더 이상 유효하지 않습니다. 다시 요청해 주세요.";
       }
     } else {

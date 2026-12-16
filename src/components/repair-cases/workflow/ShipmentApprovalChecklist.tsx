@@ -14,6 +14,9 @@ const STATE_LABEL: Record<ShipmentApprovalState, string> = {
   APPROVED: "승인됨",
   REJECTED: "반려됨",
   STALE: "재승인 필요",
+  // 🔵 그 결재로 단계를 이미 넘겼다(2026-12-16). 통과한 자리이므로 뒤 결재를
+  //    막지 않는다 — blockedByPrevious 판정도 그렇게 본다.
+  CONSUMED: "사용 완료",
 };
 
 const STATE_BADGE: Record<ShipmentApprovalState, string> = {
@@ -22,6 +25,7 @@ const STATE_BADGE: Record<ShipmentApprovalState, string> = {
   APPROVED: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400",
   REJECTED: "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-400",
   STALE: "bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  CONSUMED: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400",
 };
 
 /**

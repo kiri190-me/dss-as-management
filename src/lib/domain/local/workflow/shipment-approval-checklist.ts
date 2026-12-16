@@ -41,8 +41,21 @@ export type ShipmentApprovalState =
   /** 결재됐고 지금 접수 건 version에도 유효하다. */
   | "APPROVED"
   | "REJECTED"
-  /** 결재는 받았지만 그 뒤 접수 건이 바뀌어(단계 진행 포함) 다시 받아야 한다. */
-  | "STALE";
+  /** 결재는 받았지만 그 뒤 접수 건이 바뀌어 다시 받아야 한다. */
+  | "STALE"
+  /**
+   * 🔴 **그 결재를 이미 썼다**(2026-12-16). 전이가 그것으로 단계를 넘겼고
+   * (`consumed_at`), 같은 결재로 또 넘길 수는 없다.
+   *
+   * 🔴 **`APPROVED` 와 합치면 안 된다.** 2026-12-16 에 한 번 합쳤다가 바로
+   * 되돌렸다 — 출하 완료를 되돌린 건에서 **배지가 「승인 완료」로 남고 승인
+   * 카드에 재요청 단추가 사라져**, 화면에서 빠져나갈 길이 없어졌다. 그것이
+   * 이 판정 함수가 애초에 생긴 바로 그 사고다(위 머리말).
+   *
+   * 🔵 **`STALE` 과도 다르다** — 저쪽은 「건이 바뀌었다」이고 이쪽은 「썼다」다.
+   * 사람이 할 일은 같지만(다시 요청) 까닭이 달라 글자가 달라야 한다.
+   */
+  | "CONSUMED";
 
 export type ShipmentApprovalChecklistItem = {
   approvalType: ShipmentApprovalType;
@@ -101,8 +114,18 @@ export function resolveApprovalState(latest: ApprovalRecordForState, currentVers
    * 통과로 본다(repair-case-approvals.ts 의 출하 승인 사전 조건). 화면만
    * STALE 로 그리면 **「서버는 된다는데 화면은 다시 받으라고 하는」** 상태가
    * 되고, 그것이 이 함수가 생긴 바로 그 사고다(위 머리말).
+   *
+   * 🔴🔴 **위 글은 2026-12-16 에 틀린 것으로 드러났다 — 같은 날 되돌렸다.**
+   * `APPROVED` 로 합치자 출하 완료를 **되돌린** 건에서 배지가 「승인 완료」로
+   * 남고 승인 카드가 「이미 승인 완료되어 추가 처리를 할 수 없습니다」만 띄워
+   * **재요청 단추가 사라졌다**(사용자 신고 + 화면 사진). 빠져나갈 길이 없어지는
+   * 바로 그 사고를 되살린 것이다.
+   *
+   * 🔵 **두 물음이 달랐다.** 「이 건이 검수를 통과했는가」(서버의 출하 승인 요청
+   * 사전 조건)는 쓴 승인도 참이지만, 「이 결재가 지금 살아 있는가」(배지·카드)는
+   * **거짓**이다. 그래서 `CONSUMED` 를 따로 둔다.
    */
-  if (latest.consumedAt != null) return "APPROVED";
+  if (latest.consumedAt != null) return "CONSUMED";
   // 서버의 두 판정(전이 게이트, 요청 사전 조건)이 모두 version 일치를 요구한다.
   return latest.repairCaseVersionAtRequest === currentVersion ? "APPROVED" : "STALE";
 }
@@ -110,6 +133,18 @@ export function resolveApprovalState(latest: ApprovalRecordForState, currentVers
 function stateOf(approvals: ApprovalInput[], type: ShipmentApprovalType, currentVersion: number): ShipmentApprovalState {
   const latest = approvals.find((approval) => approval.approvalType === type)?.latest ?? null;
   return resolveApprovalState(latest, currentVersion);
+}
+
+/**
+ * 🔴 **「그 결재를 통과했는가」** — 뒤 결재를 막을지 정하는 물음이다(2026-12-16).
+ *
+ * 🔵 `APPROVED`(아직 안 썼다)와 `CONSUMED`(써서 단계를 넘겼다)가 **둘 다 참**이다.
+ * 🔴 「지금 그 결재가 살아 있는가」와 **다른 물음**이다 — 그쪽은 CONSUMED 가
+ * 거짓이고(배지·카드가 그 답을 쓴다), 두 물음을 합치면 둘 중 하나가 반드시
+ * 틀린 말을 한다.
+ */
+function isInspectionPassed(state: ShipmentApprovalState): boolean {
+  return state === "APPROVED" || state === "CONSUMED";
 }
 
 /**
@@ -136,9 +171,17 @@ export function buildShipmentApprovalChecklist(params: {
       approvalType: "FINAL_SHIPMENT",
       label: LABELS.FINAL_SHIPMENT,
       state: shipment,
-      // 이미 결재를 받아 둔 뒤라면 앞 결재 상태와 무관하게 유효하다 — 그때
-      // "앞 단계가 막혔다"고 말하면 사실이 아니다.
-      blockedByPrevious: shipment !== "APPROVED" && inspection !== "APPROVED",
+      /*
+        이미 결재를 받아 둔 뒤라면 앞 결재 상태와 무관하게 유효하다 — 그때
+        "앞 단계가 막혔다"고 말하면 사실이 아니다.
+
+        🔵 **검수 승인이 `CONSUMED` 여도 막지 않는다**(2026-12-16). 그 결재로
+        단계를 넘긴 건이니 **검수를 통과한 건**이고, 서버의 출하 승인 요청
+        사전 조건도 쓴 검수 승인을 통과로 친다(repair-case-approvals.ts).
+        🔴 여기서 막으면 화면만 「앞 단계에 막혔다」고 말해 서버와 갈린다.
+      */
+      blockedByPrevious:
+        !isInspectionPassed(shipment) && !isInspectionPassed(inspection),
     },
   ];
 }

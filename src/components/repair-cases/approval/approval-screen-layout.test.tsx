@@ -1585,7 +1585,10 @@ describe("🔴 수리 검수 승인 카드 — 무효가 된 승인의 안내", 
    */
   const requestBranch = sliceBetween(
     inspectionCardSource,
-    'if (displayStatus === "NOT_REQUESTED"',
+    // 🔵 `if (` 를 붙이지 않는다(2026-12-16) — 조건이 넷이 되면서 코드가 여러 줄로
+    //    나뉘었고, 그때 `if (displayStatus === …` 라는 **붙은 글자**가 사라졌다.
+    //    재는 것은 「그 갈래가 있는가」이지 줄바꿈이 아니다.
+    'displayStatus === "NOT_REQUESTED"',
     '} else if (displayStatus === "REQUESTED") {'
   );
   const decideBranch = sliceBetween(

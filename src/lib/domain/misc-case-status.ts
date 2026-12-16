@@ -107,6 +107,15 @@ export function resolveMiscCaseStatus(row: {
       return "SHIPMENT_APPROVAL_REJECTED";
     case "STALE":
       return "SHIPMENT_APPROVAL_STALE";
+    /**
+     * 🔵 **기타건에는 오지 않는다**(2026-12-16). 결재를 「썼다」로 찍는 자리는
+     * 수리 건 쪽 `transitionWorkflow` 하나뿐이고, 기타건에는 그 전이가 없다.
+     * 🔴 그래도 가지를 둔다 — 안 두면 tsc 가 막아 주지 않는 날(타입이 넓어지는
+     * 날) 이 함수가 **아무것도 안 돌려주고** 끝난다. 뜻은 STALE 과 같다:
+     * 「그 결재로는 더 못 간다, 다시 올려라」.
+     */
+    case "CONSUMED":
+      return "SHIPMENT_APPROVAL_STALE";
     case "NOT_REQUESTED":
     case null:
     case undefined:
