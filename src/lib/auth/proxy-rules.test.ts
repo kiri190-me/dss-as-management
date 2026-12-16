@@ -260,9 +260,11 @@ describe("실제 API 라우트 전수", () => {
         "/api/integration/notifications",
         // 화면이 안 보일 때의 탈출구 — 로그인을 요구하면 고칠 수 없는 상태가 된다.
         "/api/theme/bypass",
-        // 다른 사내 시스템이 Bearer 토큰으로 부르는 넷(checkSharedApiToken /
-        // checkWriteApiToken).
+        // 다른 사내 시스템이 Bearer 토큰으로 부르는 **다섯**(checkSharedApiToken /
+        // checkWriteApiToken). 🔵 `deliveries` 는 2026-12-16 에 늘었다 — RF 이슈관리가
+        // [출장 일정]의 날짜를 내자 납품일에 맞출 때 **여럿을 한 번에** 묻는다.
         "/api/v1/domestic-orders/sample/completion",
+        "/api/v1/intakes/deliveries",
         "/api/v1/intakes/sample",
         "/api/v1/product-models",
         "/api/v1/users",
@@ -273,7 +275,7 @@ describe("실제 API 라우트 전수", () => {
     // 그리고 나머지 전부는 여전히 잡힌다. 이 쪽을 빼면 위 목록은 제외를 넓게 적어도
     // 통과한다(목록이 「빠진 것」만 보기 때문이다).
     const guarded = routes.filter((route) => isGuardedPath(route));
-    assert.equal(guarded.length, routes.length - 15);
+    assert.equal(guarded.length, routes.length - 16);
     assert.ok(guarded.length >= 30, `잡히는 통로가 ${guarded.length}개뿐이다 — 제외가 너무 넓다`);
     for (const must of [
       "/api/attachments/sample/download",

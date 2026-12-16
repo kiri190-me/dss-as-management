@@ -2494,3 +2494,4 @@ src/lib/domain/scroll-reset-on-navigation.test.ts
 src/lib/domain/quote-default-terms.test.ts
 src/lib/xlsx/stamp-anchor.test.ts
 src/lib/domain/shipment-completion-domestic-link.test.ts
+src/lib/api/intake-deliveries.test.ts
