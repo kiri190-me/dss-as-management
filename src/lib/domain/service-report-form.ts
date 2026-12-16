@@ -1,5 +1,6 @@
 import { productCategoryLabels, type WorkflowType } from "@/lib/domain/types";
 import type { ServiceReportCause, ServiceReportKind } from "@/lib/xlsx/service-report-template";
+import { toKoreanPastTenseText } from "@/lib/domain/korean-past-tense";
 
 /**
  * ============================================================================
@@ -274,9 +275,15 @@ export type ServiceReportFormSeed = {
    *                         그 보고서가 없으면 **null** 이고, 그때는 지금까지와
    *                         똑같다(확인내용 빈 칸 · 조치 한 줄).
    *
-   * 🔴 **시제를 안 고친다.** 베껴 오는 조치의 첫 줄은 검사 시제
-   * (「…실시합니다.」)인데 수리보고서의 시제는 「…실시하였습니다.」다. 그래도
-   * **그대로 옮긴다**(사용자 결정 — 「그대로 붙여넣고」). 사람이 고치는 자리다.
+   * 🔴 **시제를 과거로 옮겨서 베낀다**(2026-12-16 사용자 결정). 베껴 오는 조치의
+   * 첫 줄은 검사 시제(「…실시합니다.」)인데 수리보고서의 시제는
+   * 「…실시하였습니다.」다 — 그 손질을 사람이 매번 반복해야 했다.
+   *
+   * 🔴 **2026-12-03 의 「그대로 옮긴다」를 뒤집은 것이다.** 그때는 사람이 고치는
+   * 자리로 뒀는데, 써 보니 늘 같은 곳을 같은 모양으로 고치고 있었다.
+   * 🔵 바꾸는 규칙과 **안 바꾸는 것들**(이미 과거인 확인내용 · OH 권장 · 항목
+   * 줄)은 `@/lib/domain/korean-past-tense` 가 들고 있다. 바뀐 뒤에도 여느 본문처럼
+   * 사람이 더 고칠 수 있다 — 되돌릴 길을 막지 않는다.
    *
    * 🔴 **열 때 한 번만 베낀다.** 검사보고서를 나중에 고쳐도 이미 저장된 수리
    * 보고서는 따라가지 않는다 — 저장된 장을 열 때는 이 함수를 아예 안 부른다
@@ -764,6 +771,17 @@ export function createServiceReportFormValues(seed: ServiceReportFormSeed): Serv
    * 그래서 둘이 한꺼번에 차는 일은 없다.
    */
   const matcherRepair = kind === "REPAIR" && isMatcher ? (seed.matcherRepair ?? null) : null;
+  /**
+   * 🔴 **베껴 올 때 한 번만 시제를 옮긴다**(2026-12-16 — 위 `matcherRepair` 주석).
+   * 🔵 여기여야 한다. 서버 페이지에서 옮기면 **시험이 안 닿는다**(서버 컴포넌트라
+   * 부르기 어렵다). 이 함수는 시험이 두텁게 덮고 있는 자리다.
+   */
+  const priorInspection = matcherRepair?.priorInspection
+    ? {
+        findings: toKoreanPastTenseText(matcherRepair.priorInspection.findings),
+        actions: toKoreanPastTenseText(matcherRepair.priorInspection.actions),
+      }
+    : null;
 
   return {
     kind,
@@ -820,7 +838,7 @@ export function createServiceReportFormValues(seed: ServiceReportFormSeed): Serv
      * 🔵 **매쳐 수리보고서**는 같은 접수 건의 **검사보고서에서 베껴 온다**
      * (2026-12-03). 그 보고서가 없으면 여기도 빈 칸이다.
      */
-    findings: matcherInspection?.findings ?? matcherRepair?.priorInspection?.findings ?? "",
+    findings: matcherInspection?.findings ?? priorInspection?.findings ?? "",
     /**
      * 🔴 정형 문구를 **본문의 첫 줄로** 미리 적어 둔다. 사람이 그 아래에 항목을
      * 이어 적고, 필요 없으면 지운다 — 여느 본문 글자와 똑같다.
@@ -833,10 +851,10 @@ export function createServiceReportFormValues(seed: ServiceReportFormSeed): Serv
     //    (시제. `SERVICE_REPORT_ACTIONS_INTRO` 참조).
     //    🔴 **매쳐 검사보고서면** 그 문구를 첫 줄로 품은 **여러 줄**이 들어간다
     //       (2026-12-03 — 첫 줄은 글자까지 같다. 아래 matcherInspection 참조).
-    //    🔴 **매쳐 수리보고서**는 검사보고서의 조치를 **그대로** 베껴 온다 —
-    //       첫 줄의 시제(「…실시합니다.」)까지 그대로다(사용자 결정). 사람이 고친다.
-    actions:
-      matcherInspection?.actions ?? matcherRepair?.priorInspection?.actions ?? seed.actionsIntro[kind],
+    //    🔴 **매쳐 수리보고서**는 검사보고서의 조치를 베껴 오되 **시제를 과거로
+    //       옮긴다**(2026-12-16). 그래서 첫 줄은 여기 `seed.actionsIntro.REPAIR` 와
+    //       **글자까지 같아진다** — 그 짝지음을 korean-past-tense 의 시험이 지킨다.
+    actions: matcherInspection?.actions ?? priorInspection?.actions ?? seed.actionsIntro[kind],
     // ⚠️ 검사 보고서에는 「정리」 구역이 없다 — 그때는 미리 채우지 않는다.
     //    🔴 **매쳐 수리보고서**는 전용 멘트가 **대신** 들어간다(품는 것이 아니다 —
     //       첫 문장이 `summaryIntro` 와 다르다. `SERVICE_REPORT_MATCHER_REPAIR_SUMMARY`).

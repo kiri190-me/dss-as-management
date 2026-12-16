@@ -1676,19 +1676,45 @@ const REPAIR_SEED = {
   matcherRepair: { summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY, priorInspection: PRIOR },
 } as const;
 
-test("🔴 매쳐 + 수리보고서 + 검사보고서가 있으면 확인내용·조치를 그대로 베껴 온다", () => {
+test("🔴 매쳐 + 수리보고서 + 검사보고서가 있으면 베껴 오되 **시제를 과거로 옮긴다**", () => {
+  /*
+    🔴 **2026-12-16 에 이 시험이 뒤집혔다.** 그 전에는 「시제를 안 고친다」를 못 박고
+    있었고(2026-12-03 결정), 그래서 베껴 온 조치의 첫 줄이 검사 시제
+    (「…실시합니다.」)로 남아 사람이 매번 같은 손질을 반복해야 했다.
+    🔵 이제 첫 줄이 `SERVICE_REPORT_ACTIONS_INTRO.REPAIR` 와 **글자까지 같아진다** —
+    저장소가 이미 들고 있던 검사↔수리 짝을 변환이 스스로 만들어 낸다.
+  */
   const values = createServiceReportFormValues({
     ...REPAIR_SEED,
     kind: "REPAIR",
     repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
   });
 
+  // 🔵 이 확인내용에는 바꿀 어미가 없다 — 그래서 글자 그대로다(아래 시험이 바뀌는
+  //    쪽을 따로 잰다). 「안 바뀐다」와 「변환을 안 지난다」는 다른 말이다.
   assert.equal(values.findings, PRIOR.findings);
-  // 🔴 **시제를 안 고친다** — 검사 시제(「…실시합니다.」)가 그대로 온다(사용자 결정).
-  assert.equal(values.actions, PRIOR.actions);
-  assert.ok(values.actions.startsWith(SERVICE_REPORT_ACTIONS_INTRO.INSPECTION), values.actions);
+  assert.equal(values.actions, "수리로써 이하의 작업을 실시하였습니다.\n- 바리콘 교환: 1개");
+  assert.ok(values.actions.startsWith(SERVICE_REPORT_ACTIONS_INTRO.REPAIR), values.actions);
+  // 항목 줄은 서술어가 없어 손대지 않는다.
+  assert.ok(values.actions.endsWith("- 바리콘 교환: 1개"), values.actions);
   // 정리는 전용 멘트다.
   assert.equal(values.summary, SERVICE_REPORT_MATCHER_REPAIR_SUMMARY);
+});
+
+test("🔴 **확인내용도** 변환을 지난다 — 조치에만 붙이면 반쪽이다", () => {
+  // 🔴 위 시험의 확인내용은 어미가 없어서 「변환을 안 지나도」 통과한다. 그 구멍을
+  //    여기서 막는다 — 어미가 있는 확인내용을 주고 바뀌는지 본다.
+  const values = createServiceReportFormValues({
+    ...SEED,
+    kind: "REPAIR",
+    repairCase: caseOf(productCategoryLabels.PAID_MATCHER),
+    matcherRepair: {
+      summary: SERVICE_REPORT_MATCHER_REPAIR_SUMMARY,
+      priorInspection: { findings: "출력 전압을 확인합니다.", actions: "조치 없음" },
+    },
+  });
+
+  assert.equal(values.findings, "출력 전압을 확인하였습니다.");
 });
 
 test("🔴 매쳐 + 수리보고서인데 **검사보고서가 없으면** — 정리만 들어간다", () => {
