@@ -45,7 +45,40 @@ export type ExternalIntakeRow = {
   productSerial: string | null;
   productLot: string | null;
   receivedAt: string;
+  /** 워크플로 템플릿 코드. 장비 종류를 가르는 재료다(아래 `equipmentKindOf`). */
+  workflowTemplateCode: string | null;
 };
+
+/**
+ * 🔴 **밖에 내주는 장비 종류**(2026-12-16).
+ *
+ * RF 이슈관리의 [출장 일정]이 이 값으로 구분을 고른다 — Matcher 면 Matching Box,
+ * Generator·Total Controller 면 RF Generator(사용자 결정).
+ *
+ * 🔵 **유상/무상은 안 내보낸다.** 템플릿 코드에는 그것도 섞여 있지만
+ * (`PAID_` · `WARRANTY_` · `PENDING_`), 받는 쪽이 쓸 일이 없다 — 내보내는 것은
+ * 적을수록 좋다(trips-api.js 의 `TRIP_FEED_FIELDS` 와 같은 판단).
+ */
+export type ExternalEquipmentKind = "MATCHER" | "GENERATOR" | "TOTAL_CONTROLLER";
+
+/**
+ * 템플릿 코드에서 장비 종류를 뽑는다.
+ *
+ * 🔴 **모르는 코드는 `null`** 이다 — 지어내지 않는다. 워크플로가 안 붙은 건과
+ * 새로 생긴 코드가 여기로 오고, 받는 쪽은 그때 **구분을 그냥 안 바꾼다**(사람이
+ * 고른 것을 말없이 뒤집지 않는다).
+ *
+ * 🔵 끝글자로 가른다 — 앞은 유상/무상이라 갈래마다 다르고, 뒤가 장비다.
+ */
+export function equipmentKindOf(
+  templateCode: string | null | undefined
+): ExternalEquipmentKind | null {
+  const code = String(templateCode ?? "").trim().toUpperCase();
+  if (code.endsWith("_TOTAL_CONTROLLER")) return "TOTAL_CONTROLLER";
+  if (code.endsWith("_GENERATOR")) return "GENERATOR";
+  if (code.endsWith("_MATCHER")) return "MATCHER";
+  return null;
+}
 
 /** 밖으로 나가는 모양. 🔴 칸 이름이 다른 시스템과의 약속이다. */
 export type ExternalIntakeResponse = {
@@ -69,6 +102,13 @@ export type ExternalIntakeResponse = {
    * 밀리거나 당겨지는 일이 없다.
    */
   receivedAt: string;
+  /**
+   * 🔴 **장비 종류**(2026-12-16). `null` 은 「모른다」다 — 워크플로가 안 붙었거나
+   * 이 통로가 모르는 템플릿 코드다. 받는 쪽은 그때 **아무것도 안 바꾼다.**
+   *
+   * 🔵 쓰는 곳: RF 이슈관리 [출장 일정]의 구분 자동 선택.
+   */
+  equipmentKind: ExternalEquipmentKind | null;
 };
 
 /** 받은 글자를 다듬는다 — 앞뒤 공백을 떼고 대문자로. `d260701` 도 같은 번호다. */
@@ -101,5 +141,8 @@ export function buildIntakeLookupResponse(row: ExternalIntakeRow): ExternalIntak
     // "YYYY-MM-DD" 를 trim 하면(공백이 있을 리 없지만) 모양이 바뀌지 않으므로
     // 그대로 내보내는 것이 "받은 글자를 손대지 않는다"는 이 칸의 약속과 맞다.
     receivedAt: row.receivedAt,
+    // 🔵 **칸을 더하는 것은 받는 쪽을 안 깨뜨린다**(빼는 것은 깨뜨린다). 이 칸을
+    //    모르는 기존 사용처는 그냥 안 읽는다.
+    equipmentKind: equipmentKindOf(row.workflowTemplateCode),
   };
 }

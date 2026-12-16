@@ -1,7 +1,14 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
 import { db } from "../client";
-import { customers, endUsers, products, repairCases } from "../schema";
+import {
+  customers,
+  endUsers,
+  products,
+  repairCases,
+  workflowTemplates,
+  workflowVersions,
+} from "../schema";
 import type { ExternalIntakeRow } from "@/lib/api/intake-lookup";
 
 /**
@@ -48,11 +55,21 @@ export async function findIntakeForExternalLookup(
       productSerial: products.serialNumber,
       productLot: products.lotNumber,
       receivedAt: repairCases.receivedAt,
+      // 🔴 **장비 종류를 가르는 재료**(2026-12-16). 이 건이 Matcher 인가
+      //    Generator·Total Controller 인가는 워크플로 템플릿 코드가 들고 있다 —
+      //    RF 이슈관리의 [출장 일정]이 그 답으로 구분을 고른다.
+      //    🔵 유상/무상은 안 내보낸다. 받는 쪽이 쓸 일이 없고, 내보내는 것은
+      //       적을수록 좋다(trips-api.js 의 그 판단과 같다).
+      workflowTemplateCode: workflowTemplates.code,
     })
     .from(repairCases)
     .leftJoin(customers, eq(customers.id, repairCases.customerId))
     .leftJoin(endUsers, eq(endUsers.id, repairCases.endUserId))
     .leftJoin(products, eq(products.id, repairCases.productId))
+    // 🔵 LEFT 다 — 워크플로가 비어 있는 건이 생겨도 줄이 통째로 사라지면 안 된다.
+    //    그때는 종류가 null 이고, 받는 쪽은 구분을 그냥 안 바꾼다.
+    .leftJoin(workflowVersions, eq(workflowVersions.id, repairCases.workflowVersionId))
+    .leftJoin(workflowTemplates, eq(workflowTemplates.id, workflowVersions.workflowTemplateId))
     .where(and(eq(repairCases.intakeNumber, intakeNumber), eq(repairCases.isDeleted, false)))
     .limit(1);
 

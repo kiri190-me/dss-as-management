@@ -6,7 +6,9 @@ import {
   isValidIntakeNumber,
   normalizeIntakeNumber,
   type ExternalIntakeRow,
+  equipmentKindOf,
 } from "./intake-lookup";
+import { WORKFLOW_TYPE_CODES } from "@/lib/domain/types";
 
 /**
  * ============================================================================
@@ -72,6 +74,7 @@ describe("응답 만들기", () => {
     productSerial: "SN-0001",
     productLot: "LN-0001",
     receivedAt: "2026-07-01",
+    workflowTemplateCode: "PAID_GENERATOR",
   };
 
   test("일곱 칸이 약속한 이름 그대로 나간다", () => {
@@ -83,6 +86,7 @@ describe("응답 만들기", () => {
       productSerial: "SN-0001",
       productLot: "LN-0001",
       receivedAt: "2026-07-01",
+      equipmentKind: "GENERATOR",
     });
   });
 
@@ -95,6 +99,7 @@ describe("응답 만들기", () => {
       productSerial: null,
       productLot: null,
       receivedAt: "2026-07-01",
+      workflowTemplateCode: "PAID_GENERATOR",
     };
     const built = buildIntakeLookupResponse(sparse);
     assert.deepEqual(built, {
@@ -105,6 +110,7 @@ describe("응답 만들기", () => {
       productSerial: "",
       productLot: "",
       receivedAt: "2026-07-01",
+      equipmentKind: "GENERATOR",
     });
     // JSON 으로 구워도 null 이 섞여 있지 않은가 — 받는 쪽이 보는 것은 이 글자다.
     assert.ok(!JSON.stringify(built).includes("null"), "응답에 null 이 들어 있다");
@@ -119,6 +125,7 @@ describe("응답 만들기", () => {
       productSerial: null,
       productLot: null,
       receivedAt: "2026-07-01",
+      workflowTemplateCode: "PAID_GENERATOR",
     };
     assert.deepEqual(buildIntakeLookupResponse(empty), {
       intakeNumber: "D260701",
@@ -128,6 +135,7 @@ describe("응답 만들기", () => {
       productSerial: "",
       productLot: "",
       receivedAt: "2026-07-01",
+      equipmentKind: "GENERATOR",
     });
   });
 
@@ -144,15 +152,63 @@ describe("응답 만들기", () => {
     }
   });
 
-  test("칸이 일곱 개뿐이다 — 묻지 않은 것이 따라 나가지 않는다", () => {
+  test("칸이 여덟 개뿐이다 — 묻지 않은 것이 따라 나가지 않는다", () => {
+    // 🔵 2026-12-16 에 `equipmentKind` 가 늘어 일곱 → **여덟**이 됐다.
+    // 🔴 **`workflowTemplateCode` 는 나가지 않는다** — 그것은 종류를 가르는 재료일
+    //    뿐이고, 거기에는 받는 쪽이 쓸 일 없는 유상/무상까지 섞여 있다.
     assert.deepEqual(Object.keys(buildIntakeLookupResponse(full)).sort(), [
       "customerName",
       "endUser",
+      "equipmentKind",
       "intakeNumber",
       "productLot",
       "productModel",
       "productSerial",
       "receivedAt",
     ]);
+  });
+});
+
+/**
+ * 🔴 **장비 종류**(2026-12-16) — RF 이슈관리의 [출장 일정]이 이 값으로 구분을
+ * 고른다. 사용자 결정: RFG·T/C 면 RF Generator, MB 면 Matching Box.
+ */
+describe("장비 종류 가르기", () => {
+  test("🔴 Matcher 셋은 전부 MATCHER 다 — 유상/무상/추후결정", () => {
+    for (const code of ["PAID_MATCHER", "WARRANTY_MATCHER", "PENDING_MATCHER"]) {
+      assert.equal(equipmentKindOf(code), "MATCHER", code);
+    }
+  });
+
+  test("🔴 Generator 셋은 전부 GENERATOR 다", () => {
+    for (const code of ["PAID_GENERATOR", "WARRANTY_GENERATOR", "PENDING_GENERATOR"]) {
+      assert.equal(equipmentKindOf(code), "GENERATOR", code);
+    }
+  });
+
+  test("🔴 Total Controller 셋은 전부 TOTAL_CONTROLLER 다", () => {
+    for (const code of ["PAID_TOTAL_CONTROLLER", "WARRANTY_TOTAL_CONTROLLER", "PENDING_TOTAL_CONTROLLER"]) {
+      assert.equal(equipmentKindOf(code), "TOTAL_CONTROLLER", code);
+    }
+  });
+
+  test("🔴 모르는 코드는 null — 지어내지 않는다", () => {
+    // 받는 쪽은 null 일 때 구분을 그냥 안 바꾼다. 아무 값이나 돌려주면
+    // 사람이 고른 구분이 **말없이 뒤집힌다.**
+    for (const code of ["", "   ", "SOMETHING_NEW", "MATCHER", "GENERATOR", null, undefined]) {
+      assert.equal(equipmentKindOf(code), null, String(code));
+    }
+  });
+
+  test("🔵 앞뒤 공백과 소문자를 받아 준다", () => {
+    assert.equal(equipmentKindOf("  paid_matcher  "), "MATCHER");
+  });
+
+  test("🔴 WORKFLOW_TYPE_CODES **전부**가 종류로 풀린다 — 하나라도 null 이면 그 갈래가 조용히 안 바뀐다", () => {
+    // 🔴 손으로 적은 목록으로 재지 않는다. 코드가 늘면 그 목록은 함께 늘지 않아서
+    //    「새 갈래를 빠뜨렸다」를 영영 통과시킨다.
+    for (const code of WORKFLOW_TYPE_CODES) {
+      assert.notEqual(equipmentKindOf(code), null, code + " 가 종류로 안 풀린다");
+    }
   });
 });

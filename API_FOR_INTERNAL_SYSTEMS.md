@@ -48,6 +48,8 @@ Authorization: Bearer <AS_WRITE_TOKEN>
 
 재고 관리가 부품을 반출할 때 "이 인수번호가 어느 고객사의 어느 장비인가"를 물어 **사용처 글자**(`인수번호_기종_S/N_L/N`)를 만듭니다. 받는 쪽은 `dss-inventory/src/lib/stock/intake-lookup.ts` 입니다.
 
+🔵 **2026-12-16 부터 받는 쪽이 둘입니다.** RF 이슈관리(`dss-trouble/tools/intake-lookup.js`)가 [출장 일정]의 RF Generator·Matching Box 를 넣을 때 이 통로로 **거래처 · 제품명 · L/N · S/N 을 한 번에** 채웁니다. 🔴 그래서 이제 **칸을 빼면 두 집이 깨집니다.**
+
 인수번호 모양은 `D` + 숫자 6자리(예 `D260701`)입니다. 재고 관리 쪽 `INTAKE_NUMBER_RE` 와 같은 규칙입니다. 앞뒤 공백은 떼고 소문자 `d` 도 받습니다.
 
 | 경우 | 응답 |
@@ -64,7 +66,8 @@ Authorization: Bearer <AS_WRITE_TOKEN>
   "productModel": "TG-100",
   "productSerial": "SN-0001",
   "productLot": "LN-0001",
-  "receivedAt": "2026-07-01"
+  "receivedAt": "2026-07-01",
+  "equipmentKind": "GENERATOR"
 }
 ```
 
@@ -72,6 +75,7 @@ Authorization: Bearer <AS_WRITE_TOKEN>
 - 🔴 **휴지통(삭제)에 든 건은 내주지 않습니다.** 인수번호는 삭제 여부와 무관하게 표 전체에서 하나뿐이지만(`repair_cases_intake_number_unique`), 이 통로는 "지금 살아 있는 그 인수품이 무엇인가"를 답합니다. 지운 건을 내주면 재고 쪽 원장에 A/S 에서 이미 사라진 건이 남습니다.
 - 고객사 · End-User · 제품은 `leftJoin` 입니다. 이어지지 않은 칸은 빈 글자로 나갑니다.
 - DB 의 CHECK 는 이보다 좁습니다(가운데 두 자리가 달이라 01~12). 거기 걸리는 번호는 400 이 아니라 404 로 나갑니다 — 두 시스템이 **같은 잣대로** 모양을 재기 위해서입니다.
+- 🔴 **`equipmentKind`(장비 종류, 2026-12-16 에 더함)** — `"MATCHER"` · `"GENERATOR"` · `"TOTAL_CONTROLLER"` 셋 중 하나이거나 **`null`** 입니다. 그 건의 워크플로 템플릿 코드에서 뽑고(유상/무상은 **안 내보냅니다** — 받는 쪽이 쓸 일이 없습니다), 워크플로가 안 붙었거나 이 통로가 모르는 코드면 `null` 입니다. 🔵 받는 쪽은 `null` 일 때 **아무것도 바꾸지 않아야** 합니다 — RF 이슈관리는 그때 사람이 골라 둔 구분을 그대로 둡니다. 🔴 이 칸만 **빈 글자가 아니라 `null`** 인 까닭: 나머지는 「글자인데 비었다」지만 이것은 **「모른다」**라서, 빈 글자로 내보내면 받는 쪽이 그것을 종류 하나로 착각할 길이 생깁니다.
 - 🔵 **`receivedAt`(인수일, 2026-10-22 에 더함)은 `repair_cases.received_at` 을 그대로 내보낸 "YYYY-MM-DD" 글자입니다.** DB 의 `date` 칸이 시각·시간대 없이 날짜만 가지고 있고, A/S 가 그 글자를 그대로(시각으로 바꾸거나 다시 포맷하지 않고) 전달하므로 받는 쪽에서 시간대 때문에 하루가 밀리거나 당겨지는 일이 없습니다. 🔴 이 칸은 **다른 다섯 칸과 달리 조인이 아니라 `repair_cases` 자신의 칸**(`NOT NULL`)이라 건이 있으면 항상 값이 있고, 빈 글자로 나가는 일이 없습니다.
 
 ## 3. 결재자가 될 수 있는 사람 — `GET /api/v1/users`
