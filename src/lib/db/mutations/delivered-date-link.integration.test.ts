@@ -188,7 +188,13 @@ async function readCase(id: string) {
 
 async function readOrder(id: string) {
   const [found] = await db
-    .select({ version: domesticOrders.version, updatedBy: domesticOrders.updatedBy })
+    .select({
+      version: domesticOrders.version,
+      updatedBy: domesticOrders.updatedBy,
+      // 🔴 출하 완료가 내자 줄의 [완료]도 찍는다(2026-12-16) — 그 값을 재려고 읽는다.
+      completedAt: domesticOrders.completedAt,
+      completedBy: domesticOrders.completedBy,
+    })
     .from(domesticOrders)
     .where(eq(domesticOrders.id, id));
   assert.ok(found, `expected domestic_orders row ${id}`);
@@ -846,8 +852,15 @@ describe("출하 완료 전이", () => {
     assert.equal(rows[0].note, "1차분", "비고가 사라졌다");
     // 🔵 **납품자는 안 찍는다** — 전이를 누른 사람이 보낸 사람과 다를 수 있다.
     assert.equal(rows[0].deliveredBy, null);
-    // 🔴 그 줄의 version 도 오른다.
-    assert.equal((await readOrder(order.id)).version, orderBefore.version + 1);
+    /*
+      🔴 그 줄의 version 도 오른다. **2026-12-16 부터 둘이 오른다** — 같은 전이가
+      납품일을 찍고(여기) **내자 줄의 [완료]도 찍기** 때문이다. 둘은 같은 줄을
+      서로 다른 조건으로 건드리므로 UPDATE 를 합칠 수 없다.
+      🔵 한 트랜잭션이라 바깥에서 보면 **한 번 바뀐 것**이고, 낙관적 잠금은
+      「값이 같은가」만 보므로 숫자가 둘 오르는 것이 해롭지 않다.
+    */
+    assert.equal((await readOrder(order.id)).version, orderBefore.version + 2);
+    assert.ok((await readOrder(order.id)).completedAt instanceof Date, "완료도 함께 찍힌다");
   });
 
   test("🔴 [출하 완료]는 **이미 적힌 납품일을 덮지 않는다** — 운송 시차가 말없이 사라진다", async () => {
@@ -869,7 +882,17 @@ describe("출하 완료 전이", () => {
     const rows = await readRows(order.id);
     assert.equal(rows[0].deliveredDate, "2097-10-22", "자동 처리가 손으로 적은 납품일을 덮었다");
     assert.equal(rows[0].deliveredBy, "담당자1");
-    assert.equal((await readOrder(order.id)).version, orderBefore.version, "안 바꿨는데 version 이 올랐다");
+    /*
+      🔴 **2026-12-16 에 이 시험의 뜻이 좁아졌다.** 그 전에는 「덮지 않으면 내자
+      줄을 아예 안 건드린다」였는데(version 이 그대로), 같은 전이가 이제
+      **[완료]도 찍는다** — 납품일을 덮든 안 덮든.
+
+      🔵 **지켜야 하는 것은 그대로다**: 손으로 적은 납품일·납품자가 안 바뀐다.
+      그것이 바로 위 두 줄이고, 거기가 이 시험의 과녁이다.
+    */
+    const after = await readOrder(order.id);
+    assert.equal(after.version, orderBefore.version + 1, "완료 찍기 말고 다른 것이 또 바꿨다");
+    assert.ok(after.completedAt instanceof Date, "납품일을 안 덮어도 완료는 찍힌다");
   });
 
   test("🔴 납기요청일 행이 여럿이면 자동으로 안 찍고 말한다 (사용자 결정 7)", async () => {
@@ -893,5 +916,88 @@ describe("출하 완료 전이", () => {
       (await readRows(order.id)).map((entry) => entry.deliveredDate),
       [null, null]
     );
+  });
+});
+
+/**
+ * ============================================================================
+ * 🔴 출하 완료 → 내자 정리의 **[완료]** (2026-12-16 사용자 요구)
+ * ============================================================================
+ * 저쪽 [완료 처리]는 2026-10-18 부터 수리 건을 출하 완료까지 밀고 있었는데
+ * **반대 방향이 없었다.** 그래서 수리 건 상세에서 누른 사람은 내자 정리에 가서
+ * 한 번 더 눌러야 했고, 두 곳이 어긋났다.
+ */
+describe("출하 완료 → 내자 [완료]", () => {
+  test("🔴 줄이 하나면 그 줄을 완료로 찍는다", async () => {
+    const caseId = await createCase();
+    const order = await createOrder({ repairCaseId: caseId, dueDates: [row("2097-10-20")] });
+    await placeCaseAtWaitingShipment(caseId);
+    await grantFinalShipmentApproval(caseId);
+    assert.equal((await readOrder(order.id)).completedAt, null, "시작할 때는 완료가 아니다");
+
+    const caseVersion = (await readCase(caseId)).version;
+    const shipped = await transitionWorkflow(caseId, caseVersion, "SHIPMENT_COMPLETED", representativeId, "출하 완료");
+    assert.equal(shipped.ok, true, JSON.stringify(shipped));
+    if (!shipped.ok) return;
+    assert.deepEqual(shipped.domesticCompletionLink, { linked: true });
+
+    const after = await readOrder(order.id);
+    assert.ok(after.completedAt instanceof Date, "내자 줄이 완료로 안 찍혔다");
+    assert.equal(after.completedBy, representativeId, "누가 완료했는지가 안 남았다");
+  });
+
+  test("🔴 줄이 여럿이면 **하나도 안 찍고** 알린다 — 어느 줄이 끝난 것인지는 사람만 안다", async () => {
+    const caseId = await createCase();
+    const first = await createOrder({ repairCaseId: caseId, dueDates: [row("2097-10-20")] });
+    const second = await createOrder({ repairCaseId: caseId, dueDates: [row("2097-11-20")] });
+    await placeCaseAtWaitingShipment(caseId);
+    await grantFinalShipmentApproval(caseId);
+
+    const caseVersion = (await readCase(caseId)).version;
+    const shipped = await transitionWorkflow(caseId, caseVersion, "SHIPMENT_COMPLETED", representativeId, "출하 완료");
+    assert.equal(shipped.ok, true, JSON.stringify(shipped));
+    if (!shipped.ok) return;
+    assert.equal(shipped.domesticCompletionLink?.linked, false, "여럿인데 찍었다");
+
+    assert.equal((await readOrder(first.id)).completedAt, null, "첫 줄이 찍혔다");
+    assert.equal((await readOrder(second.id)).completedAt, null, "둘째 줄이 찍혔다");
+  });
+
+  test("🔵 이미 완료된 줄이면 **조용히 넘긴다** — 알릴 것이 없다", async () => {
+    // 내자에서 [완료 처리]를 눌러 수리 건이 따라온 경우가 이 모양이다.
+    const caseId = await createCase();
+    const order = await createOrder({ repairCaseId: caseId, dueDates: [row("2097-10-20")] });
+    await db
+      .update(domesticOrders)
+      .set({ completedAt: new Date(), completedBy: representativeId })
+      .where(eq(domesticOrders.id, order.id));
+    await placeCaseAtWaitingShipment(caseId);
+    await grantFinalShipmentApproval(caseId);
+    const before = await readOrder(order.id);
+
+    const caseVersion = (await readCase(caseId)).version;
+    const shipped = await transitionWorkflow(caseId, caseVersion, "SHIPMENT_COMPLETED", representativeId, "출하 완료");
+    assert.equal(shipped.ok, true, JSON.stringify(shipped));
+    if (!shipped.ok) return;
+    assert.equal(shipped.domesticCompletionLink, undefined, "할 말이 없는데 말했다");
+
+    const after = await readOrder(order.id);
+    assert.equal(
+      after.completedAt?.getTime(),
+      before.completedAt?.getTime(),
+      "이미 완료된 줄의 완료 시각이 덮였다",
+    );
+  });
+
+  test("🔵 붙은 내자 줄이 없으면 아무 말도 안 한다", async () => {
+    const caseId = await createCase();
+    await placeCaseAtWaitingShipment(caseId);
+    await grantFinalShipmentApproval(caseId);
+
+    const caseVersion = (await readCase(caseId)).version;
+    const shipped = await transitionWorkflow(caseId, caseVersion, "SHIPMENT_COMPLETED", representativeId, "출하 완료");
+    assert.equal(shipped.ok, true, JSON.stringify(shipped));
+    if (!shipped.ok) return;
+    assert.equal(shipped.domesticCompletionLink, undefined);
   });
 });

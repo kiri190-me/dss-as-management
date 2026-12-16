@@ -1,3 +1,6 @@
+import type { DeliveredDateLinkOutcome } from "@/lib/domain/delivered-date-link";
+import type { DomesticCompletionLinkOutcome } from "@/lib/domain/shipment-completion-domestic-link";
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -70,5 +73,23 @@ export type TransitionActionResultCode =
   | "DATABASE_UNAVAILABLE";
 
 export type TransitionActionResult =
-  | { ok: true; id: string; version: number; currentWorkflowStepKey: string }
+  | {
+      ok: true;
+      id: string;
+      version: number;
+      currentWorkflowStepKey: string;
+      /**
+       * 🔴 **이 둘이 2026-12-16 까지 여기 없었다.** mutation 은 돌려주고 있었는데
+       * (mutations/workflow-transitions.ts) 액션의 타입이 좁아, 화면이
+       * `result.deliveredDateLink` 를 읽으려 하면 tsc 가 막았다 — 그래서
+       * **수리 건 상세에서 [출하 완료]를 눌렀을 때 「내자 납품일을 못 찍었다」가**
+       * **한 번도 사람에게 안 보였다.** 오류가 안 나고 말이 사라지기만 하는 꼴이다.
+       *
+       * 🔵 액션은 mutation 결과를 **그대로 돌려준다** — 값은 처음부터 흐르고 있었고
+       * 막힌 것은 타입뿐이었다.
+       */
+      deliveredDateLink?: DeliveredDateLinkOutcome;
+      /** 출하 완료가 내자 줄의 **[완료]**까지 찍었는가(2026-12-16). */
+      domesticCompletionLink?: DomesticCompletionLinkOutcome | { linked: true };
+    }
   | { ok: false; code: TransitionActionResultCode; message: string };

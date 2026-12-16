@@ -22,8 +22,15 @@ import {
   writeDomesticOrderDeliveredLink,
   type DomesticOrderDeliveredLinkWork,
 } from "./domestic-order-delivered-link";
+import {
+  domesticCompletionLinkOutcomeOf,
+  planDomesticOrderCompletionLink,
+  writeDomesticOrderCompletionLink,
+  type DomesticOrderCompletionLinkWork,
+} from "./domestic-order-completion-link";
 import { followRepairCaseVersionForOpenApprovals } from "./approval-version-follow";
 import type { DeliveredDateLinkOutcome } from "@/lib/domain/delivered-date-link";
+import type { DomesticCompletionLinkOutcome } from "@/lib/domain/shipment-completion-domestic-link";
 import { toKstDateOnly } from "@/lib/domain/date-only";
 import type { HoldState } from "@/lib/domain/local/workflow/workflow-types";
 import type { ActingUser } from "@/lib/domain/local/approval/transitions";
@@ -75,6 +82,19 @@ export type TransitionMutationResult =
        * 결정 7 의 「여럿이면 자동으로 안 찍는다」가 바로 그 모습이다.
        */
       deliveredDateLink?: DeliveredDateLinkOutcome;
+      /**
+       * 🔴 이번 **출하 완료**가 연결된 내자 줄의 **[완료]**까지 찍었는가
+       * (2026-12-16 사용자 요구). 없으면 찍을 일이 없었다는 뜻이다 — 다른
+       * 전이이거나, 붙은 내자 줄이 없거나, 그 줄이 **이미 완료**인 것이다.
+       *
+       * 🔵 「이미 완료」를 조용히 넘기는 까닭: 내자에서 [완료 처리]를 눌러 수리
+       * 건이 따라온 경우가 바로 그 모양이다. 거기서 「못 했습니다」가 뜨면 사람이
+       * 한 일이 실패한 것처럼 보인다.
+       *
+       * `linked: false` 는 **줄이 여럿이라 일부러 안 한 것**이다(사용자 결정) —
+       * 어느 줄이 끝난 것인지는 사람만 안다.
+       */
+      domesticCompletionLink?: DomesticCompletionLinkOutcome | { linked: true };
     }
   | { ok: false; code: TransitionMutationResultCode; message: string };
 
@@ -215,6 +235,15 @@ export async function transitionWorkflow(
        * 일어나고 **같은 트랜잭션 안**이라 반쪽만 남는 일도 없다.
        */
       let deliveredDateLink: DomesticOrderDeliveredLinkWork | null = null;
+      /**
+       * 🔴 출하 완료가 **내자 줄의 [완료]도 찍는** 일(2026-12-16). 출하 완료가
+       * 아닌 전이에서는 끝까지 null 이다.
+       *
+       * 🔴 **정하는 것은 아래 UPDATE 전, 쓰는 것은 그 뒤**다 — 바로 위 납품일
+       * 묶기와 같은 차례이고, 까닭도 같다(version 이 어긋나 예외로 끝나는 길에서
+       * 내자 줄이 한 글자도 안 바뀌어야 한다).
+       */
+      let domesticCompletionLink: DomesticOrderCompletionLinkWork | null = null;
       /**
        * 🔴 이 전이가 **실제로 쓴** 승인 행(2026-12-16). 승인이 필요 없는 전이에서는
        * 끝까지 null 이다.
@@ -376,6 +405,22 @@ export async function transitionWorkflow(
             next: shippedOn,
             trigger: "SHIPMENT_COMPLETED",
           });
+          /**
+           * 🔴 **내자 줄의 [완료]도 함께 찍는다**(2026-12-16 사용자 요구).
+           *
+           * 저쪽 [완료 처리]는 2026-10-18 부터 수리 건을 출하 완료까지 밀고
+           * 있었는데 **반대 방향이 없어서**, 수리 건 상세에서 누른 사람은 내자
+           * 정리에 가서 한 번 더 눌러야 했다.
+           *
+           * 🔵 **고리가 안 생긴다** — 저쪽 서비스에 「이미 출하 완료 단계면
+           * 건너뛴다」 갈래가 있고, 이 묶기는 서비스를 거치지 않고 **이 트랜잭션
+           * 안에서** 줄을 직접 고친다.
+           *
+           * 🔴 **줄이 여럿이면 손대지 않고 알린다**(사용자 결정) — 어느 줄이
+           * 끝난 것인지는 사람만 안다. 바로 위 납품일 묶기의 AMBIGUOUS 와 같은
+           * 처신이고, 까닭은 그 도메인 파일 머리말에 있다.
+           */
+          domesticCompletionLink = await planDomesticOrderCompletionLink(tx, repairCaseId);
         }
       } else if (actionCode === "STEP_SET_MANUALLY") {
         // ────────────────────────────────────────────────────────────────
@@ -520,6 +565,13 @@ export async function transitionWorkflow(
       await writeDomesticOrderDeliveredLink(tx, deliveredDateLink, actorUserId);
       const deliveredOutcome = deliveredLinkOutcomeOf(deliveredDateLink);
 
+      // 🔴 **내자 줄의 [완료]도 같은 차례로 찍는다**(2026-12-16) — 위 납품일
+      //    묶기 바로 뒤다. 둘은 같은 줄을 건드리므로 차례가 섞이면 version 이
+      //    두 번 오른다(지금은 납품일이 version 을 올리고, 완료가 또 올린다 —
+      //    같은 트랜잭션이라 바깥에서는 한 번 바뀐 것으로 보인다).
+      await writeDomesticOrderCompletionLink(tx, domesticCompletionLink, actorUserId);
+      const domesticCompletionOutcome = domesticCompletionLinkOutcomeOf(domesticCompletionLink);
+
       /**
        * 🔴 **이 전이가 쓴 승인을 「썼다」로 찍는다**(2026-12-16) — 같은 승인으로
        * 두 번 전이하는 것을 막는 **하나뿐인 자리**다.
@@ -559,6 +611,11 @@ export async function transitionWorkflow(
         version: updated.version,
         currentWorkflowStepKey: toStepKeyForResult,
         ...(deliveredOutcome ? { deliveredDateLink: deliveredOutcome } : {}),
+        // 🔵 할 일이 없었으면(붙은 줄이 없거나 이미 완료) **아무것도 안 싣는다** —
+        //    화면이 할 말이 없는데 말하지 않게 한다.
+        ...(domesticCompletionOutcome
+          ? { domesticCompletionLink: domesticCompletionOutcome }
+          : {}),
       };
     });
   } catch (err) {

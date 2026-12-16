@@ -1,6 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import NoticePopup from "@/components/common/NoticePopup";
+import {
+  domesticOrderLinkNoticeText,
+  domesticOrderLinkNotices,
+} from "@/components/domestic-orders/domestic-order-link-notices";
 import { useRouter } from "next/navigation";
 import { showSavePopup } from "@/components/common/SavePopup";
 
@@ -113,6 +118,12 @@ export default function DatabaseWorkflowControlPanel({
   const [statusMessage, setStatusMessage] = useState<StatusMessage | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isConflict, setIsConflict] = useState(false);
+  /**
+   * 🔴 **「출하는 됐는데 내자 쪽이 못 따라갔다」**(2026-12-16). 0.5초 저장 팝업으로는
+   * 못 전한다 — 해야 할 일이 **다른 화면**에 있다(내자 정리로 가서 완료 처리).
+   * 그래서 **읽어야 닫히는 알림**을 쓴다(components/common/NoticePopup.tsx 머리말).
+   */
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
 
   const currentStepKey = resolved.currentWorkflowStepKey;
   const holdStateForCheck = toHoldState(holdState);
@@ -220,6 +231,28 @@ export default function DatabaseWorkflowControlPanel({
       }
       setOpenDialog(null);
       router.refresh();
+      /**
+       * 🔴 **출하는 됐는데 내자 줄의 [완료]를 못 찍은 경우**(2026-12-16) —
+       * 그 건에 내자 줄이 여럿이라 어느 줄이 끝난 것인지 사람만 안다.
+       *
+       * 🔴 그 글은 **읽어야 닫히는 알림**이어야 한다. 해야 할 일이 다른 화면에
+       * 있고(내자 정리로 가서 완료), 0.5초 저장 팝업으로는 읽기 전에 사라진다.
+       * 🔵 글 첫머리가 「출하 완료했습니다」라 성공 알림까지 함께 전한다.
+       */
+      /**
+       * 🔴 **묶기가 둘이다** — 내자 줄의 납품일(2026-11-08)과 [완료](2026-12-16).
+       * 공용 수집기로 **둘 다 모아서** 띄운다. 하나만 보면 나머지가 조용히
+       * 사라진다(domestic-order-link-notices.ts 머리말).
+       *
+       * 🔴 **납품일 쪽은 여기서 한 번도 안 보이고 있었다** — mutation 은 돌려주는데
+       * 액션의 타입이 좁아 화면이 읽을 수 없었다(validation/workflow-transition-input.ts
+       * 의 그 주석). 2026-12-16 에 타입을 열면서 함께 살아났다.
+       */
+      const noticeText = domesticOrderLinkNoticeText(domesticOrderLinkNotices(result));
+      if (noticeText !== null) {
+        setLinkNotice(noticeText);
+        return;
+      }
       // 성공은 저장 팝업으로 알린다(common/SavePopup.tsx). 오류는 지금처럼 화면에.
       showSavePopup({ message: successText, redirectTo: null });
     } finally {
@@ -422,6 +455,14 @@ export default function DatabaseWorkflowControlPanel({
         onConfirm={(note) => void submit("SHIPMENT_COMPLETED", note, "출하 완료로 처리했습니다.")}
         onCancel={() => setOpenDialog(null)}
       />
+      {/* 🔴 출하는 됐는데 내자 줄의 [완료]를 못 찍었을 때만 선다(2026-12-16). */}
+      {linkNotice !== null && (
+        <NoticePopup
+          title="출하 완료"
+          lines={[linkNotice]}
+          onClose={() => setLinkNotice(null)}
+        />
+      )}
     </div>
   );
 }

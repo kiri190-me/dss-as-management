@@ -1270,6 +1270,17 @@ export type DomesticOrderShipmentLink = {
   repairCaseVersion: number;
   /** 지금 단계가 이미 출하 완료인가. */
   isShipmentCompleted: boolean;
+  /**
+   * 🔴 **그 내자 줄 자신의 version 과 완료 여부**(2026-12-16).
+   *
+   * 출하 완료 전이가 **이 줄을 [완료]로 찍고 version 을 올린다**
+   * (mutations/domestic-order-completion-link.ts). 그러면 [완료 처리]를 누른
+   * 사람이 들고 있던 version 은 그 사이 낡아, 이어서 완료를 또 찍으려 하면
+   * **CONFLICT 로 거절된다** — 2026-12-16 에 실제로 그렇게 깨졌다.
+   * 🔵 그래서 전이 뒤 **다시 읽어** 이 둘로 갈린다(complete-domestic-order.ts).
+   */
+  orderVersion: number;
+  isOrderCompleted: boolean;
 };
 
 /**
@@ -1300,6 +1311,9 @@ export async function getDomesticOrderShipmentLink(
       repairCaseId: repairCases.id,
       repairCaseVersion: repairCases.version,
       repairStatus: workflowSteps.repairStatus,
+      // 🔴 줄 자신의 값 둘 — 위 타입 주석의 까닭(2026-12-16).
+      orderVersion: domesticOrders.version,
+      orderCompletedAt: domesticOrders.completedAt,
     })
     .from(domesticOrders)
     .innerJoin(
@@ -1316,6 +1330,8 @@ export async function getDomesticOrderShipmentLink(
     repairCaseId: row.repairCaseId,
     repairCaseVersion: row.repairCaseVersion,
     isShipmentCompleted: row.repairStatus === "SHIPMENT_COMPLETED",
+    orderVersion: row.orderVersion,
+    isOrderCompleted: row.orderCompletedAt !== null,
   };
 }
 

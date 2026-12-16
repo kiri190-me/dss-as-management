@@ -1,4 +1,5 @@
 import type { RequestedDueDateLinkOutcome } from "@/lib/domain/requested-due-date-link";
+import type { DomesticCompletionLinkOutcome } from "@/lib/domain/shipment-completion-domestic-link";
 import type { DeliveredDateLinkOutcome } from "@/lib/domain/delivered-date-link";
 import type { ConfirmedDueDateTargetOutcome } from "@/lib/domain/confirmed-due-date-target-link";
 
@@ -37,6 +38,7 @@ export function domesticOrderLinkNotices(result: {
   requestedDueDateLink?: RequestedDueDateLinkOutcome;
   deliveredDateLink?: DeliveredDateLinkOutcome;
   internalTargetLink?: ConfirmedDueDateTargetOutcome;
+  domesticCompletionLink?: DomesticCompletionLinkOutcome | { linked: true };
 }): string[] {
   const notices: string[] = [];
   const due = result.requestedDueDateLink;
@@ -45,6 +47,15 @@ export function domesticOrderLinkNotices(result: {
   if (delivered && !delivered.linked) notices.push(delivered.message);
   const target = result.internalTargetLink;
   if (target && !target.linked) notices.push(target.message);
+  /**
+   * 🔴 **네 번째 — 출하 완료가 내자 줄의 [완료]를 못 찍은 것**(2026-12-16).
+   *
+   * 🔵 이것은 **반대 방향에서 온다** — 위 셋은 내자 정리에서 수리 건으로 가는
+   * 길이고, 이것은 수리 건 상세의 [출하 완료]가 내자로 오는 길이다. 그래도 같은
+   * 함수가 모은다(머리말의 그 까닭 — 따로 모으면 길마다 알림이 갈린다).
+   */
+  const completion = result.domesticCompletionLink;
+  if (completion && !completion.linked) notices.push(completion.message);
   return notices;
 }
 

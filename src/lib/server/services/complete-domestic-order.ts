@@ -160,6 +160,32 @@ export async function completeDomesticOrderWithShipment(params: {
     return { ok: false, code: "SHIPMENT_COMPLETION_BLOCKED", message: transition.message };
   }
 
+  /**
+   * ── 🔴 6 · **그 전이가 이 줄을 이미 완료로 찍었으면 건너뛴다** (2026-12-16) ──
+   *
+   * 2026-12-16 부터 [출하 완료]는 붙어 있는 내자 줄의 **[완료]도 함께 찍는다**
+   * (mutations/domestic-order-completion-link.ts — 사용자 요구의 반대 방향).
+   * 그래서 바로 위 전이가 성공한 순간 **이 줄은 이미 완료**이고 version 도 올라
+   * 있다. 모르고 아래 마지막 걸음을 밟으면:
+   *   · 완료 시각이 **덮이고**,
+   *   · 사람이 들고 있던 `expectedVersion` 이 낡아 **CONFLICT 로 거절된다.**
+   * 🔴 2026-12-16 에 실제로 그렇게 깨졌다 — 두 방향이 서로를 부르는 고리가
+   * 「무한 반복」이 아니라 **version 충돌**이라는 모양으로 나타났다.
+   *
+   * 🔵 **위 4번 갈래의 거울이다.** 저쪽은 「수리 건이 이미 출하 완료면 건너뛴다」
+   * 이고 이쪽은 「내자 줄이 이미 완료면 건너뛴다」다 — 두 방향이 각자 상대가 이미
+   * 한 일을 알아보므로, 어느 쪽에서 눌러도 한 번만 일어난다.
+   *
+   * 🔴 **줄을 다시 읽는다.** 전이가 올린 version 은 이 함수가 알 길이 없고,
+   * 들고 있던 값으로는 아무것도 못 한다.
+   */
+  if (transition.domesticCompletionLink?.linked === true) {
+    const after = await getDomesticOrderShipmentLink(params.id);
+    if (after?.isOrderCompleted) {
+      return { ok: true, id: params.id, version: after.orderVersion, repairCaseShipmentCompleted: true };
+    }
+  }
+
   return finishDomesticOrderOnly(params, true);
 }
 
