@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { mayResetScrollOnNavigation } from "@/lib/domain/scroll-reset-on-navigation";
 import { ServiceMenuBar, type ServiceMenuEntry } from "@dss/ui";
 import { navItems, type NavAccessFlags } from "@/lib/navigation";
 import type { Role } from "@/lib/domain/types";
@@ -123,6 +124,29 @@ function isKeyboardFocus(element: HTMLElement): boolean {
 
 export default function AppShell({ children, user, accessibleAreaKeys, navAccessFlags, myPendingApprovalCount = 0, notifications = [], portalInbox, notificationClientId = "", portalUrl = null, services = [], currentServiceId = null }: AppShellProps) {
   const pathname = usePathname();
+  /**
+   * 🔴 **화면을 옮기면 `<main>` 을 맨 위로 되돌린다**(2026-12-16 사용자 지적).
+   *
+   * 이 앱의 스크롤은 `<body>` 가 아니라 **이 `<main>` 안**에서 일어난다(아래
+   * `overflow-y-auto`). 🔴 Next 의 라우트 전환 스크롤 처리는 **문서 스크롤만**
+   * 다루므로 안쪽 스크롤은 옮겨가도 그대로 남는다 — 목록을 아래까지 내려서
+   * 수리 건을 누르면 상세가 **그만큼 내려간 자리**에서 열리고, 인수번호가 있는
+   * 머리 카드와 탭 줄이 화면 위로 밀린다.
+   *
+   * 🔵 **기준은 경로다** — 목록의 쪽 넘김(`?page=2`)은 쿼리만 바뀌어 여기 안
+   * 걸린다. 그 화면은 제 스크롤 처리를 따로 갖고 있고(RepairCaseListPage 의
+   * `listTopRef`), 둘이 같은 순간에 움직이면 서로를 덮는다.
+   *
+   * 🔴 되돌려도 되는지는 **한 곳에서** 판단한다 — 해시로 들어온 자리를 빼앗지
+   * 않으려는 것이고, 그 까닭은 domain/scroll-reset-on-navigation.ts 에 있다.
+   */
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!mayResetScrollOnNavigation(window.location.hash)) return;
+    // 🔵 `behavior` 를 주지 않는다 — 부드럽게 올리면 **올라가는 동안**의 화면이
+    //    보이고, 그것은 「누른 자리가 잘못 떴다」로 읽힌다.
+    mainRef.current?.scrollTo({ top: 0, left: 0 });
+  }, [pathname]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // Whole-sidebar open/narrow mode — owned here (not inside Sidebar)
   // because the <aside>'s own width class must react to it too. Toggling
@@ -376,7 +400,10 @@ export default function AppShell({ children, user, accessibleAreaKeys, navAccess
           기존 `print:p-0`이 인쇄 시 패딩을 없애던 동작을 유지하기 위한
           것으로, 없으면 이 하단 패딩이 인쇄물 마지막 장에 빈 공간으로 남는다.
         */}
-        <main className="min-h-0 flex-1 overflow-y-auto p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-6 print:overflow-visible print:p-0 print:pb-0">{children}</main>
+        {/* 🔴 `ref` 는 **스크롤을 맨 위로 되돌리는 자리**다(위 useEffect). 이
+            `overflow-y-auto` 때문에 이 요소가 이 앱의 진짜 스크롤 컨테이너이고,
+            Next 는 그것을 모른다. */}
+        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-6 print:overflow-visible print:p-0 print:pb-0">{children}</main>
       </div>
     </div>
   );

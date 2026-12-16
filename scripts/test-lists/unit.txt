@@ -2490,3 +2490,4 @@ src/lib/auth/proxy-rules.test.ts
 # 제어문자(0x7f 포함) · 길이 상한 · 로그인 배관 자기참조 · 🔴 **이 파일에 import 가 0개인가**
 # (proxy 가 닿는 자리라 db/env 를 들이면 접속 풀이 모든 요청의 경로에 묶인다).
 src/lib/auth/return-to.test.ts
+src/lib/domain/scroll-reset-on-navigation.test.ts
