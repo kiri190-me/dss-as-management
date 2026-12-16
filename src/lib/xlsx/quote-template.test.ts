@@ -1,3 +1,4 @@
+import { QUOTE_DEFAULT_DELIVERY_TERM } from "@/lib/domain/quote-default-terms";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -757,10 +758,13 @@ test("🔴 조사작업 뺌을 주지 않거나 꺼 두면 예전과 한 바이�
   assert.equal(rowsWithText(plain, "D", "인수 조사").length, 1, "옛 견적서의 표준 목록이 사라졌다");
 });
 
-test("유효기간·납기·결재조건: 안 주면 양식의 기본 문구가 남는다", { skip }, () => {
+test("유효기간·결재조건: 안 주면 양식의 기본 문구가 남는다", { skip }, () => {
+  // 🔴 **2026-12-16 에 납기가 이 시험에서 빠졌다.** 납기만은 양식 글자를 남기지
+  //    않고 코드가 기본 문구를 써 넣는다(아래 「납기를 비우면 …」 세 건).
+  //    🔵 유효기간·결재조건은 **전과 똑같이** 양식 글자가 남는다 — 그 규칙까지
+  //       함께 바꾸지 않았다는 것이 이 시험이 지키는 바다.
   const untouched = fill({ ...BASE, parts: parts(1) });
   assert.equal(untouched.text(QUOTE_CELLS.validity), "발행일로부터 4주");
-  assert.equal(untouched.text(QUOTE_CELLS.delivery), "발주일로부터 3주 이내");
 
   const replaced = fill({ ...BASE, parts: parts(1), validity: "발행일로부터 8주" });
   assert.equal(replaced.text(QUOTE_CELLS.validity), "발행일로부터 8주");
@@ -805,4 +809,26 @@ test("잘못된 입력은 파일을 만들기 전에 던진다", { skip }, () =>
     () => fill({ ...BASE, parts: [{ name: "가", quantity: 0, unitPrice: 1 }] }),
     /수량은 0보다 커야 합니다/
   );
+});
+
+/**
+ * 🔴 **납기는 비어 있어도 쓴다** (2026-12-16 사용자 결정).
+ *
+ * 전에는 안 쓰고 양식 글자를 남겼고, 그 글자가 양식마다 달랐다 — 이 양식에는
+ * 「발주일로부터 **3주** 이내」가 적혀 있었다. 화면의 안내 글은 그것 하나만 알아서
+ * 매쳐 견적서를 만드는 사람에게는 거짓이었다.
+ */
+test("🔴 납기를 비우면 기본 문구가 셀에 들어간다 — 양식의 옛 글자가 아니다", { skip }, () => {
+  const filled = fill({ ...BASE, parts: parts(2), delivery: undefined });
+  assert.equal(filled.text(QUOTE_CELLS.delivery), QUOTE_DEFAULT_DELIVERY_TERM);
+});
+
+test("🔴 빈 글자도 「비운 것」으로 본다 — 칸이 비어 나가면 안 된다", { skip }, () => {
+  const filled = fill({ ...BASE, parts: parts(2), delivery: "   " });
+  assert.equal(filled.text(QUOTE_CELLS.delivery), QUOTE_DEFAULT_DELIVERY_TERM);
+});
+
+test("사람이 적은 납기는 그대로 들어간다", { skip }, () => {
+  const filled = fill({ ...BASE, parts: parts(2), delivery: "협의 후 결정" });
+  assert.equal(filled.text(QUOTE_CELLS.delivery), "협의 후 결정");
 });

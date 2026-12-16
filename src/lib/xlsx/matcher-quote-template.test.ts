@@ -1,3 +1,4 @@
+import { QUOTE_DEFAULT_DELIVERY_TERM } from "@/lib/domain/quote-default-terms";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -801,4 +802,26 @@ test("매쳐: 값이 모자라면 빈 칸짜리 견적서를 만드는 대신 �
     () => fillMatcherQuoteWorkbook(readFileSync(domesticPath as string), { ...BASE, subject: "" }),
     /품명이 비어 있습니다/
   );
+});
+
+/**
+ * 🔴 **납기는 비어 있어도 쓴다** (2026-12-16 사용자 결정 — 네 양식 모두).
+ *
+ * 이 두 양식에는 「발행일로 **부터** 4주 이내」가 적혀 있었다(「로 부터」가 띄어져
+ * 있다). 양식 글자를 남기던 때는 그것이 그대로 나갔고, 화면의 안내 글은
+ * 제너레이터 내자 것(「발주일로부터 3주 이내」)만 알아서 **거짓 안내**였다.
+ */
+test("🔴 매쳐 내자: 납기를 비우면 기본 문구가 셀에 들어간다", { skip: skipDomestic }, () => {
+  const filled = fill(domesticPath as string, { ...BASE, delivery: undefined });
+  assert.equal(filled.text(MATCHER_QUOTE_CELLS.delivery), QUOTE_DEFAULT_DELIVERY_TERM);
+});
+
+test("🔴 매쳐 O/H: 납기를 비우면 기본 문구가 셀에 들어간다", { skip: skipOverhaul }, () => {
+  const filled = fill(overhaulPath as string, { ...BASE, delivery: undefined });
+  assert.equal(filled.text(MATCHER_QUOTE_CELLS.delivery), QUOTE_DEFAULT_DELIVERY_TERM);
+});
+
+test("매쳐: 사람이 적은 납기는 그대로 들어간다", { skip: skipDomestic }, () => {
+  const filled = fill(domesticPath as string, { ...BASE, delivery: "협의 후 결정" });
+  assert.equal(filled.text(MATCHER_QUOTE_CELLS.delivery), "협의 후 결정");
 });

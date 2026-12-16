@@ -1,5 +1,6 @@
 "use client";
 
+import { QUOTE_DEFAULT_DELIVERY_TERM } from "@/lib/domain/quote-default-terms";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -3736,7 +3737,11 @@ export default function QuoteEditForm({
         <Field label="유효기간" error={fieldErrors.validity} hint="비우면 양식 문구(발행일로부터 4주)">
           <input value={validity} onChange={(e) => setValidity(e.target.value)} className={editInputClass} disabled={disabled} />
         </Field>
-        <Field label="납기" error={fieldErrors.delivery} hint="비우면 양식 문구(발주일로부터 3주 이내)">
+        {/* 🔴 안내 글을 손으로 적지 않는다(2026-12-16) — 전에 여기 적혀 있던
+            「발주일로부터 3주 이내」는 **제너레이터 내자 양식에만** 맞는 글자였고,
+            매쳐 견적서를 만드는 사람에게는 거짓이었다. 이제 문서에 실제로 들어갈
+            그 상수를 그대로 보여 준다. */}
+        <Field label="납기" error={fieldErrors.delivery} hint={`비우면 ${QUOTE_DEFAULT_DELIVERY_TERM}`}>
           <input value={delivery} onChange={(e) => setDelivery(e.target.value)} className={editInputClass} disabled={disabled} />
         </Field>
         <Field label="결재조건" error={fieldErrors.payment} hint="비우면 양식 문구(귀사 결제 조건)">

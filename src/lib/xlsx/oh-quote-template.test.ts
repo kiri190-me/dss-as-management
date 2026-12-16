@@ -1,3 +1,4 @@
+import { QUOTE_DEFAULT_DELIVERY_TERM } from "@/lib/domain/quote-default-terms";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -979,4 +980,18 @@ test("🔴 절사 줄의 규칙은 흰 글씨(테마 0) 다 — 빨간 바탕이
   )].map((m) => m[1]);
   assert.ok(items.length > Number(dxfId), "dxfs 에 그 번호가 없다");
   assert.match(items[Number(dxfId)], /<font><color theme="0"\/><\/font>/);
+});
+
+/**
+ * 🔴 **납기는 비어 있어도 쓴다** (2026-12-16 사용자 결정 — 네 양식 모두).
+ * 이 양식에 적혀 있던 것은 「발주일로부터 4주 이내」였다.
+ */
+test("🔴 납기를 비우면 기본 문구가 셀에 들어간다", { skip }, () => {
+  const filled = fill({ ...BASE, delivery: undefined });
+  assert.equal(filled.text(OH_QUOTE_CELLS.delivery), QUOTE_DEFAULT_DELIVERY_TERM);
+});
+
+test("O/H: 사람이 적은 납기는 그대로 들어간다", { skip }, () => {
+  const filled = fill({ ...BASE, delivery: "협의 후 결정" });
+  assert.equal(filled.text(OH_QUOTE_CELLS.delivery), "협의 후 결정");
 });

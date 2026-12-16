@@ -1,3 +1,4 @@
+import { resolveQuoteDeliveryTerm } from "@/lib/domain/quote-default-terms";
 import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
 import { readCellInner, setDate, setInlineString, setNumber } from "./sheet-patch";
@@ -427,9 +428,12 @@ function fillSheet(
   xml = setInlineString(xml, OH_QUOTE_CELLS.subject, input.subject.trim());
   xml = setInlineString(xml, OH_QUOTE_CELLS.productInfo, buildProductInfo(input));
 
+  // 🔴 **납기는 비어 있어도 쓴다**(2026-12-16) — 양식마다 다른 글자가 남는 대신
+  //    네 양식이 같은 기본 문구를 쓴다(domain/quote-default-terms.ts 에 까닭).
+  xml = setInlineString(xml, OH_QUOTE_CELLS.delivery, resolveQuoteDeliveryTerm(input.delivery));
+
   for (const [value, cell] of [
     [input.validity, OH_QUOTE_CELLS.validity],
-    [input.delivery, OH_QUOTE_CELLS.delivery],
     [input.payment, OH_QUOTE_CELLS.payment],
   ] as const) {
     if (value !== undefined) xml = setInlineString(xml, cell, value.trim());

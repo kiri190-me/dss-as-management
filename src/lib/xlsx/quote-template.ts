@@ -1,3 +1,4 @@
+import { resolveQuoteDeliveryTerm } from "@/lib/domain/quote-default-terms";
 import { ZipArchive } from "./zip-reader";
 import { writeZip, type ZipEntryInput } from "./zip-writer";
 import { setDate, setInlineString, setNumber } from "./sheet-patch";
@@ -368,10 +369,14 @@ function fillSheet(
   xml = setInlineString(xml, QUOTE_CELLS.subject, input.subject.trim());
   xml = setInlineString(xml, QUOTE_CELLS.productInfo, buildProductInfoLine(input));
 
-  // 값을 준 것만 바꾼다. 안 주면 양식의 기본 문구가 그대로 남는다.
+  // 🔴 **납기는 비어 있어도 쓴다**(2026-12-16) — 양식마다 다른 글자가 남는 대신
+  //    네 양식이 같은 기본 문구를 쓴다(domain/quote-default-terms.ts 에 까닭).
+  //    🔵 이 양식에 적혀 있던 것은 「발주일로부터 **3주** 이내」였다.
+  xml = setInlineString(xml, QUOTE_CELLS.delivery, resolveQuoteDeliveryTerm(input.delivery));
+
+  // 나머지는 값을 준 것만 바꾼다. 안 주면 양식의 기본 문구가 그대로 남는다.
   for (const [value, cell] of [
     [input.validity, QUOTE_CELLS.validity],
-    [input.delivery, QUOTE_CELLS.delivery],
     [input.payment, QUOTE_CELLS.payment],
   ] as const) {
     if (value !== undefined) xml = setInlineString(xml, cell, value.trim());

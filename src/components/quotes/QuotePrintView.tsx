@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveQuoteDeliveryTerm } from "@/lib/domain/quote-default-terms";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import PrintFitFrame from "@/components/common/print-fit-frame";
@@ -444,7 +445,12 @@ export default function QuotePrintView({
     ["품     명", quote.subject],
     ["금     액", `${won(supply)}　(V.A.T. 별도)`],
     ["유효기간", quote.validity ?? header.defaultValidity ?? ""],
-    ["납     기", quote.delivery ?? header.defaultDelivery ?? ""],
+    // 🔴 **납기는 양식에서 읽지 않는다**(2026-12-16). 문서를 만드는 쪽이 비어
+    //    있을 때 기본 문구를 **써 넣게** 바뀌었으므로, 여기서 양식 글자를 읽으면
+    //    **미리보기와 실제 문서가 갈린다** — 양식에는 아직 옛 글자가 남아 있다.
+    //    🔵 케이블 견적서를 그리는 아래 표는 이 변경에 안 들어간다(그 갈래는
+    //       이번 결정의 네 양식에 없다).
+    ["납     기", resolveQuoteDeliveryTerm(quote.delivery)],
     ["결재조건", quote.payment ?? header.defaultPayment ?? ""],
     ["은행계좌", header.bankAccount ?? ""],
   ];
