@@ -122,7 +122,7 @@
 
 <header>
   <h1>DSS 사내 시스템 — 개발 진행 현황</h1>
-  <p class="stamp">2026-11-03</p>
+  <p class="stamp">2026-12-17</p>
 </header>
 
 <div class="ok" style="background:#ecfdf5;border-color:#6ee7b7">
@@ -353,7 +353,69 @@
 
 <h2>지금 하고 있는 것</h2>
 
+<div class="ok" style="background:#fffbeb;border-color:#fcd34d">
+  <b>🔴 이 문서는 2026-11-03 에서 2026-12-17 로 건너뜁니다 — 그 사이 한 달 반이 여기 없습니다.</b><br>
+  그 기간의 일은 <b>배포 단위로 <code>dss-deploy/README.md</code> 에 전부 적혀 있습니다</b>
+  (쉰째~여든다섯째). 이 문서에 안 보인다고 <b>「안 한 일」로 읽지 마세요.</b><br>
+  🔵 거기 적힌 큰 줄기만 꼽으면 — 기타건 기능 · 납기요청일 줄 · 발주서/납기 통로 ·
+  알림을 누르면 그 화면으로(일곱 집) · 연차 정책 여덟 · 배포를 스크립트 하나로 ·
+  그리고 아래 <b>오늘 세 판</b>.
+</div>
+
 <div class="now-list">
+
+  <div class="now-item fin">
+    <div class="now-head">
+      <span class="now-mark">✔</span>
+      <span class="now-title"><b>하루에 세 판을 올렸다</b> — A/S · 휴가/외근 · RF 이슈관리</span>
+      <span class="chip">A/S</span>
+      <span class="chip">휴가/외근</span>
+      <span class="chip">RF이슈</span>
+      <span class="chip fin">운영 완료</span>
+    </div>
+    <p class="now-body">
+      2026-12-17. 여든셋째 · 여든넷째 · 여든다섯째 배포가 같은 날 나갔다.
+      <b>세 판 다 실패 0</b> 이고 정지는 각각 <b>13초 · 11초 · 7초</b>였다.
+    </p>
+    <p class="now-note">
+      <b>① A/S <code>7.6</code></b> — <b>쓴 승인은 CONSUMED</b> 가 된다(「살아 있는가」와
+      「통과했는가」를 가른다) · <b>출하완료 → 내자완료</b> 로 묶는다 ·
+      <b>수리보고서가 검사보고서를 베껴 올 때 시제를 과거로</b> 옮긴다(제너레이터·T/C 포함) ·
+      <b>인수번호로 내자 납품일을 여럿 한 번에</b> 내주는 통로.
+      마이그레이션 <b>1건</b>(<code>0138</code>) — <code>repair_case_approvals.consumed_at</code> 칸과
+      <b>CHECK 제약</b>이 남았다(<code>dss_as</code> <b>138 → 139</b>).
+    </p>
+    <p class="now-note">
+      <b>② 휴가/외근 <code>1.0</code></b> — 달력의 <b>출장·외근을 [휴가 설정]에서 끈다</b> ·
+      <b>공휴일을 기간으로</b> 넣고 <b>대체공휴일 날짜를 직접</b> 적는다.
+      마이그레이션 <b>1건</b>(<code>0007</code>) — <code>web_leave_settings.shows_business_trips</code>
+      (<code>dss_leave</code> <b>7 → 8</b>).
+      🔵 그 설정 표는 <b>0줄이 정상</b>이다 — 코드가 <b>「줄이 없으면 켜진 것」</b>으로 본다.
+    </p>
+    <p class="now-note">
+      <b>③ RF 이슈관리 <code>0.5</code></b> — [출장 일정]이 <b>인수번호로 A/S 를 조회</b>해
+      거래처·제품명·L/N·S/N 을 가져오고, <b>날짜가 내자 납품일을 따라간다</b>.
+      🔴 뒤엣것은 <b>전에 늘 500</b> 이었다 — <code>require</code> 한 줄이 빠져 있었고
+      <b>모든 검사를 통과한 채</b> 그 통로만 죽어 있었다.
+      DB 는 <b>한 글자도 안 건드렸다</b>(그 집은 DB 가 없다).
+    </p>
+    <p class="now-note">
+      🔴 <b>같은 날 A/S 공유 API 토큰을 돌렸다</b> — 내 <code>grep</code> 실수로 운영 토큰이
+      대화에 찍혀서다. <code>as.env</code> 와 <code>inventory.env</code> 가 새 48자가 됐고,
+      ③ 이 그 값을 이슈관리로 옮겼다. <b>세 집이 같은 한 값</b>을 본다.
+      🔵 함께 찍힌 <code>CUSTOMER_LINK_TOKEN_KEY</code> 는 <b>그대로 두기로 결정</b>했다
+      (인증에 안 쓰고, 키 단독으로는 아무것도 안 열린다).
+      🔴 <b>딸려 온 제약 하나 — DB 덤프를 NAS 밖으로 내보내지 않는다.</b>
+    </p>
+    <p class="now-note">
+      🔵 <b>세 판에서 난 ✗ 는 거의 다 「검사 탓」이었다</b> — 구운 이미지는 처음부터 맞았다.
+      뿌리가 하나다: <b>베낀 판의 전제가 값이 아니라 코드와 라벨에 업혀 왔다.</b>
+      여든다섯째에서는 키 목록에 키를 더하고 <b>값을 돌려주는 <code>case</code> 에 갈래를
+      안 더해서</b>, 설정 파일에 <b>빈 값</b>이 들어갔는데도 다음 검사가
+      <b>「이미 있고 값도 같다」로 ✓</b> 를 냈다(빈 것끼리 맞댔다).
+      <b>정본과 길이를 맞대는 절 하나</b>가 그것을 잡았다.
+    </p>
+  </div>
 
   <div class="now-item fin">
     <div class="now-head">
